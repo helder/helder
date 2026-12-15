@@ -1847,7 +1847,6 @@ class Run {
 				case Op.object:
 					stack[sp] = new JsObject(Builtins.ObjectProto);
 					tags[sp++] = false;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.special_object:
 					f.pc = pc;
 					f.sp = sp;
@@ -1864,7 +1863,6 @@ class Run {
 					var first = code[pc++];
 					stack[sp] = Lib.array(first < f.args.length ? f.args.slice(first) : []);
 					tags[sp++] = false;
-				#end
 				case Op.drop:
 					sp--;
 				case Op.nip:
@@ -1886,13 +1884,11 @@ class Run {
 					copySlot(stack, nums, tags, sp, sp - 2);
 					copySlot(stack, nums, tags, sp + 1, sp - 1);
 					sp += 2;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.dup3:
 					copySlot(stack, nums, tags, sp, sp - 3);
 					copySlot(stack, nums, tags, sp + 1, sp - 2);
 					copySlot(stack, nums, tags, sp + 2, sp - 1);
 					sp += 3;
-				#end
 				case Op.insert2:
 					// obj a -> a obj a
 					copySlot(stack, nums, tags, sp, sp - 1);
@@ -1906,7 +1902,6 @@ class Run {
 					copySlot(stack, nums, tags, sp - 2, sp - 3);
 					copySlot(stack, nums, tags, sp - 3, sp);
 					sp++;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.insert4:
 					copySlot(stack, nums, tags, sp, sp - 1);
 					copySlot(stack, nums, tags, sp - 1, sp - 2);
@@ -1914,14 +1909,12 @@ class Run {
 					copySlot(stack, nums, tags, sp - 3, sp - 4);
 					copySlot(stack, nums, tags, sp - 4, sp);
 					sp++;
-				#end
 				case Op.perm3:
 					// obj a b -> a obj b
 					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
 					copySlot(stack, nums, tags, sp - 2, sp - 3);
 					tags[sp - 3] = tt;
 					if (tt) nums[sp - 3] = tn else stack[sp - 3] = t;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.perm4:
 					// obj prop a b -> a obj prop b
 					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
@@ -1936,13 +1929,11 @@ class Run {
 					copySlot(stack, nums, tags, sp - 4, sp - 5);
 					tags[sp - 5] = tt;
 					if (tt) nums[sp - 5] = tn else stack[sp - 5] = t;
-				#end
 				case Op.swap:
 					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
 					copySlot(stack, nums, tags, sp - 2, sp - 1);
 					tags[sp - 1] = tt;
 					if (tt) nums[sp - 1] = tn else stack[sp - 1] = t;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.swap2:
 					var tt1 = tags[sp - 4], t1 = tt1 ? null : stack[sp - 4], tn1 = tt1 ? nums[sp - 4] : 0;
 					var tt2 = tags[sp - 3], t2 = tt2 ? null : stack[sp - 3], tn2 = tt2 ? nums[sp - 3] : 0;
@@ -1952,7 +1943,6 @@ class Run {
 					if (tt1) nums[sp - 2] = tn1 else stack[sp - 2] = t1;
 					tags[sp - 1] = tt2;
 					if (tt2) nums[sp - 1] = tn2 else stack[sp - 1] = t2;
-				#end
 				case Op.rot3l:
 					// x a b -> a b x
 					var tt = tags[sp - 3], t = tt ? null : stack[sp - 3], tn = tt ? nums[sp - 3] : 0;
@@ -1967,7 +1957,6 @@ class Run {
 					copySlot(stack, nums, tags, sp - 2, sp - 3);
 					tags[sp - 3] = tt;
 					if (tt) nums[sp - 3] = tn else stack[sp - 3] = t;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.rot4l:
 					var tt = tags[sp - 4], t = tt ? null : stack[sp - 4], tn = tt ? nums[sp - 4] : 0;
 					copySlot(stack, nums, tags, sp - 4, sp - 3);
@@ -1983,7 +1972,6 @@ class Run {
 					copySlot(stack, nums, tags, sp - 2, sp - 1);
 					tags[sp - 1] = tt;
 					if (tt) nums[sp - 1] = tn else stack[sp - 1] = t;
-				#end
 				case Op.call:
 					var n = code[pc++];
 					var argStart = sp - n;
@@ -2134,7 +2122,6 @@ class Run {
 					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind != JsFunction.METHOD && (fn : JsFunction).bits & JsObject.PROXY == 0 ? invoke(fn, u, stack, nums, tags, argStart, n, target)
 						: Lib.construct(fn, slice(stack, nums, tags, argStart, n), target);
 					sp = pushVal(stack, nums, tags, argStart - 2, r);
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.array_from:
 					var n = code[pc++];
 					sp -= n;
@@ -2168,7 +2155,6 @@ class Run {
 					var args = Lib.toList(boxAt(stack, nums, tags, sp + 2));
 					var r = magic == 0 ? Lib.call(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), args) : Lib.construct(boxAt(stack, nums, tags, sp), args, boxAt(stack, nums, tags, sp + 1));
 					sp = pushVal(stack, nums, tags, sp, r);
-				#end
 				case Op.eval:
 					f.pc = pc;
 					f.sp = sp;
@@ -2263,7 +2249,6 @@ class Run {
 					tags[sp] = false;
 					stack[sp] = retVal;
 					sp++;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.check_ctor_return:
 					var isObj = !tags[sp - 1] && Lib.isObject(stack[sp - 1]);
 					if (isObj) {
@@ -2291,7 +2276,6 @@ class Run {
 					var cr = Lib.construct(parent, f.args, f.newTarget);
 					tags[sp] = false;
 					stack[sp++] = cr;
-				#end
 				case Op.throw_:
 					f.pc = pc;
 					f.sp = sp - 1;
@@ -2300,7 +2284,6 @@ class Run {
 					f.pc = pc;
 					f.sp = sp;
 					throwError(consts[code[pc]], code[pc + 1]);
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.regexp:
 					f.pc = pc;
 					f.sp = sp;
@@ -2312,7 +2295,6 @@ class Run {
 					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
 					tags[sp - 1] = false;
 					stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
-				#end
 				case Op.get_var:
 					// (the cache's hit in line: lexical cell or global object's slot by its shape and key)
 					var gc:GlobalCache = consts[code[pc++]];
@@ -2572,7 +2554,6 @@ class Run {
 					f.sp = sp;
 					var av = Lib.get(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 					storeVal(stack, nums, tags, sp - 1, av);
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.get_array_el2:
 					if (tags[sp - 1] && !tags[sp - 2]) {
 						var o:Dynamic = stack[sp - 2];
@@ -2624,7 +2605,6 @@ class Run {
 					storeVal(stack, nums, tags, sp - 1, k);
 					var av = Lib.get(o, k);
 					sp = pushVal(stack, nums, tags, sp, av);
-				#end
 				case Op.put_array_el:
 					sp -= 3;
 					if (!tags[sp]) {
@@ -2693,7 +2673,6 @@ class Run {
 					f.sp = sp;
 					if (b.strict) Lib.put(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), boxAt(stack, nums, tags, sp + 2));
 					else sloppyPut(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), boxAt(stack, nums, tags, sp + 2));
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.get_super_value:
 					// this proto key -> value
 					f.pc = pc;
@@ -2702,7 +2681,6 @@ class Run {
 					var p:Dynamic = boxAt(stack, nums, tags, sp);
 					var sv = p == null ? u : Lib.getKey(p, Lib.key(boxAt(stack, nums, tags, sp + 1)), boxAt(stack, nums, tags, sp - 1));
 					storeVal(stack, nums, tags, sp - 1, sv);
-				#end
 				case Op.put_super_value:
 					// this proto key value ->
 					f.pc = pc;
@@ -2732,7 +2710,6 @@ class Run {
 					f.pc = pc;
 					f.sp = sp + 1;
 					Lib.defineOwn(boxAt(stack, nums, tags, sp - 1), name, boxAt(stack, nums, tags, sp));
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.set_name:
 					setName(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]]);
 				case Op.set_name_computed:
@@ -2778,7 +2755,6 @@ class Run {
 					f.sp = sp;
 					sp -= 2;
 					defineMethod(f, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), code[pc++]);
-				#end
 				case Op.get_loc:
 					var i = L + code[pc++];
 					if (tags[i]) {
@@ -2940,12 +2916,10 @@ class Run {
 					var isN = tags[i];
 					tags[i] = false;
 					stack[i] = new Ref(isN ? null : stack[i], isN ? nums[i] : 0, isN);
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.close_loc:
 					var i = L + code[pc++];
 					var r:Ref = stack[i];
 					stack[i] = new Ref(r.v, r.n, r.isNum);
-				#end
 				case Op.get_var_ref:
 					var r = refs[code[pc++]];
 					if (r.isNum) {
@@ -3097,7 +3071,6 @@ class Run {
 						stack[sp - 1] = k;
 					}
 
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.for_in_start:
 					f.pc = pc;
 					f.sp = sp;
@@ -3148,7 +3121,6 @@ class Run {
 						tags[sp] = false;
 						stack[sp++] = false;
 					}
-				#end
 				case Op.for_await_of_start:
 					f.pc = pc;
 					f.sp = sp;
@@ -3228,7 +3200,6 @@ class Run {
 							stack[sp - 1] = sv;
 						}
 					}
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.private_symbol:
 					tags[sp] = false;
 					stack[sp++] = privateSymbol(consts[code[pc++]]);
@@ -3250,7 +3221,6 @@ class Run {
 					f.sp = sp;
 					sp -= 2;
 					Lib.privateDefine(boxAt(stack, nums, tags, sp - 1), stack[sp], boxAt(stack, nums, tags, sp + 1), 0);
-				#end
 				case Op.private_in:
 					// obj key -> whether it has it (a method or an accessor: its class's brand)
 					f.pc = pc;
@@ -3260,7 +3230,6 @@ class Run {
 					if (!Lib.isObject(o)) Lib.error("TypeError", "Cannot use 'in' operator to search for a private member in " + Seed.text(o));
 					tags[sp - 1] = false;
 					stack[sp - 1] = Std.isOfType(k, JsFunction) ? hasBrand(o, k) : Lib.privateHas(o, k);
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.add_brand:
 					f.pc = pc;
 					f.sp = sp;
@@ -3284,7 +3253,6 @@ class Run {
 					stack[sp - 2] = ctor;
 					tags[sp - 1] = false;
 					stack[sp - 1] = ctor.getOwn("prototype");
-				#end
 				case Op.iterator_check_object:
 					var v = boxAt(stack, nums, tags, sp - 1);
 					if (!Lib.isObject(v)) {
@@ -3292,13 +3260,11 @@ class Run {
 						f.sp = sp;
 						Lib.error("TypeError", "Iterator result " + Seed.text(v) + " is not an object");
 					}
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.iterator_close:
 					f.pc = pc;
 					f.sp = sp - 3;
 					sp -= 3;
 					Lib.close(stack[sp], false);
-				#end
 				case Op.neg:
 					if (tags[sp - 1]) {
 						nums[sp - 1] = -nums[sp - 1];
@@ -3797,7 +3763,6 @@ class Run {
 					f.sp = sp;
 					slowLocArrayEl(f, al, il, sp);
 					sp++;
-				#if !(target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 				case Op.put_array_el_loc_num:
 					var al = L + code[pc], il = L + code[pc + 1], nv = numConsts[code[pc + 2]];
 					pc += 3;
@@ -3840,7 +3805,6 @@ class Run {
 					f.pc = pc;
 					f.sp = sp;
 					slowPutArrayElLocNum(f, al, il, nv, b.strict);
-				#end
 				case Op.get_loc_field:
 					var li = L + code[pc], ci = code[pc + 1];
 					pc += 2;

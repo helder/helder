@@ -71,7 +71,6 @@ export function build({
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
-    '-D', 'helder_new_vm',
     '-D', archDef,
     '-D', 'helder_eval_dump',
     '-D', `helder.os=${os}`,

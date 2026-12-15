@@ -3923,7 +3923,7 @@ class Rt {
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
 		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
-		if (bid == Host.B_HOST_CALL) return Host.callBuiltin(bid, self, args, argc);
+		if (bid == Host.B_HOST_CALL || bid == Host.B_DYN_IMPORT) return Host.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:
 				var out = new StringBuf();

@@ -238,7 +238,7 @@ class Dom {
 		var d = wrap(doc);
 		Builtins.globals.set("document", d);
 		global.setOwn("document", d, Attr.HIDDEN);
-		#if helder_new_vm
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
 		helder.js.Bridge.syncDomGlobals(global);
 		#end
 		if (adopted != null) adopted(doc);

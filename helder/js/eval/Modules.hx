@@ -276,6 +276,15 @@ class Modules {
 			if (r == null || r == ambiguous) Lib.error("SyntaxError", "The requested module '" + g.requested[e.request].url + "' does not provide an export named '" + e.imported + "'");
 		}
 		// (its function declarations made before any module runs: cycles see them)
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
+		helder.js.Bridge.linkModuleGraph(graph);
+		for (g in graph) if (g.status == 0) {
+			g.closure = null;
+			g.def.imports = null;
+			g.def.requests = null;
+			g.status = 1;
+		}
+		#else
 		for (g in graph) if (g.status == 0) {
 			var cvs = g.code.closureVars, n = g.def.imports.length;
 			var fd = g.code.consts;
@@ -288,6 +297,7 @@ class Modules {
 			g.def.requests = null;
 			g.status = 1;
 		}
+		#end
 	}
 
 	// ---- the namespace
@@ -304,8 +314,12 @@ class Modules {
 			var cell = r;
 			// (a live binding: read each time; Lib's accessors are not the spec's data properties, a limit)
 			ns.setOwn(name, new Accessor(Builtins.nativeFunction(name, 0, (_, _, _) -> {
+				#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
+				return helder.js.Bridge.readModuleCell(cell, name);
+				#else
 				if (!cell.isNum && Lib.same(cell.v, Run.UNINIT)) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
 				return cell.box();
+				#end
 			}), null), Attr.LOCKED);
 		}
 		ns.setOwn(Symbols.toStringTag, "Module", Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
@@ -360,9 +374,13 @@ class Modules {
 			throw e;
 		}
 		function body():Dynamic {
+			#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
+			return helder.js.Bridge.evalModule(m);
+			#else
 			var fn = Run.make(m.code, m.refs);
 			var r = Run.call(fn, fn.code, Lib.undef(), [], Lib.undef());
 			return m.code.funcKind == FuncKind.NORMAL ? null : r;
+			#end
 		}
 		if (pending.length == 0) {
 			try m.promise = body() catch (e:Dynamic) {

@@ -5,6 +5,10 @@ import helder.js.Builtins;
 import helder.js.Dates;
 import helder.js.dom.Bind;
 import helder.js.dom.Dom;
+import helder.js.eval.Def.FuncKind;
+import helder.js.eval.Modules.Module;
+import helder.js.eval.Run;
+import helder.js.eval.Run.Ref;
 import helder.js.Host;
 import helder.js.Ir;
 import helder.js.Lib;
@@ -38,6 +42,8 @@ class Bridge {
 
 	// Identity-preserving map: Haxe JsObject/JsFunction -> VM I64 Val (pinned as GC roots while alive)
 	static var haxeToVm:haxe.ds.ObjectMap<JsObject, I64> = null;
+	static var refToVmCell:haxe.ds.ObjectMap<Ref, I64> = null;
+	static var modFns:haxe.ds.ObjectMap<Module, I64> = null;
 	static var vmRoots:Array<I64> = [];
 
 	// Core ES globals owned natively by our fast VM (do NOT overwrite with legacy Builtins)
@@ -62,6 +68,8 @@ class Bridge {
 		if (booted) return;
 		booted = true;
 		haxeToVm = new haxe.ds.ObjectMap();
+		refToVmCell = new haxe.ds.ObjectMap();
+		modFns = new haxe.ds.ObjectMap();
 		vmRoots = [];
 		Host.init(null, jit, mainStackPtr);
 		baseGlobalCount = Ir.globalNames.length;
@@ -69,6 +77,23 @@ class Bridge {
 		Host.onIndexedGet = indexedGet;
 		Host.onIndexedSet = indexedSet;
 		Host.onNamedGet = namedGet;
+		Host.onDynamicImport = (specVal, refUrl) -> {
+			if (Run.dynamicImport != null) {
+				try {
+					return toVal(Run.dynamicImport(toHaxe(specVal), refUrl));
+				} catch (e:Dynamic) {
+					var p = PromiseRt.makePromise();
+					PromiseRt.rejectPromise(p, toVal(e));
+					return p;
+				}
+			}
+			var p = PromiseRt.makePromise();
+			var err = Heap.newObj(Rt.errProto);
+			Rt.objSetOwn(err, Rt.sName, Val.ofStr(Heap.internHx("TypeError")));
+			Rt.objSetOwn(err, Rt.sMessage, Val.ofStr(Heap.fromHx("import() is not supported here")));
+			PromiseRt.rejectPromise(p, Val.ofObj(err));
+			return p;
+		};
 		// Wire Promises.eventHost into PromiseRt.loop if present
 		syncEventHost();
 		// Sync any already-installed DOM globals (e.g. during Realm.boot -> WindowScript.install before Dom.adopt)
@@ -94,6 +119,8 @@ class Bridge {
 			nextRoots.push(v);
 		}
 		haxeToVm = nextMap;
+		refToVmCell = new haxe.ds.ObjectMap();
+		modFns = new haxe.ds.ObjectMap();
 		vmRoots = nextRoots;
 		// Clear user-added globals & lexical declarations from previous document
 		for (i in baseGlobalCount...Ir.globalNames.length) {
@@ -528,6 +555,83 @@ class Bridge {
 			throw toHaxe(err);
 		}
 		return toHaxe(res);
+	}
+
+	// Link an ES module graph's Ref cells onto native VM upval cells and hoist exported functions
+	public static function linkModuleGraph(graph:Array<Module>):Void {
+		if (!booted) boot();
+		// Pass 1: map every module Ref cell to a single shared native VM Cell
+		for (g in graph) {
+			if (g.status != 0 || g.refs == null) continue;
+			for (i in 0...g.refs.length) {
+				var r = g.refs[i];
+				if (r == null || refToVmCell.exists(r)) continue;
+				var initV:I64 = (!r.isNum && Lib.same(r.v, Run.UNINIT)) ? Val.HOLE() : toVal(r.box());
+				var cv = Val.ofCell(Heap.newCell(initV));
+				refToVmCell.set(r, cv);
+				vmRoots.push(cv);
+			}
+		}
+		// Pass 2: compile each module into VM Proto, bind upvals, and hoist module function declarations
+		for (g in graph) {
+			if (g.status != 0 || g.code == null) continue;
+			var proto = Ir.compile(g.code, false);
+			var nup = g.refs != null ? g.refs.length : 0;
+			var upvals = nup > 0 ? Heap.newUpvals(nup) : Ptr.nil();
+			for (i in 0...nup) {
+				var cv = refToVmCell.get(g.refs[i]);
+				Mem.setPtr(upvals, i * 8, Val.asPtr(cv));
+			}
+			var fnPtr = Heap.newFn(proto.id, 0, proto.meta, upvals, Val.NULL());
+			var fnVal = Val.ofFn(fnPtr);
+			modFns.set(g, fnVal);
+			vmRoots.push(fnVal);
+			// Hoist module-level function declarations before any module executes (supports circular imports)
+			var cvs = g.code.closureVars;
+			var impN = g.def != null && g.def.imports != null ? g.def.imports.length : 0;
+			if (cvs != null && g.code.functions != null) {
+				for (i in impN...cvs.length - 1) {
+					var pool:Null<Int> = g.code.functions.get(cvs[i].name);
+					if (pool != null && proto.childProtoIds != null) {
+						var childPid = proto.childProtoIds.get(pool);
+						if (childPid != null) {
+							var hoistedFn = Vm.makeClosure(childPid, proto, Ptr.nil(), upvals);
+							var cellPtr = Val.asPtr(refToVmCell.get(g.refs[i]));
+							Mem.setI64(cellPtr, 0, hoistedFn);
+							Heap.writeBarrierVal(cellPtr, hoistedFn);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Read a live ES module export binding from its native VM Cell (for `import * as ns`)
+	public static function readModuleCell(cell:Ref, name:String):Dynamic {
+		if (refToVmCell != null && refToVmCell.exists(cell)) {
+			var v = Mem.getI64(Val.asPtr(refToVmCell.get(cell)), 0);
+			if (v == Val.HOLE()) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+			return toHaxe(v);
+		}
+		if (!cell.isNum && Lib.same(cell.v, Run.UNINIT)) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+		return cell.box();
+	}
+
+	// Evaluate a linked ES module body on the new VM + JIT engine
+	public static function evalModule(m:Module):Dynamic {
+		if (!booted) boot();
+		if (modFns == null || !modFns.exists(m)) return null;
+		var fnVal = modFns.get(m);
+		var fnPtr = Val.asPtr(fnVal);
+		var pid = Mem.getI32(fnPtr, Val.FN_PROTO_ID);
+		var res = Vm.execJs(fnPtr, pid, Val.UNDEF(), Ptr.nil(), 0, false);
+		if (res == Val.EXC() || Rt.hasExc) {
+			var err = Rt.excVal;
+			Rt.hasExc = false;
+			throw toHaxe(err);
+		}
+		PromiseRt.drainMicrotasks();
+		return m.code.funcKind == FuncKind.NORMAL ? null : toHaxe(res);
 	}
 }
 

@@ -245,6 +245,7 @@ class Proto {
 
 	// Haxe-side metadata for closures, switch tables, global decls, JIT/OSR
 	public var closureVars:Array<ClosureVar>;
+	public var childProtoIds:Map<Int, Int> = null;
 	public var switches:Array<SwitchTable> = [];
 	public var globalDecls:Array<Array<GlobalInitEntry>> = [];
 	public var loopHeaders:Array<Bool> = [];
@@ -401,6 +402,7 @@ class Ir {
 				}
 			}
 		}
+		p.childProtoIds = childProtoIds;
 
 		var qcode = c.code;
 		var qlen = qcode.length;
@@ -1211,6 +1213,17 @@ class Ir {
 					emit(IrOp.COPY_PROPS, S(sp - 1 - (mask & 3)), S(sp - 1 - ((mask >> 2) & 7)), 0);
 				case Op.regexp:
 					emit(IrOp.REGEXP, S(sp - 2), S(sp - 2), S(sp - 1));
+				case Op.import_:
+					var fnC = addConst(Rt.makeNativeFn(Host.B_DYN_IMPORT, 2));
+					var urlC = addConst(Val.ofStr(Heap.fromHx(c.url != null ? c.url : "")));
+					var cic = callIcCount++;
+					var fReg = S(sp);
+					var a0Reg = S(sp + 1);
+					var a1Reg = S(sp + 2);
+					emit(IrOp.LOAD_K, fReg, 0, fnC);
+					emit(IrOp.MOV, a0Reg, S(sp - 1), 0);
+					emit(IrOp.LOAD_K, a1Reg, 0, urlC);
+					emit(IrOp.CALL, S(sp - 1), fReg, 2 | (cic << 8));
 				case Op.set_home_object:
 					emit(IrOp.SET_HOME_OBJ, S(sp - 2), S(sp - 1), 0);
 

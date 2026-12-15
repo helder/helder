@@ -14,10 +14,10 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
-#if helder_new_vm
-@:hxmc.c extern class GcStubCall {
-#else
+#if helder_jit3
 @:hxmc.c @:hxmc.fast extern class GcStubCall {
+#else
+@:hxmc.c extern class GcStubCall {
 #end
 	@:hxmc.indirect static function call1(stub:Ptr, cb:Ptr):Void;
 }

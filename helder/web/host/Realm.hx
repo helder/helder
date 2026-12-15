@@ -91,7 +91,7 @@ class Realm {
 		Promises.hostTimers.clear();
 		Promises.timers = [];
 		Promises.immediates = [];
-		#if helder_new_vm
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
 		helder.js.Bridge.reset();
 		#end
 		Run.resetLexicals();

@@ -55,7 +55,9 @@ class Host {
 	public static var onIndexedGet:(Dynamic, Int) -> I64 = null;
 	public static var onIndexedSet:(Dynamic, Int, I64) -> Bool = null;
 	public static var onNamedGet:(Dynamic, String) -> I64 = null;
+	public static var onDynamicImport:(I64, String) -> I64 = null;
 	public static inline var B_HOST_CALL = 261;
+	public static inline var B_DYN_IMPORT = 262;
 
 	public static function init(?eventHost:VmEventHost, jit:Bool = true, ?mainStackPtr:Ptr) {
 		state = new HostState();
@@ -201,6 +203,17 @@ class Host {
 	}
 
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
+		if (bid == B_DYN_IMPORT) {
+			var spec = argc > 0 ? Mem.getI64(args, 0) : Val.UNDEF();
+			var ref = argc > 1 && Val.isStr(Mem.getI64(args, 8)) ? Heap.toHx(Val.asPtr(Mem.getI64(args, 8))) : "";
+			if (onDynamicImport != null) return onDynamicImport(spec, ref);
+			var p = PromiseRt.makePromise();
+			var err = Heap.newObj(Rt.errProto);
+			Rt.objSetOwn(err, Rt.sName, Val.ofStr(Heap.internHx("TypeError")));
+			Rt.objSetOwn(err, Rt.sMessage, Val.ofStr(Heap.fromHx("import() is not supported here")));
+			PromiseRt.rejectPromise(p, Val.ofObj(err));
+			return p;
+		}
 		if (bid != B_HOST_CALL || state == null) return Val.UNDEF();
 		var idVal = !Rt.curBuiltinFn.isNull() ? Mem.getI64(Rt.curBuiltinFn, Val.FN_HOME) : Val.UNDEF();
 		if (!Val.isInt(idVal)) return Val.UNDEF();

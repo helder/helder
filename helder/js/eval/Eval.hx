@@ -81,7 +81,7 @@ class Eval {
 
 	// an indirect eval's value: global code, sloppy unless it says "use strict"
 	public static function run(src:String):Dynamic {
-		#if helder_new_vm
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
 		return helder.js.Bridge.evalScript(src);
 		#else
 		var fn = compile(src, Parser.EVAL);
@@ -94,7 +94,7 @@ class Eval {
 	// (its URL: what its import() calls resolve against)
 	public static function script(src:String, ?url:String, ?etag:String):Dynamic {
 		try {
-			#if helder_new_vm
+			#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
 			return helder.js.Bridge.evalScript(src, url);
 			#else
 			var fn = compile(src, Parser.SCRIPT, url, etag);

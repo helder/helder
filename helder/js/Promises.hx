@@ -734,8 +734,8 @@ class Promises {
 	}
 
 	public static function drain():Void {
-		#if helder_new_vm
-		helder.js.PromiseRt.drainMicrotasks();
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi" && helder.eval)
+		if (helder.js.Bridge.booted) helder.js.PromiseRt.drainMicrotasks();
 		#end
 		if (draining) return;
 		draining = true;
