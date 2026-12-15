@@ -169,6 +169,10 @@ class Val {
 	public static inline var ARR_PROTO    = 24;
 	public static inline var ARR_PROPS    = 32;
 	public static inline var ARR_INLINE   = 40;
+	public static inline var ARR_BUF      = 40; // shared ArrayBuffer Val when (ARR_FLAGS & ARR_FLAG_SHARED) != 0
+	public static inline var ARR_BYTE_OFF = 48; // byteOffset (i32) for TypedArray views
+	public static inline var ARR_BYTE_LEN = 52; // byteLength (i32) for TypedArray views
+	public static inline var ARR_FLAG_SHARED = 2;
 	public static inline var ARR_INLINE_BYTES = 48;
 	public static inline var ARR_INLINE_INT_CAP = 12;
 	public static inline var ARR_INLINE_VAL_CAP = 6;
@@ -187,10 +191,11 @@ class Val {
 	public static inline var ELEM_I16       = 10; // Int16Array (2B)
 	public static inline var ELEM_U16       = 11; // Uint16Array (2B)
 	public static inline var ELEM_F32       = 12; // Float32Array (4B)
+	public static inline var ELEM_U8C       = 13; // Uint8ClampedArray (1B)
 
-	public static inline var EIC_BIT_OBJ     = 1 << 13; // 0x2000: keyed-object IC seen
-	public static inline var EIC_BIT_STR     = 1 << 14; // 0x4000: string charAt seen
-	public static inline var EIC_BIT_OBJ_INT = 1 << 15; // 0x8000: dense integer-indexed Obj seen
+	public static inline var EIC_BIT_OBJ     = 1 << 14; // 0x4000: keyed-object IC seen
+	public static inline var EIC_BIT_STR     = 1 << 15; // 0x8000: string charAt seen
+	public static inline var EIC_BIT_OBJ_INT = 1 << 16; // 0x10000: dense integer-indexed Obj seen
 
 	// Dict (40 bytes):
 	// [0]=count(i32), [4]=mask(i32), [8]=used(i32), [12]=orderCount(i32),
@@ -1777,7 +1782,7 @@ class Heap {
 	public static inline function elemSize(kind:Int):Int {
 		return switch kind {
 			case Val.ELEM_INT | Val.ELEM_I32 | Val.ELEM_U32 | Val.ELEM_F32: 4;
-			case Val.ELEM_U8 | Val.ELEM_I8: 1;
+			case Val.ELEM_U8 | Val.ELEM_I8 | Val.ELEM_U8C: 1;
 			case Val.ELEM_I16 | Val.ELEM_U16: 2;
 			case _: 8;
 		}
@@ -1854,6 +1859,21 @@ class Heap {
 		Mem.setPtr(a, Val.ARR_DATA, data);
 		Mem.setI64(a, Val.ARR_PROTO, proto);
 		Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+		return a;
+	}
+
+	public static function newArrView(len:Int, kind:Int, dataPtr:Ptr, proto:I64, abVal:I64, byteOff:Int, byteLen:Int):Ptr {
+		var a = allocGc(Val.ARR_SIZE, Val.GC_ARR);
+		Mem.setI32(a, Val.ARR_LEN, len);
+		Mem.setI32(a, Val.ARR_CAP, len);
+		Mem.setI32(a, Val.ARR_KIND, kind);
+		Mem.setI32(a, Val.ARR_FLAGS, 1 | Val.ARR_FLAG_SHARED);
+		Mem.setPtr(a, Val.ARR_DATA, dataPtr);
+		Mem.setI64(a, Val.ARR_PROTO, proto);
+		Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+		Mem.setI64(a, Val.ARR_BUF, abVal);
+		Mem.setI32(a, Val.ARR_BYTE_OFF, byteOff);
+		Mem.setI32(a, Val.ARR_BYTE_LEN, byteLen);
 		return a;
 	}
 
@@ -1943,7 +1963,7 @@ class Heap {
 			case Val.ELEM_HOLEY | Val.ELEM_HOLEY_DBL:
 				var v = Mem.getI64(data, idx * 8);
 				v == Val.HOLE() ? Val.UNDEF() : v;
-			case Val.ELEM_U8: Val.ofInt(Mem.getU8(data, idx));
+			case Val.ELEM_U8 | Val.ELEM_U8C: Val.ofInt(Mem.getU8(data, idx));
 			case Val.ELEM_I8: Val.ofInt(Mem.getI8(data, idx));
 			case Val.ELEM_I16: Val.ofInt(Mem.getI16(data, idx * 2));
 			case Val.ELEM_U16: Val.ofInt(Mem.getU16(data, idx * 2));
@@ -1993,6 +2013,21 @@ class Heap {
 			var iv = Val.isInt(val) ? Val.asInt(val) : Std.int(f);
 			switch kind {
 				case Val.ELEM_U8 | Val.ELEM_I8: Mem.setI8(data, idx, iv);
+				case Val.ELEM_U8C:
+					var c:Int;
+					if (f != f || f <= 0.0) c = 0;
+					else if (f >= 255.0) c = 255;
+					else {
+						var fl = Math.ffloor(f);
+						var diff = f - fl;
+						if (diff < 0.5) c = Std.int(fl);
+						else if (diff > 0.5) c = Std.int(fl) + 1;
+						else {
+							var fi = Std.int(fl);
+							c = (fi & 1) == 0 ? fi : fi + 1; // ES6 round-half-to-even
+						}
+					}
+					Mem.setI8(data, idx, c);
 				case Val.ELEM_I16 | Val.ELEM_U16: Mem.setI16(data, idx * 2, iv);
 				case Val.ELEM_I32 | Val.ELEM_U32: Mem.setI32(data, idx * 4, iv);
 				case Val.ELEM_F64: Mem.setF64(data, idx * 8, f);

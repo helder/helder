@@ -418,7 +418,7 @@ class Gc {
 					// Leaf string: never push to markBuf
 				} else if (t == Val.T_ARR) {
 					var ak = Mem.getI32(p, Val.ARR_KIND);
-					if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull()) {
+					if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull() && (Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
 						// Primitive-only array with no own props: mark proto inline if non-default, skip markBuf!
 						var pv = Mem.getI64(p, Val.ARR_PROTO);
 						if (pv != Rt.arrProto) {
@@ -693,6 +693,7 @@ class Gc {
 			case Val.GC_ARR:
 				markVal(Mem.getI64(p, Val.ARR_PROTO));
 				markPtr(Mem.getPtr(p, Val.ARR_PROPS));
+				if ((Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0) markVal(Mem.getI64(p, Val.ARR_BUF));
 				var ak = Mem.getI32(p, Val.ARR_KIND);
 				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
 					var len = Mem.getI32(p, Val.ARR_LEN);
@@ -803,6 +804,7 @@ class Gc {
 				if (ap != arrProto) markValMajor(ap);
 				var pr = Mem.getPtr(p, Val.ARR_PROPS);
 				if (!pr.isNull()) markPtrMajor(pr);
+				if ((Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0) markValMajor(Mem.getI64(p, Val.ARR_BUF));
 				var ak = Mem.getI32(p, Val.ARR_KIND);
 				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
 					var len = Mem.getI32(p, Val.ARR_LEN);
@@ -846,7 +848,7 @@ class Gc {
 					if (t != Val.T_STR) {
 						if (t == Val.T_ARR) {
 							var ak = Mem.getI32(tp, Val.ARR_KIND);
-							if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(tp, Val.ARR_PROPS).isNull()) {
+							if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(tp, Val.ARR_PROPS).isNull() && (Mem.getI32(tp, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
 								var ap = Mem.getI64(tp, Val.ARR_PROTO);
 								if (ap != arrProto) markVal(ap);
 							} else {
@@ -918,6 +920,7 @@ class Gc {
 				if (ap != arrProto) markValMinor(ap);
 				var pr = Mem.getPtr(p, Val.ARR_PROPS);
 				if (!pr.isNull()) markPtr(pr);
+				if ((Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0) markValMinor(Mem.getI64(p, Val.ARR_BUF));
 				var ak = Mem.getI32(p, Val.ARR_KIND);
 				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
 					var len = Mem.getI32(p, Val.ARR_LEN);
@@ -967,8 +970,10 @@ class Gc {
 					Heap.onSweepDeadObj(p);
 				}
 			case Val.GC_ARR:
-				var d = Mem.getPtr(p, Val.ARR_DATA);
-				if (!d.isNull() && d != p.add(Val.ARR_INLINE)) Heap.rawFree(d);
+				if ((Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
+					var d = Mem.getPtr(p, Val.ARR_DATA);
+					if (!d.isNull() && d != p.add(Val.ARR_INLINE)) Heap.rawFree(d);
+				}
 			case Val.GC_DICT:
 				var e = Mem.getPtr(p, Val.DICT_ENTRIES);
 				if (!e.isNull()) Heap.rawFree(e);
@@ -985,8 +990,10 @@ class Gc {
 				var cap = Mem.getI32(p, Val.OBJ_CAP);
 				(sid != 0 || (cap & 0x40000000) == 0) ? (cap & 0x3FFFFFFF) * 8 : 0;
 			case Val.GC_ARR:
-				var d = Mem.getPtr(p, Val.ARR_DATA);
-				d.isNull() || d == p.add(Val.ARR_INLINE) ? 0 : Mem.getI32(p, Val.ARR_CAP) * Heap.elemSize(Mem.getI32(p, Val.ARR_KIND));
+				if ((Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0) 0 else {
+					var d = Mem.getPtr(p, Val.ARR_DATA);
+					d.isNull() || d == p.add(Val.ARR_INLINE) ? 0 : Mem.getI32(p, Val.ARR_CAP) * Heap.elemSize(Mem.getI32(p, Val.ARR_KIND));
+				}
 			case Val.GC_DICT:
 				(Mem.getI32(p, Val.DICT_MASK) + 1) * 16 + Mem.getI32(p, Val.DICT_OCAP) * 8;
 			case _: 0;

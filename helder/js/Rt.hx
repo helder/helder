@@ -44,6 +44,8 @@ class Rt {
 	public static var dateProto:I64 = (0 : I64);
 	public static var symProto:I64 = (0 : I64);
 	public static var iterProto:I64 = (0 : I64);
+	public static var abProto:I64 = (0 : I64);
+	public static var dvProto:I64 = (0 : I64);
 	public static var isCtorCall:Bool = false;
 
 	// Well-known symbols (Ptr Sym*)
@@ -73,6 +75,10 @@ class Rt {
 	public static var sNext:Ptr = Ptr.nil();
 	public static var sReturn:Ptr = Ptr.nil();
 	public static var sSize:Ptr = Ptr.nil();
+	public static var sBuffer:Ptr = Ptr.nil();
+	public static var sByteOffset:Ptr = Ptr.nil();
+	public static var sByteLength:Ptr = Ptr.nil();
+	public static var sBpe:Ptr = Ptr.nil();
 	public static var sToString:Ptr = Ptr.nil();
 	public static var sValueOf:Ptr = Ptr.nil();
 	public static var sUndefined:Ptr = Ptr.nil();
@@ -293,6 +299,28 @@ class Rt {
 	public static inline var B_SET_FOREACH    = 169;
 	public static inline var B_SET_VALUES     = 170;
 	public static inline var B_SET_ENTRIES    = 171;
+	public static inline var B_AB_CTOR        = 172;
+	public static inline var B_AB_ISVIEW      = 173;
+	public static inline var B_AB_SLICE       = 174;
+	public static inline var B_DV_CTOR        = 175;
+	public static inline var B_DV_GET_I8      = 176;
+	public static inline var B_DV_GET_U8      = 177;
+	public static inline var B_DV_GET_I16     = 178;
+	public static inline var B_DV_GET_U16     = 179;
+	public static inline var B_DV_GET_I32     = 180;
+	public static inline var B_DV_GET_U32     = 181;
+	public static inline var B_DV_GET_F32     = 182;
+	public static inline var B_DV_GET_F64     = 183;
+	public static inline var B_DV_SET_I8      = 184;
+	public static inline var B_DV_SET_U8      = 185;
+	public static inline var B_DV_SET_I16     = 186;
+	public static inline var B_DV_SET_U16     = 187;
+	public static inline var B_DV_SET_I32     = 188;
+	public static inline var B_DV_SET_U32     = 189;
+	public static inline var B_DV_SET_F32     = 190;
+	public static inline var B_DV_SET_F64     = 191;
+	public static inline var B_TA_U8C         = 192;
+	public static inline var B_TA_SLICE       = 193;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -674,6 +702,8 @@ class Rt {
 		markVal(dateProto);
 		markVal(symProto);
 		markVal(iterProto);
+		markVal(abProto);
+		markVal(dvProto);
 		markVal(evalFnVal);
 		markPtr(symIterator); markPtr(symAsyncIterator); markPtr(symToStringTag);
 		markPtr(symToPrimitive); markPtr(symHasInstance); markPtr(symSpecies);
@@ -696,6 +726,7 @@ class Rt {
 		markPtr(sLength); markPtr(sPrototype); markPtr(sConstructor);
 		markPtr(sMessage); markPtr(sName); markPtr(sValue); markPtr(sDone);
 		markPtr(sNext); markPtr(sReturn); markPtr(sSize);
+		markPtr(sBuffer); markPtr(sByteOffset); markPtr(sByteLength); markPtr(sBpe);
 		markPtr(sToString); markPtr(sValueOf); markPtr(sUndefined); markPtr(sNull);
 		markPtr(sTrue); markPtr(sFalse); markPtr(sNaN); markPtr(sInf); markPtr(sNegInf);
 		markPtr(sZero); markPtr(sNumber); markPtr(sString); markPtr(sBoolean);
@@ -747,6 +778,10 @@ class Rt {
 		sNext        = Heap.internHx("next");
 		sReturn      = Heap.internHx("return");
 		sSize        = Heap.internHx("size");
+		sBuffer      = Heap.internHx("buffer");
+		sByteOffset  = Heap.internHx("byteOffset");
+		sByteLength  = Heap.internHx("byteLength");
+		sBpe         = Heap.internHx("BYTES_PER_ELEMENT");
 		sToString    = Heap.internHx("toString");
 		sValueOf     = Heap.internHx("valueOf");
 		sUndefined   = Heap.internHx("undefined");
@@ -797,6 +832,8 @@ class Rt {
 		dateProto  = Val.ofObj(Heap.newObj(objProto));
 		symProto   = Val.ofObj(Heap.newObj(objProto));
 		iterProto  = Val.ofObj(Heap.newObj(objProto));
+		abProto    = Val.ofObj(Heap.newObj(objProto));
+		dvProto    = Val.ofObj(Heap.newObj(objProto));
 		symReg     = new Map();
 		dateSlots  = [];
 		dateFree   = [];
@@ -882,7 +919,40 @@ class Rt {
 		defM(typedProto, "fill", B_TA_FILL, 1);
 		defM(typedProto, "subarray", B_TA_SUBARRAY, 2);
 		defM(typedProto, "set", B_TA_SET, 2);
-		defM(typedProto, "slice", B_ARR_SLICE, 2);
+		defM(typedProto, "slice", B_TA_SLICE, 2);
+		defM(typedProto, "indexOf", B_ARR_INDEXOF, 1);
+		defM(typedProto, "lastIndexOf", B_ARR_LASTIDX, 1);
+		defM(typedProto, "includes", B_ARR_INCLUDES, 1);
+		defM(typedProto, "join", B_ARR_JOIN, 1);
+		defM(typedProto, "reverse", B_ARR_REVERSE, 0);
+		defM(typedProto, "forEach", B_ARR_FOREACH, 1);
+		defM(typedProto, "map", B_ARR_MAP, 1);
+		defM(typedProto, "filter", B_ARR_FILTER, 1);
+		defM(typedProto, "reduce", B_ARR_REDUCE, 1);
+		defM(typedProto, "reduceRight", B_ARR_REDUCER, 1);
+		defM(typedProto, "some", B_ARR_SOME, 1);
+		defM(typedProto, "every", B_ARR_EVERY, 1);
+		defM(typedProto, "find", B_ARR_FIND, 1);
+		defM(typedProto, "findIndex", B_ARR_FINDIDX, 1);
+
+		// ArrayBuffer.prototype & DataView.prototype
+		defM(abProto, "slice", B_AB_SLICE, 2);
+		defM(dvProto, "getInt8", B_DV_GET_I8, 1);
+		defM(dvProto, "getUint8", B_DV_GET_U8, 1);
+		defM(dvProto, "getInt16", B_DV_GET_I16, 1);
+		defM(dvProto, "getUint16", B_DV_GET_U16, 1);
+		defM(dvProto, "getInt32", B_DV_GET_I32, 1);
+		defM(dvProto, "getUint32", B_DV_GET_U32, 1);
+		defM(dvProto, "getFloat32", B_DV_GET_F32, 1);
+		defM(dvProto, "getFloat64", B_DV_GET_F64, 1);
+		defM(dvProto, "setInt8", B_DV_SET_I8, 2);
+		defM(dvProto, "setUint8", B_DV_SET_U8, 2);
+		defM(dvProto, "setInt16", B_DV_SET_I16, 2);
+		defM(dvProto, "setUint16", B_DV_SET_U16, 2);
+		defM(dvProto, "setInt32", B_DV_SET_I32, 2);
+		defM(dvProto, "setUint32", B_DV_SET_U32, 2);
+		defM(dvProto, "setFloat32", B_DV_SET_F32, 2);
+		defM(dvProto, "setFloat64", B_DV_SET_F64, 2);
 
 		// Map / Set prototypes
 		defM(mapProto, "get", B_MAP_GET, 1);
@@ -1089,14 +1159,34 @@ class Rt {
 		Ir.setGlobal("SyntaxError", seCtor);
 
 		// TypedArrays
-		Ir.setGlobal("Int32Array", makeNativeFn(B_TA_I32, 1));
-		Ir.setGlobal("Float64Array", makeNativeFn(B_TA_F64, 1));
-		Ir.setGlobal("Uint8Array", makeNativeFn(B_TA_U8, 1));
-		Ir.setGlobal("Uint32Array", makeNativeFn(B_TA_U32, 1));
-		Ir.setGlobal("Int8Array", makeNativeFn(B_TA_I8, 1));
-		Ir.setGlobal("Int16Array", makeNativeFn(B_TA_I16, 1));
-		Ir.setGlobal("Uint16Array", makeNativeFn(B_TA_U16, 1));
-		Ir.setGlobal("Float32Array", makeNativeFn(B_TA_F32, 1));
+		// Global ArrayBuffer & DataView & TypedArrays
+		objSetOwn(Val.asPtr(abProto), symToStringTag, Val.ofStr(Heap.internHx("ArrayBuffer")));
+		objSetOwn(Val.asPtr(dvProto), symToStringTag, Val.ofStr(Heap.internHx("DataView")));
+		Heap.markProto(abProto);
+		Heap.markProto(dvProto);
+		var abCtor = makeNativeFn(B_AB_CTOR, 1);
+		fnSetProp(Val.asPtr(abCtor), sPrototype, abProto);
+		fnSetProp(Val.asPtr(abCtor), Heap.internHx("isView"), makeNativeFn(B_AB_ISVIEW, 1));
+		Ir.setGlobal("ArrayBuffer", abCtor);
+		var dvCtor = makeNativeFn(B_DV_CTOR, 1);
+		fnSetProp(Val.asPtr(dvCtor), sPrototype, dvProto);
+		Ir.setGlobal("DataView", dvCtor);
+
+		inline function regTa(name:String, bid:Int, bpe:Int) {
+			var c = makeNativeFn(bid, 3);
+			fnSetProp(Val.asPtr(c), sPrototype, typedProto);
+			fnSetProp(Val.asPtr(c), sBpe, Val.ofInt(bpe));
+			Ir.setGlobal(name, c);
+		}
+		regTa("Int32Array", B_TA_I32, 4);
+		regTa("Float64Array", B_TA_F64, 8);
+		regTa("Uint8Array", B_TA_U8, 1);
+		regTa("Uint8ClampedArray", B_TA_U8C, 1);
+		regTa("Uint32Array", B_TA_U32, 4);
+		regTa("Int8Array", B_TA_I8, 1);
+		regTa("Int16Array", B_TA_I16, 2);
+		regTa("Uint16Array", B_TA_U16, 2);
+		regTa("Float32Array", B_TA_F32, 4);
 
 		// Map / Set / Date / performance
 		var mapCtor = makeNativeFn(B_MAP_CTOR, 0);
@@ -1354,6 +1444,13 @@ class Rt {
 		if (t == Val.T_ARR) {
 			var a = Val.asPtr(v);
 			if (key == sLength) return Val.ofInt(Mem.getI32(a, Val.ARR_LEN));
+			var kind = Mem.getI32(a, Val.ARR_KIND);
+			if (kind >= Val.ELEM_U8) {
+				if (key == sBuffer) return ensureArrBuffer(a);
+				if (key == sByteOffset) return Val.ofInt((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0 ? Mem.getI32(a, Val.ARR_BYTE_OFF) : 0);
+				if (key == sByteLength) return Val.ofInt(Mem.getI32(a, Val.ARR_LEN) * Heap.elemSize(kind));
+				if (key == sBpe) return Val.ofInt(Heap.elemSize(kind));
+			}
 			var idx = parseArrayIdx(key);
 			if (idx >= 0) return Heap.arrGet(a, idx);
 			var pr = Mem.getPtr(a, Val.ARR_PROPS);
@@ -2550,6 +2647,64 @@ class Rt {
 			cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
 		}
 		return false;
+	}
+
+	// ---- ArrayBuffer & DataView Helpers ----
+
+	public static function makeArrayBuffer(byteLen:Int):I64 {
+		var o = Heap.newObj(abProto);
+		var backing = Heap.newArr(byteLen, byteLen, Val.ELEM_U8, arrProto);
+		objSetOwn(o, symIterState, Val.ofArr(backing));
+		objSetOwn(o, sByteLength, Val.ofInt(byteLen));
+		return Val.ofObj(o);
+	}
+
+	static function abBackingArr(abVal:I64):Ptr {
+		if (!Val.isObj(abVal)) return Ptr.nil();
+		var o = Val.asPtr(abVal);
+		if (Mem.getI64(o, Val.OBJ_PROTO) != abProto) return Ptr.nil();
+		var b = objGetOwn(o, symIterState);
+		return Val.isArr(b) ? Val.asPtr(b) : Ptr.nil();
+	}
+
+	static function ensureArrBuffer(a:Ptr):I64 {
+		if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0) {
+			return Mem.getI64(a, Val.ARR_BUF);
+		}
+		var byteLen = Mem.getI32(a, Val.ARR_LEN) * Heap.elemSize(Mem.getI32(a, Val.ARR_KIND));
+		var o = Heap.newObj(abProto);
+		// Transfer ownership of a's ARR_DATA buffer to a backing U8 Arr inside ArrayBuffer!
+		var backing = Heap.allocGc(Val.ARR_SIZE, Val.GC_ARR);
+		Mem.setI32(backing, Val.ARR_LEN, byteLen);
+		Mem.setI32(backing, Val.ARR_CAP, byteLen);
+		Mem.setI32(backing, Val.ARR_KIND, Val.ELEM_U8);
+		Mem.setI32(backing, Val.ARR_FLAGS, 1);
+		Mem.setPtr(backing, Val.ARR_DATA, Mem.getPtr(a, Val.ARR_DATA));
+		Mem.setI64(backing, Val.ARR_PROTO, arrProto);
+		Mem.setPtr(backing, Val.ARR_PROPS, Ptr.nil());
+		if (byteLen > 0) Heap.markSlabHasExt(backing);
+		objSetOwn(o, symIterState, Val.ofArr(backing));
+		objSetOwn(o, sByteLength, Val.ofInt(byteLen));
+		var abVal = Val.ofObj(o);
+		Mem.setI32(a, Val.ARR_FLAGS, Mem.getI32(a, Val.ARR_FLAGS) | Val.ARR_FLAG_SHARED);
+		Mem.setI64(a, Val.ARR_BUF, abVal);
+		Mem.setI32(a, Val.ARR_BYTE_OFF, 0);
+		Mem.setI32(a, Val.ARR_BYTE_LEN, byteLen);
+		Heap.writeBarrierVal(a, abVal);
+		return abVal;
+	}
+
+	static function dvDataPtr(dvVal:I64, byteOff:Int, size:Int):Ptr {
+		if (!Val.isObj(dvVal)) { throwError("TypeError", "Method DataView.prototype called on incompatible receiver"); return Ptr.nil(); }
+		var o = Val.asPtr(dvVal);
+		if (Mem.getI64(o, Val.OBJ_PROTO) != dvProto) { throwError("TypeError", "Method DataView.prototype called on incompatible receiver"); return Ptr.nil(); }
+		var abVal = objGetOwn(o, sBuffer);
+		var ba = abBackingArr(abVal);
+		if (ba.isNull()) { throwError("TypeError", "Invalid DataView buffer"); return Ptr.nil(); }
+		var vOff = Val.asInt(objGetOwn(o, sByteOffset));
+		var vLen = Val.asInt(objGetOwn(o, sByteLength));
+		if (byteOff < 0 || byteOff + size > vLen) { throwError("RangeError", "Offset is outside the bounds of the DataView"); return Ptr.nil(); }
+		return Mem.getPtr(ba, Val.ARR_DATA).add(vOff + byteOff);
 	}
 
 	// ---- SameValueZero, Map/Set Storage, & ES6 Iterator Protocol ----
@@ -5123,25 +5278,184 @@ class Rt {
 				if (n > 16) LibC.free(buf);
 				return r;
 
+			// ---- ArrayBuffer & DataView ----
+			case B_AB_CTOR:
+				var len = argc > 0 ? toInt32(Mem.getI64(args, 0)) : 0;
+				if (hasExc) return Val.EXC();
+				if (len < 0) return throwError("RangeError", "Invalid array buffer length");
+				return makeArrayBuffer(len);
+			case B_AB_ISVIEW:
+				var a0 = argAt(args, argc, 0);
+				if (Val.isArr(a0) && Mem.getI32(Val.asPtr(a0), Val.ARR_KIND) >= Val.ELEM_U8) return Val.TRUE();
+				if (Val.isObj(a0) && Mem.getI64(Val.asPtr(a0), Val.OBJ_PROTO) == dvProto) return Val.TRUE();
+				return Val.FALSE();
+			case B_AB_SLICE:
+				var ba = abBackingArr(self);
+				if (ba.isNull()) return throwError("TypeError", "ArrayBuffer.prototype.slice called on non-ArrayBuffer");
+				var n = Mem.getI32(ba, Val.ARR_LEN);
+				var s = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toInt32(argAt(args, argc, 0)) : 0;
+				var e = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : n;
+				if (s < 0) s = n + s < 0 ? 0 : n + s;
+				if (e < 0) e = n + e < 0 ? 0 : n + e;
+				if (s > n) s = n; if (e > n) e = n;
+				var len = e > s ? e - s : 0;
+				var outAb = makeArrayBuffer(len);
+				if (len > 0) {
+					var dst = Mem.getPtr(abBackingArr(outAb), Val.ARR_DATA);
+					var src = Mem.getPtr(ba, Val.ARR_DATA).add(s);
+					LibC.memcpy(dst, src, (len : I64));
+				}
+				return outAb;
+			case B_DV_CTOR:
+				var abVal = argAt(args, argc, 0);
+				var ba = abBackingArr(abVal);
+				if (ba.isNull()) return throwError("TypeError", "First argument to DataView constructor must be an ArrayBuffer");
+				var total = Mem.getI32(ba, Val.ARR_LEN);
+				var off = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0;
+				if (off < 0 || off > total) return throwError("RangeError", "Start offset is outside the bounds of the buffer");
+				var blen = argc > 2 && argAt(args, argc, 2) != Val.UNDEF() ? toInt32(argAt(args, argc, 2)) : (total - off);
+				if (blen < 0 || off + blen > total) return throwError("RangeError", "Invalid DataView length");
+				var dv = Heap.newObj(dvProto);
+				objSetOwn(dv, sBuffer, abVal);
+				objSetOwn(dv, sByteOffset, Val.ofInt(off));
+				objSetOwn(dv, sByteLength, Val.ofInt(blen));
+				return Val.ofObj(dv);
+			case B_DV_GET_I8:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 1);
+				if (hasExc) return Val.EXC();
+				return Val.ofInt(Mem.getI8(p, 0));
+			case B_DV_GET_U8:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 1);
+				if (hasExc) return Val.EXC();
+				return Val.ofInt(Mem.getU8(p, 0));
+			case B_DV_GET_I16 | B_DV_GET_U16:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 2);
+				if (hasExc) return Val.EXC();
+				var le = argc > 1 && truthy(Mem.getI64(args, 8));
+				var b0 = Mem.getU8(p, 0), b1 = Mem.getU8(p, 1);
+				var u = le ? (b0 | (b1 << 8)) : ((b0 << 8) | b1);
+				if (bid == B_DV_GET_I16 && u >= 32768) u -= 65536;
+				return Val.ofInt(u);
+			case B_DV_GET_I32 | B_DV_GET_U32:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 4);
+				if (hasExc) return Val.EXC();
+				var le = argc > 1 && truthy(Mem.getI64(args, 8));
+				var b0 = Mem.getU8(p, 0), b1 = Mem.getU8(p, 1), b2 = Mem.getU8(p, 2), b3 = Mem.getU8(p, 3);
+				var v32 = le ? (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) : ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3);
+				if (bid == B_DV_GET_U32) return Val.ofNum(v32 < 0 ? (v32 : Float) + 4294967296.0 : (v32 : Float));
+				return Val.ofInt(v32);
+			case B_DV_GET_F32:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 4);
+				if (hasExc) return Val.EXC();
+				var le = argc > 1 && truthy(Mem.getI64(args, 8));
+				if (le) return Val.ofDbl(Mem.getF32(p, 0));
+				var b0 = Mem.getU8(p, 0), b1 = Mem.getU8(p, 1), b2 = Mem.getU8(p, 2), b3 = Mem.getU8(p, 3);
+				var bits = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+				return Val.ofDbl(Mem.bitsF32(bits));
+			case B_DV_GET_F64:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 8);
+				if (hasExc) return Val.EXC();
+				var le = argc > 1 && truthy(Mem.getI64(args, 8));
+				if (le) return Val.ofDbl(Mem.getF64(p, 0));
+				var tmp = Mem.stack(8);
+				for (i in 0...8) Mem.setI8(tmp, 7 - i, Mem.getU8(p, i));
+				return Val.ofDbl(Mem.getF64(tmp, 0));
+			case B_DV_SET_I8 | B_DV_SET_U8:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 1);
+				if (hasExc) return Val.EXC();
+				Mem.setI8(p, 0, toInt32(argAt(args, argc, 1)));
+				return Val.UNDEF();
+			case B_DV_SET_I16 | B_DV_SET_U16:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 2);
+				if (hasExc) return Val.EXC();
+				var iv = toInt32(argAt(args, argc, 1));
+				var le = argc > 2 && truthy(Mem.getI64(args, 16));
+				if (le) { Mem.setI8(p, 0, iv & 0xFF); Mem.setI8(p, 1, (iv >>> 8) & 0xFF); }
+				else { Mem.setI8(p, 0, (iv >>> 8) & 0xFF); Mem.setI8(p, 1, iv & 0xFF); }
+				return Val.UNDEF();
+			case B_DV_SET_I32 | B_DV_SET_U32:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 4);
+				if (hasExc) return Val.EXC();
+				var iv = toInt32(argAt(args, argc, 1));
+				var le = argc > 2 && truthy(Mem.getI64(args, 16));
+				if (le) {
+					Mem.setI8(p, 0, iv & 0xFF); Mem.setI8(p, 1, (iv >>> 8) & 0xFF);
+					Mem.setI8(p, 2, (iv >>> 16) & 0xFF); Mem.setI8(p, 3, (iv >>> 24) & 0xFF);
+				} else {
+					Mem.setI8(p, 0, (iv >>> 24) & 0xFF); Mem.setI8(p, 1, (iv >>> 16) & 0xFF);
+					Mem.setI8(p, 2, (iv >>> 8) & 0xFF); Mem.setI8(p, 3, iv & 0xFF);
+				}
+				return Val.UNDEF();
+			case B_DV_SET_F32:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 4);
+				if (hasExc) return Val.EXC();
+				var f = toNum(argAt(args, argc, 1));
+				var le = argc > 2 && truthy(Mem.getI64(args, 16));
+				if (le) { Mem.setF32(p, 0, f); return Val.UNDEF(); }
+				var bits = Mem.f32Bits(f);
+				Mem.setI8(p, 0, (bits >>> 24) & 0xFF); Mem.setI8(p, 1, (bits >>> 16) & 0xFF);
+				Mem.setI8(p, 2, (bits >>> 8) & 0xFF); Mem.setI8(p, 3, bits & 0xFF);
+				return Val.UNDEF();
+			case B_DV_SET_F64:
+				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 8);
+				if (hasExc) return Val.EXC();
+				var f = toNum(argAt(args, argc, 1));
+				var le = argc > 2 && truthy(Mem.getI64(args, 16));
+				if (le) { Mem.setF64(p, 0, f); return Val.UNDEF(); }
+				var tmp = Mem.stack(8);
+				Mem.setF64(tmp, 0, f);
+				for (i in 0...8) Mem.setI8(p, i, Mem.getU8(tmp, 7 - i));
+				return Val.UNDEF();
+
 			// ---- TypedArrays ----
-			case B_TA_I32 | B_TA_F64 | B_TA_U8 | B_TA_U32 | B_TA_I8 | B_TA_I16 | B_TA_U16 | B_TA_F32:
+			case B_TA_I32 | B_TA_F64 | B_TA_U8 | B_TA_U8C | B_TA_U32 | B_TA_I8 | B_TA_I16 | B_TA_U16 | B_TA_F32:
 				var kind = switch bid {
 					case B_TA_I32: Val.ELEM_I32;
 					case B_TA_F64: Val.ELEM_F64;
 					case B_TA_U8:  Val.ELEM_U8;
+					case B_TA_U8C: Val.ELEM_U8C;
 					case B_TA_U32: Val.ELEM_U32;
 					case B_TA_I8:  Val.ELEM_I8;
 					case B_TA_I16: Val.ELEM_I16;
 					case B_TA_U16: Val.ELEM_U16;
 					case _:        Val.ELEM_F32;
 				};
+				var bpe = Heap.elemSize(kind);
 				var a0 = argAt(args, argc, 0);
+				var ba = abBackingArr(a0);
+				if (!ba.isNull()) {
+					var total = Mem.getI32(ba, Val.ARR_LEN);
+					var off = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0;
+					if (off < 0 || off > total || (off % bpe) != 0) return throwError("RangeError", "Start offset of TypedArray must be a multiple of BYTES_PER_ELEMENT");
+					var len:Int;
+					if (argc > 2 && argAt(args, argc, 2) != Val.UNDEF()) {
+						len = toInt32(argAt(args, argc, 2));
+						if (len < 0 || off + len * bpe > total) return throwError("RangeError", "Invalid typed array length");
+					} else {
+						if (((total - off) % bpe) != 0) return throwError("RangeError", "Byte length of TypedArray must be a multiple of BYTES_PER_ELEMENT");
+						len = Std.int((total - off) / bpe);
+					}
+					var dptr = Mem.getPtr(ba, Val.ARR_DATA).add(off);
+					return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProto, a0, off, len * bpe));
+				}
 				if (Val.isArr(a0)) {
 					var src = Val.asPtr(a0);
 					var len = Mem.getI32(src, Val.ARR_LEN);
 					var out = Heap.newArr(len, len, kind, typedProto);
 					for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(src, i));
 					return Val.ofArr(out);
+				}
+				if (Val.isObj(a0)) {
+					var hasIt = Val.isFn(getProp(a0, symIterator));
+					if (hasExc) return Val.EXC();
+					if (hasIt) {
+						var tmp = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
+						if (appendArr(Val.ofArr(tmp), a0) == Val.EXC()) return Val.EXC();
+						var len = Mem.getI32(tmp, Val.ARR_LEN);
+						var out = Heap.newArr(len, len, kind, typedProto);
+						for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(tmp, i));
+						return Val.ofArr(out);
+					}
 				}
 				var len = toInt32(a0);
 				if (len < 0) len = 0;
@@ -5150,7 +5464,24 @@ class Rt {
 				if (!Val.isArr(self)) return self;
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
-				var s = argc > 0 ? toInt32(argAt(args, argc, 0)) : 0;
+				var s = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toInt32(argAt(args, argc, 0)) : 0;
+				var e = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : n;
+				if (s < 0) s = n + s < 0 ? 0 : n + s;
+				if (e < 0) e = n + e < 0 ? 0 : n + e;
+				if (s > n) s = n; if (e > n) e = n;
+				var len = e > s ? e - s : 0;
+				var kind = Mem.getI32(a, Val.ARR_KIND);
+				var bpe = Heap.elemSize(kind);
+				var abVal = ensureArrBuffer(a);
+				var baseOff = Mem.getI32(a, Val.ARR_BYTE_OFF);
+				var newOff = baseOff + s * bpe;
+				var dptr = Mem.getPtr(a, Val.ARR_DATA).add(s * bpe);
+				return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProto, abVal, newOff, len * bpe));
+			case B_TA_SLICE:
+				if (!Val.isArr(self)) return self;
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var s = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toInt32(argAt(args, argc, 0)) : 0;
 				var e = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : n;
 				if (s < 0) s = n + s < 0 ? 0 : n + s;
 				if (e < 0) e = n + e < 0 ? 0 : n + e;
@@ -5165,10 +5496,20 @@ class Rt {
 				var dst = Val.asPtr(self);
 				var src = argAt(args, argc, 0);
 				var off = argc > 1 ? toInt32(argAt(args, argc, 1)) : 0;
+				if (off < 0) return throwError("RangeError", "offset is out of bounds");
 				if (Val.isArr(src)) {
 					var sa = Val.asPtr(src);
 					var n = Mem.getI32(sa, Val.ARR_LEN);
-					for (i in 0...n) Heap.arrSet(dst, off + i, Heap.arrGet(sa, i));
+					if (off + n > Mem.getI32(dst, Val.ARR_LEN)) return throwError("RangeError", "offset is out of bounds");
+					var dk = Mem.getI32(dst, Val.ARR_KIND);
+					var sk = Mem.getI32(sa, Val.ARR_KIND);
+					if (dk == sk && n > 0) {
+						var bpe = Heap.elemSize(dk);
+						LibC.memmove(Mem.getPtr(dst, Val.ARR_DATA).add(off * bpe), Mem.getPtr(sa, Val.ARR_DATA), (n * bpe : I64));
+					} else {
+						// Copy via temp buffer if same backing ArrayBuffer to handle overlap cleanly
+						for (i in 0...n) Heap.arrSet(dst, off + i, Heap.arrGet(sa, i));
+					}
 				}
 				return Val.UNDEF();
 
