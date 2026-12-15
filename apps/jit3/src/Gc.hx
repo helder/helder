@@ -1411,7 +1411,7 @@ class Gc {
 			lastMajorEnd = now;
 			var totalLive = liveBytes + liveExt;
 			var nextMajor:I64;
-			if (totalLive > (32 * 1024 * 1024 : I64)) {
+			if (totalLive > (12 * 1024 * 1024 : I64) && Heap.currentSlabBytes >= (40 * 1024 * 1024 : I64)) {
 				if (thisGcMs * 3.0 > mutMs) {
 					if (majorMultX2 < 8) majorMultX2++;
 				} else if (thisGcMs * 8.0 < mutMs) {

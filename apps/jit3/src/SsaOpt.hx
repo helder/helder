@@ -95,6 +95,7 @@ class SsaOpt {
 		if (loops.length > 0) {
 			unboxLoopPhis(fn, loops);
 		}
+		specializeStrAddInt(fn);
 
 		// 2. LICM (innermost loops first)
 		if (loops.length > 0) {
@@ -137,29 +138,65 @@ class SsaOpt {
 		elideRedundantHoleChecks(fn);
 	}
 
+	static function specializeStrAddInt(fn:SsaFunc) {
+		function isStr(vid:Int):Bool {
+			if (vid < 0) return false;
+			var vi = fn.insts[vid];
+			return (vi.op == SsaOp.CONST_VAL && Val.isStr(vi.imm64))
+				|| vi.op == SsaOp.STR_ADD_INT || vi.op == SsaOp.STR_ADD3 || vi.op == SsaOp.STR_CHARAT || vi.op == SsaOp.STR_FROM_CC
+				|| (vi.op == SsaOp.BIN_VAL_HELPER && vi.imm == JitA64.H_STR_ADD)
+				|| (vi.op == SsaOp.UNARY_VAL_HELPER && vi.imm == JitA64.H_TO_STR);
+		}
+		for (bid in fn.rpo) {
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead || ins.op != SsaOp.BIN_VAL_HELPER || ins.imm != JitA64.H_STR_ADD) continue;
+				if (isStr(ins.a) && ins.b >= 0 && fn.insts[ins.b].op == SsaOp.BOX_I32) {
+					ins.op = SsaOp.STR_ADD_INT;
+					ins.b = fn.insts[ins.b].a;
+					ins.imm = 0;
+				} else if (isStr(ins.b) && ins.a >= 0 && fn.insts[ins.a].op == SsaOp.BOX_I32) {
+					ins.op = SsaOp.STR_ADD_INT;
+					var s = ins.b;
+					ins.b = fn.insts[ins.a].a;
+					ins.a = s;
+					ins.imm = 1;
+				}
+			}
+		}
+	}
+
 	static function fuseCmpBranches(fn:SsaFunc) {
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			if (b.term != SsaTerm.BRANCH_BOOL || b.termA < 0) continue;
 			var cond = fn.insts[b.termA];
+			// 1. Direct CMP_F64 + BRANCH_BOOL -> BRANCH_F64 (BEFORE LNOT flip so LNOT(CMP_F64) stays NaN-exact!)
+			if (cond.op == SsaOp.CMP_F64) {
+				b.term = SsaTerm.BRANCH_F64;
+				b.termCmp = cond.imm;
+				b.termA = cond.a;
+				b.termB = cond.b;
+				continue;
+			}
+			// 2. Flip BRANCH_BOOL(LNOT_BOOL(x)) -> BRANCH_BOOL(x) with swapped targets
+			while (cond.op == SsaOp.LNOT_BOOL && cond.a >= 0 && fn.insts[cond.a].rep == SsaRep.BOOL) {
+				var tmp = b.termT0;
+				b.termT0 = b.termT1;
+				b.termT1 = tmp;
+				b.termA = cond.a;
+				cond = fn.insts[b.termA];
+			}
+			// 3. Fuse CMP_I32 -> BRANCH_I32 and CMP_VAL_EQ -> BRANCH_VAL_EQ
 			if (cond.op == SsaOp.CMP_I32) {
 				b.term = SsaTerm.BRANCH_I32;
 				b.termCmp = cond.imm;
 				b.termA = cond.a;
 				b.termB = cond.b;
-			} else if (cond.op == SsaOp.CMP_F64) {
-				b.term = SsaTerm.BRANCH_F64;
-				b.termCmp = cond.imm;
+			} else if (cond.op == SsaOp.CMP_VAL_EQ) {
+				b.term = SsaTerm.BRANCH_VAL_EQ;
+				b.termCmp = cond.imm == 1 ? SsaCmp.EQ : SsaCmp.NEQ;
 				b.termA = cond.a;
 				b.termB = cond.b;
-			} else if (cond.op == SsaOp.LNOT_BOOL && cond.a >= 0) {
-				var inner = fn.insts[cond.a];
-				if (inner.op == SsaOp.CMP_I32) {
-					b.term = SsaTerm.BRANCH_I32;
-					b.termCmp = invertCmp(inner.imm);
-					b.termA = inner.a;
-					b.termB = inner.b;
-				}
 			}
 		}
 	}
@@ -1203,6 +1240,8 @@ class SsaOpt {
 						key = "u" + op + ":" + ins.a;
 					case SsaOp.STR_FROM_CC:
 						key = "fcc:" + ins.a;
+					case SsaOp.STR_ADD_INT:
+						key = "sai:" + ins.imm + ":" + ins.a + ":" + ins.b;
 					case SsaOp.ADD_I32_OVF | SsaOp.MUL_I32_OVF | SsaOp.ADD_I32 | SsaOp.MUL_I32
 						| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
 						var x = ins.a <= ins.b ? ins.a : ins.b;

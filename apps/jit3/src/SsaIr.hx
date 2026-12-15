@@ -151,6 +151,7 @@ class SsaOp {
 	public static inline var STR_FROM_CC         = 118; // a = I32, deoptId -> VAL (ASCII 0..127 fast path)
 	public static inline var GUARD_FN_PROPS_SHAPE = 119; // a = fn(VAL), imm = propsShapeId, deoptId -> PTR(Obj*)
 	public static inline var LOAD_FN_PROTO        = 120; // a = fn(VAL), deoptId -> VAL(ctorProto)
+	public static inline var STR_ADD_INT          = 121; // a = str(VAL), b = int(I32), imm = 0(str+int)|1(int+str) -> VAL
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -1030,16 +1031,37 @@ class SsaBuilder {
 
 					case IrOp.ADD | IrOp.SUB | IrOp.MUL:
 						var va = readVal(rb), vb = readVal(c);
-						var isKnownStrAdd = op == IrOp.ADD && (
-							(fn.insts[va].op == SsaOp.CONST_VAL && Val.isStr(fn.insts[va].imm64))
-							|| (fn.insts[vb].op == SsaOp.CONST_VAL && Val.isStr(fn.insts[vb].imm64))
-							|| (fn.insts[va].op == SsaOp.BIN_VAL_HELPER && fn.insts[va].imm == JitA64.H_STR_ADD)
-							|| (fn.insts[vb].op == SsaOp.BIN_VAL_HELPER && fn.insts[vb].imm == JitA64.H_STR_ADD)
-						);
-						if (isKnownStrAdd || p.hasDeoptedPc(pc)) {
+						function isKnownStr(vid:Int):Bool {
+							var vi = fn.insts[vid];
+							return (vi.op == SsaOp.CONST_VAL && Val.isStr(vi.imm64))
+								|| vi.op == SsaOp.STR_ADD_INT || vi.op == SsaOp.STR_ADD3 || vi.op == SsaOp.STR_CHARAT || vi.op == SsaOp.STR_FROM_CC
+								|| (vi.op == SsaOp.BIN_VAL_HELPER && vi.imm == JitA64.H_STR_ADD)
+								|| (vi.op == SsaOp.UNARY_VAL_HELPER && vi.imm == JitA64.H_TO_STR);
+						}
+						function unwrapI32(vid:Int):Int {
+							var vi = fn.insts[vid];
+							if (vi.rep == SsaRep.I32) return vid;
+							if (vi.op == SsaOp.BOX_I32) return vi.a;
+							if (vi.op == SsaOp.CONST_VAL && Val.isInt(vi.imm64)) {
+								var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+								ci.imm = Val.asInt(vi.imm64);
+								return ci.id;
+							}
+							return -1;
+						}
+						var strA = op == IrOp.ADD && isKnownStr(va);
+						var strB = op == IrOp.ADD && isKnownStr(vb);
+						var siInt = strA ? unwrapI32(vb) : (strB ? unwrapI32(va) : -1);
+						if ((strA || strB) && siInt >= 0) {
+							var si = fn.addInst(b, SsaOp.STR_ADD_INT, SsaRep.VAL);
+							si.a = strA ? va : vb;
+							si.b = siInt;
+							si.imm = strA ? 0 : 1;
+							cur[ra] = si.id;
+						} else if (strA || strB || p.hasDeoptedPc(pc)) {
 							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
 							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
-							bh.imm = isKnownStrAdd ? JitA64.H_STR_ADD : (op == IrOp.ADD ? JitA64.H_ADD : (op == IrOp.SUB ? JitA64.H_SUB : JitA64.H_MUL));
+							bh.imm = (strA || strB) ? JitA64.H_STR_ADD : (op == IrOp.ADD ? JitA64.H_ADD : (op == IrOp.SUB ? JitA64.H_SUB : JitA64.H_MUL));
 							cur[ra] = bh.id;
 						} else {
 							var useF64 = p.hasSawDbl(pc) || p.hasDeoptedPc1(pc) || isF64Hint(va) || isF64Hint(vb);
@@ -2744,13 +2766,11 @@ class SsaRegAlloc {
 					if (bestIdx >= 0) {
 						var victim = active[bestIdx];
 						var r = fn.loc[victim];
-						fn.loc[victim] = -(fn.spillCount + 1);
-						fn.spillCount++;
+						fn.loc[victim] = -2;
 						fn.loc[v] = r;
 						active[bestIdx] = v;
 					} else {
-						fn.loc[v] = -(fn.spillCount + 1);
-						fn.spillCount++;
+						fn.loc[v] = -2;
 					}
 				}
 			}
@@ -2759,16 +2779,61 @@ class SsaRegAlloc {
 		allocPool(false, calleeGprs, callerGprs, usedCalleeG);
 		allocPool(true, calleeFprs, callerFprs, usedCalleeF);
 
-		// 5. Attach spill/reload saves to outer calls crossed by caller-saved intervals!
-		if (callPositions.length > 0) {
-			for (v in 0...nv) {
-				if (!crossesCall[v]) continue;
+		// 4b. Assign reusable spill slots by non-overlapping live intervals (strict `<` avoids aliasing!)
+		// Extend PHI spill ranges to cover all predecessor copy points (pred.endPos - 2 .. pred.endPos)!
+		var spillStart = start.copy();
+		var spillEnd = end.copy();
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			if (b.phis.length == 0) continue;
+			var minP = b.startPos;
+			var maxP = b.startPos;
+			for (pid in b.preds) {
+				var pe = fn.blocks[pid].endPos;
+				if (pe - 2 < minP) minP = pe - 2;
+				if (pe > maxP) maxP = pe;
+			}
+			for (phi in b.phis) {
+				if (phi.dead) continue;
+				if (minP < spillStart[phi.id]) spillStart[phi.id] = minP;
+				if (maxP > spillEnd[phi.id]) spillEnd[phi.id] = maxP;
+			}
+		}
+		var spillSlotEnd:Array<Int> = [];
+		function allocSpillSlot(s:Int, e:Int):Int {
+			for (k in 0...spillSlotEnd.length) {
+				if (spillSlotEnd[k] < s) {
+					spillSlotEnd[k] = e;
+					return k;
+				}
+			}
+			var k = spillSlotEnd.length;
+			spillSlotEnd.push(e);
+			return k;
+		}
+		var slotVals:Array<Int> = [];
+		var isCsVal = [for (_ in 0...nv) false];
+		for (v in 0...nv) {
+			if (fn.loc[v] == -2) {
+				slotVals.push(v);
+			} else if (callPositions.length > 0 && crossesCall[v] && fn.loc[v] >= 0) {
 				var r = fn.loc[v];
-				if (r < 0) continue;
 				var isFpr = fn.insts[v].rep == SsaRep.F64;
 				var isCaller = isFpr ? callerFprs.indexOf(r) >= 0 : callerGprs.indexOf(r) >= 0;
-				if (!isCaller) continue;
-				var slot = fn.spillCount++;
+				if (isCaller) {
+					isCsVal[v] = true;
+					slotVals.push(v);
+				}
+			}
+		}
+		slotVals.sort((a, b) -> spillStart[a] != spillStart[b] ? spillStart[a] - spillStart[b] : spillEnd[a] - spillEnd[b]);
+		for (v in slotVals) {
+			var slot = allocSpillSlot(spillStart[v], spillEnd[v]);
+			if (!isCsVal[v]) {
+				fn.loc[v] = -(slot + 1);
+			} else {
+				var r = fn.loc[v];
+				var isFpr = fn.insts[v].rep == SsaRep.F64;
 				var entry = (slot << 8) | (isFpr ? 0x80 : 0) | (r & 0x7F);
 				var s = start[v], e = end[v];
 				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.clobbersCallerRegsInst(fn, fn.insts[v]);
@@ -2782,6 +2847,7 @@ class SsaRegAlloc {
 				}
 			}
 		}
+		fn.spillCount = spillSlotEnd.length;
 
 		fn.usedCalleeGprs = [for (r in calleeGprs) if (usedCalleeG.exists(r)) r];
 		fn.usedCalleeFprs = [for (r in calleeFprs) if (usedCalleeF.exists(r)) r];

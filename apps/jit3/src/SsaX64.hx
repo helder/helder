@@ -2185,6 +2185,23 @@ class SsaX64 {
 					a.jmp(done);
 				});
 
+			case SsaOp.STR_ADD_INT:
+				var saved = saveCallerRegs();
+				getGprIn(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				if (win) {
+					a.movRR(4, Asm.RDX, Asm.RCX);
+					a.movRR(8, Asm.RCX, Asm.RAX);
+					a.movRI(4, Asm.R8, ins.imm);
+				} else {
+					a.movRR(8, Asm.RDI, Asm.RAX);
+					a.movRR(4, Asm.RSI, Asm.RCX);
+					a.movRI(4, Asm.RDX, ins.imm);
+				}
+				callHelper(JitA64.H_STR_ADD_INT);
+				restoreCallerRegs(saved);
+				putGpr(ins.id, Asm.RAX);
+
 			case SsaOp.BIN_VAL_HELPER:
 				getGprIn(ins.a, Asm.RAX);
 				getGprIn(ins.b, Asm.RCX);

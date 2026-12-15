@@ -2260,6 +2260,15 @@ class SsaA64 {
 					a.bLabel(done);
 				});
 
+			case SsaOp.STR_ADD_INT:
+				var d = dstGpr(ins.id, 0);
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				a.movI(false, 2, ins.imm, 0);
+				callHelperPreserveCaller(JitA64.H_STR_ADD_INT);
+				if (d != 0) a.movR(true, d, 0);
+				putGpr(ins.id, d);
+
 			case SsaOp.BIN_VAL_HELPER:
 				getGprIn(ins.a, 0);
 				getGprIn(ins.b, 1);
