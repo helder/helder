@@ -146,6 +146,7 @@ class SsaOp {
 	public static inline var STR_ADD3            = 113; // a = VAL, b = VAL, c = VAL -> VAL (H_STR_ADD3)
 	public static inline var GUARD_OBJ_SHAPES    = 114; // a = VAL, sids = sorted shapeIds -> PTR(Obj*) (deoptId)
 	public static inline var GET_PROP_POLY       = 115; // a = obj(VAL), imm = icIdx, icProto, deoptId -> VAL (non-call!)
+	public static inline var SELECT              = 116; // a = cond(BOOL), b = trueVal, c = falseVal -> rep (GPR: VAL/I32/PTR/BOOL)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;

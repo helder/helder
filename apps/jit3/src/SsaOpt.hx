@@ -99,6 +99,19 @@ class SsaOpt {
 		// 3. Dominator-tree GVN + Constant Folding + Dominating Guard/Load Elimination
 		runGvn(fn, idom, loops);
 
+		// 3b. Pure-diamond if-conversion -> branchless SELECT (CSEL/CMOV) + re-run GVN to CSE hoisted loads
+		if (runIfConvert(fn)) {
+			recomputeRpo(fn);
+			idom = computeDom(fn);
+			loops = findLoops(fn, idom);
+			if (loops.length > 0 && insertPreheaders(fn, loops)) {
+				recomputeRpo(fn);
+				idom = computeDom(fn);
+				loops = findLoops(fn, idom);
+			}
+			runGvn(fn, idom, loops);
+		}
+
 		// 4. Bounds Check Elimination (MOD_I32_POS + canonical loop IVs)
 		if (loops.length > 0 || fn.insts.length > 0) {
 			runBce(fn, idom, loops);
@@ -973,6 +986,14 @@ class SsaOpt {
 						key = "lg:" + globEp + ":" + ins.imm;
 					case SsaOp.LOAD_UPVAL:
 						key = "lu:" + upvalEp + ":" + ins.imm;
+					case SsaOp.SELECT:
+						if (ins.b == ins.c) {
+							subst[ins.id] = ins.b;
+							ins.dead = true;
+							anyDead = true;
+							continue;
+						}
+						key = "sel:" + ins.a + ":" + ins.b + ":" + ins.c;
 					case _:
 				}
 
@@ -1332,6 +1353,110 @@ class SsaOpt {
 			if (ins.b >= 0 && fn.insts[ins.b].op == SsaOp.CONST_I32 && fn.insts[ins.b].imm >= 0) return true;
 		}
 		return false;
+	}
+
+	static function isSafeIfConvInst(fn:SsaFunc, ins:SsaInst, tId:Int, fId:Int):Bool {
+		if (ins.deoptId >= 0 || SsaOp.hasSideEffect(ins.op)) return false;
+		return switch (ins.op) {
+			case SsaOp.CONST_I32 | SsaOp.CONST_VAL | SsaOp.CONST_F64 | SsaOp.MOV
+				| SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32
+				| SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.USHR_VAL | SsaOp.CMP_I32
+				| SsaOp.BOX_I32 | SsaOp.BOX_BOOL | SsaOp.IS_NULLISH | SsaOp.TRUTHY | SsaOp.LNOT_BOOL
+				| SsaOp.SELECT:
+				true;
+			case SsaOp.LOAD_SLOT:
+				ins.a >= 0 && fn.insts[ins.a].blk != tId && fn.insts[ins.a].blk != fId;
+			default:
+				false;
+		}
+	}
+
+	static function runIfConvert(fn:SsaFunc):Bool {
+		var changed = false;
+		var subst:Array<Int> = null;
+		for (bid in fn.rpo) {
+			var cb = fn.blocks[bid];
+			if (cb.term != SsaTerm.BRANCH_BOOL || cb.termA < 0) continue;
+			var tId = cb.termT0;
+			var fId = cb.termT1;
+			if (tId < 0 || fId < 0 || tId == fId) continue;
+			var tb = fn.blocks[tId];
+			var fb = fn.blocks[fId];
+			if (tb.preds.length != 1 || fb.preds.length != 1) continue;
+			if (tb.preds[0] != bid || fb.preds[0] != bid) continue;
+			if (tb.phis.length != 0 || fb.phis.length != 0) continue;
+			if (tb.term != SsaTerm.JUMP || fb.term != SsaTerm.JUMP) continue;
+			if (tb.termA >= 0 || fb.termA >= 0) continue;
+			var jId = tb.termT0;
+			if (jId < 0 || jId != fb.termT0 || jId == bid || jId == tId || jId == fId) continue;
+			var jb = fn.blocks[jId];
+			if (jb.preds.length != 2) continue;
+			var tIdx = jb.preds[0] == tId ? 0 : (jb.preds[1] == tId ? 1 : -1);
+			var fIdx = jb.preds[0] == fId ? 0 : (jb.preds[1] == fId ? 1 : -1);
+			if (tIdx < 0 || fIdx < 0 || tIdx == fIdx) continue;
+
+			// Check live Phis in merge block: 1..2 GPR Phis (no F64)
+			var livePhis:Array<SsaInst> = [];
+			var phiOk = true;
+			for (phi in jb.phis) {
+				if (phi.dead) continue;
+				if (phi.rep == SsaRep.F64 || phi.args == null || phi.args.length != 2) { phiOk = false; break; }
+				livePhis.push(phi);
+			}
+			if (!phiOk || livePhis.length < 1 || livePhis.length > 2) continue;
+
+			// Check arm instructions: at most 2 live pure/trapping-free instructions per arm
+			var tLive:Array<SsaInst> = [];
+			var fLive:Array<SsaInst> = [];
+			var armsOk = true;
+			for (ins in tb.insts) {
+				if (ins.dead) continue;
+				if (!isSafeIfConvInst(fn, ins, tId, fId)) { armsOk = false; break; }
+				tLive.push(ins);
+			}
+			if (!armsOk || tLive.length > 2) continue;
+			for (ins in fb.insts) {
+				if (ins.dead) continue;
+				if (!isSafeIfConvInst(fn, ins, tId, fId)) { armsOk = false; break; }
+				fLive.push(ins);
+			}
+			if (!armsOk || fLive.length > 2) continue;
+
+			// Hoist arm instructions into cb, emit SELECTs, collapse diamond!
+			var condV = cb.termA;
+			for (ins in tLive) { ins.blk = bid; cb.insts.push(ins); }
+			for (ins in fLive) { ins.blk = bid; cb.insts.push(ins); }
+			if (subst == null) subst = [for (_ in 0...fn.insts.length) -1];
+			for (phi in livePhis) {
+				var tv = phi.args[tIdx];
+				var fv = phi.args[fIdx];
+				if (tv == fv) {
+					subst[phi.id] = tv;
+				} else {
+					var sel = fn.addInst(cb, SsaOp.SELECT, phi.rep);
+					sel.a = condV;
+					sel.b = tv;
+					sel.c = fv;
+					while (subst.length <= sel.id) subst.push(-1);
+					subst[phi.id] = sel.id;
+				}
+				phi.dead = true;
+			}
+			jb.phis = [];
+			jb.preds = [bid];
+			tb.insts = []; tb.succs = []; tb.preds = []; tb.term = SsaTerm.NONE;
+			fb.insts = []; fb.succs = []; fb.preds = []; fb.term = SsaTerm.NONE;
+			cb.term = SsaTerm.JUMP;
+			cb.termT0 = jId;
+			cb.termT1 = -1;
+			cb.termA = -1;
+			cb.termB = -1;
+			cb.termCmp = 0;
+			cb.succs = [jId];
+			changed = true;
+		}
+		if (changed) SsaBuilder.replaceAll(fn, subst);
+		return changed;
 	}
 
 	public static inline function invertCmp(cmp:Int):Int {

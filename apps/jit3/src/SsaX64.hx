@@ -344,7 +344,19 @@ class SsaX64 {
 			a.bind(blkLabels[bid]);
 			if (blkOffs != null) blkOffs[bid] = a.b.len;
 			wbObj0 = -1; wbObj1 = -1;
+			var lastLive:SsaInst = null;
+			for (ins in b.insts) if (!ins.dead) lastLive = ins;
+			var fusedGsId = -1;
+			var shapeInScratch = false;
+			if (b.term == SsaTerm.BRANCH_OBJ_SHAPE && lastLive != null && lastLive.id == b.termA && lastLive.op == SsaOp.GUARD_OBJ_SHAPES && lastLive.sids != null) {
+				if (lastLive.sids.length == 2 && (lastLive.sids[0] == b.termCmp || lastLive.sids[1] == b.termCmp)) {
+					fusedGsId = lastLive.id;
+				} else if (lastLive.sids.length >= 3) {
+					shapeInScratch = true;
+				}
+			}
 			for (ins in b.insts) {
+				if (ins.id == fusedGsId) continue;
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
@@ -368,7 +380,7 @@ class SsaX64 {
 					wbObj0 = -1; wbObj1 = -1;
 				}
 			}
-			emitTerm(b, nextBid);
+			emitTerm(b, nextBid, fusedGsId, shapeInScratch);
 		}
 
 		// ---- Exception exit ----
@@ -729,6 +741,14 @@ class SsaX64 {
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 				a.jcc(CC.NE, deopt);
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.SELECT:
+				var rc = getGpr(ins.a, Asm.RDX);
+				var rf = getGpr(ins.c, Asm.RCX);
+				getGprIn(ins.b, Asm.RAX);
+				a.testRR(4, rc, rc);
+				a.cmovRR(CC.E, 8, Asm.RAX, rf);
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.GUARD_OBJ_SHAPES:
@@ -2958,7 +2978,7 @@ class SsaX64 {
 		};
 	}
 
-	function emitTerm(b:SsaBlock, nextBid:Int) {
+	function emitTerm(b:SsaBlock, nextBid:Int, fusedGsId:Int = -1, shapeInScratch:Bool = false) {
 		switch b.term {
 			case SsaTerm.JUMP:
 				emitPhiCopies(b.id, b.termT0);
@@ -2977,6 +2997,47 @@ class SsaX64 {
 				var needT0Copy = fn.blocks[t0].phis.length > 0;
 				var needT1Copy = fn.blocks[t1].phis.length > 0;
 
+				if (fusedGsId >= 0) {
+					var gs = fn.insts[fusedGsId];
+					var otherSid = gs.sids[0] == b.termCmp ? gs.sids[1] : gs.sids[0];
+					getGprIn(gs.a, Asm.RAX);
+					var deopt = deoptLabels[gs.deoptId];
+					checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
+					untagPtr(Asm.RAX, Asm.RAX);
+					putGpr(gs.id, Asm.RAX);
+					a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+					if (t0 == nextBid && !needT0Copy) {
+						var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
+						a.aluRI(Asm.CMP, 4, Asm.RCX, otherSid);
+						a.jcc(CC.E, falseTarget);
+						a.aluRI(Asm.CMP, 4, Asm.RCX, b.termCmp);
+						a.jcc(CC.NE, deopt);
+						if (needT1Copy) {
+							cold.push(() -> {
+								a.bind(falseTarget);
+								emitPhiCopies(b.id, t1);
+								a.jmp(blkLabels[t1]);
+							});
+						}
+						return;
+					}
+					var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
+					a.aluRI(Asm.CMP, 4, Asm.RCX, b.termCmp);
+					a.jcc(CC.E, trueTarget);
+					a.aluRI(Asm.CMP, 4, Asm.RCX, otherSid);
+					a.jcc(CC.NE, deopt);
+					if (needT1Copy) emitPhiCopies(b.id, t1);
+					if (t1 != nextBid) a.jmp(blkLabels[t1]);
+					if (needT0Copy) {
+						cold.push(() -> {
+							a.bind(trueTarget);
+							emitPhiCopies(b.id, t0);
+							a.jmp(blkLabels[t0]);
+						});
+					}
+					return;
+				}
+
 				var isShapePtr = b.term == SsaTerm.BRANCH_OBJ_SHAPE && fn.insts[b.termA].rep == SsaRep.PTR;
 				if (t0 == nextBid && !needT0Copy && (b.term == SsaTerm.BRANCH_BOOL || b.term == SsaTerm.BRANCH_I32 || isShapePtr)) {
 					var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
@@ -2985,9 +3046,13 @@ class SsaX64 {
 						a.testRR(4, r, r);
 						a.jcc(CC.E, falseTarget);
 					} else if (isShapePtr) {
-						var r = getGpr(b.termA, Asm.RAX);
-						a.load(4, Asm.RDX, new M(r, Val.OBJ_SHAPE_ID));
-						a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
+						var sReg = Asm.RDX;
+						if (shapeInScratch) sReg = Asm.RCX;
+						else {
+							var r = getGpr(b.termA, Asm.RAX);
+							a.load(4, Asm.RDX, new M(r, Val.OBJ_SHAPE_ID));
+						}
+						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
 						a.jcc(CC.NE, falseTarget);
 					} else {
 						var r1 = getGpr(b.termA, Asm.RAX), r2 = getGpr(b.termB, Asm.RCX);
@@ -3020,12 +3085,17 @@ class SsaX64 {
 					a.jcc(CC.E, trueTarget);
 					a.bind(miss);
 				} else if (b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
-					var r = getGpr(b.termA, Asm.RAX);
 					if (isShapePtr) {
-						a.load(4, Asm.RDX, new M(r, Val.OBJ_SHAPE_ID));
-						a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
+						var sReg = Asm.RDX;
+						if (shapeInScratch) sReg = Asm.RCX;
+						else {
+							var r = getGpr(b.termA, Asm.RAX);
+							a.load(4, Asm.RDX, new M(r, Val.OBJ_SHAPE_ID));
+						}
+						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
 						a.jcc(CC.E, trueTarget);
 					} else {
+						var r = getGpr(b.termA, Asm.RAX);
 						var miss = a.newLabel();
 						checkTag(r, 4); a.jcc(CC.NE, miss);
 						untagPtr(Asm.RCX, r);

@@ -421,7 +421,19 @@ class SsaA64 {
 			a.bind(blkLabels[bid]);
 			if (blkOffs != null) blkOffs[bid] = a.b.len;
 			wbObj0 = -1; wbObj1 = -1;
+			var lastLive:SsaInst = null;
+			for (ins in b.insts) if (!ins.dead) lastLive = ins;
+			var fusedGsId = -1;
+			var shapeInScratch = false;
+			if (b.term == SsaTerm.BRANCH_OBJ_SHAPE && lastLive != null && lastLive.id == b.termA && lastLive.op == SsaOp.GUARD_OBJ_SHAPES && lastLive.sids != null) {
+				if (lastLive.sids.length == 2 && (lastLive.sids[0] == b.termCmp || lastLive.sids[1] == b.termCmp)) {
+					fusedGsId = lastLive.id;
+				} else if (lastLive.sids.length >= 3) {
+					shapeInScratch = true;
+				}
+			}
 			for (ins in b.insts) {
+				if (ins.id == fusedGsId) continue;
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
@@ -445,7 +457,7 @@ class SsaA64 {
 					wbObj0 = -1; wbObj1 = -1;
 				}
 			}
-			emitTerm(b, nextBid);
+			emitTerm(b, nextBid, fusedGsId, shapeInScratch);
 		}
 
 		// ---- Exception exit ----
@@ -784,6 +796,15 @@ class SsaA64 {
 				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
 				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
 				a.bcond(Asm.NE, deopt);
+				putGpr(ins.id, d);
+
+			case SsaOp.SELECT:
+				var rc = getGpr(ins.a, 0);
+				var rt = getGpr(ins.b, 16);
+				var rf = getGpr(ins.c, 17);
+				var d = dstGpr(ins.id, 0);
+				a.cmpI(false, rc, 0);
+				a.csel(ins.rep != SsaRep.I32 && ins.rep != SsaRep.BOOL, d, rt, rf, Asm.NE);
 				putGpr(ins.id, d);
 
 			case SsaOp.GUARD_OBJ_SHAPES:
@@ -2988,7 +3009,7 @@ class SsaA64 {
 		};
 	}
 
-	function emitTerm(b:SsaBlock, nextBid:Int) {
+	function emitTerm(b:SsaBlock, nextBid:Int, fusedGsId:Int = -1, shapeInScratch:Bool = false) {
 		switch b.term {
 			case SsaTerm.JUMP:
 				emitPhiCopies(b.id, b.termT0);
@@ -3007,6 +3028,54 @@ class SsaA64 {
 				var needT0Copy = fn.blocks[t0].phis.length > 0;
 				var needT1Copy = fn.blocks[t1].phis.length > 0;
 
+				// Fused 2-way GUARD_OBJ_SHAPES + BRANCH_OBJ_SHAPE: single load of OBJ_SHAPE_ID + 2 compares!
+				if (fusedGsId >= 0) {
+					var gs = fn.insts[fusedGsId];
+					var otherSid = gs.sids[0] == b.termCmp ? gs.sids[1] : gs.sids[0];
+					var s = getGpr(gs.a, 0);
+					var deopt = deoptLabels[gs.deoptId];
+					checkTag(s, 4); // T_OBJ (-4)
+					a.bcond(Asm.NE, deopt);
+					var d = dstGpr(gs.id, 0);
+					a.logicI(0, true, d, s, -1, 0xFFFF); // Obj*
+					putGpr(gs.id, d);
+					a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
+					if (t0 == nextBid && !needT0Copy) {
+						var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
+						if (otherSid >= 0 && otherSid < 4096) a.cmpI(false, 17, otherSid);
+						else { a.movI(false, 16, otherSid, 0); a.cmpR(false, 17, 16); }
+						a.bcond(Asm.EQ, falseTarget);
+						if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
+						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
+						a.bcond(Asm.NE, deopt);
+						if (needT1Copy) {
+							cold.push(() -> {
+								a.bind(falseTarget);
+								emitPhiCopies(b.id, t1);
+								a.bLabel(blkLabels[t1]);
+							});
+						}
+						return;
+					}
+					var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
+					if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
+					else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
+					a.bcond(Asm.EQ, trueTarget);
+					if (otherSid >= 0 && otherSid < 4096) a.cmpI(false, 17, otherSid);
+					else { a.movI(false, 16, otherSid, 0); a.cmpR(false, 17, 16); }
+					a.bcond(Asm.NE, deopt);
+					if (needT1Copy) emitPhiCopies(b.id, t1);
+					if (t1 != nextBid) a.bLabel(blkLabels[t1]);
+					if (needT0Copy) {
+						cold.push(() -> {
+							a.bind(trueTarget);
+							emitPhiCopies(b.id, t0);
+							a.bLabel(blkLabels[t0]);
+						});
+					}
+					return;
+				}
+
 				// Fallthrough inversion: when true target `t0` is immediately next with no phi copies,
 				// branch on the inverted condition to `t1` and fall straight through into `t0`!
 				var isShapePtr = b.term == SsaTerm.BRANCH_OBJ_SHAPE && fn.insts[b.termA].rep == SsaRep.PTR;
@@ -3016,8 +3085,10 @@ class SsaA64 {
 						var r = getGpr(b.termA, 0);
 						a.cbz(false, r, falseTarget, false); // cbz -> falseTarget
 					} else if (isShapePtr) {
-						var r = getGpr(b.termA, 0);
-						a.ldst(true, 4, false, false, 17, r, Val.OBJ_SHAPE_ID);
+						if (!shapeInScratch) {
+							var r = getGpr(b.termA, 0);
+							a.ldst(true, 4, false, false, 17, r, Val.OBJ_SHAPE_ID);
+						}
 						if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
 						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
 						a.bcond(Asm.NE, falseTarget);
@@ -3053,13 +3124,16 @@ class SsaA64 {
 					a.bcond(Asm.EQ, trueTarget);
 					a.bind(miss);
 				} else if (b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
-					var r = getGpr(b.termA, 0);
 					if (isShapePtr) {
-						a.ldst(true, 4, false, false, 17, r, Val.OBJ_SHAPE_ID);
+						if (!shapeInScratch) {
+							var r = getGpr(b.termA, 0);
+							a.ldst(true, 4, false, false, 17, r, Val.OBJ_SHAPE_ID);
+						}
 						if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
 						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
 						a.bcond(Asm.EQ, trueTarget);
 					} else {
+						var r = getGpr(b.termA, 0);
 						var miss = a.newLabel();
 						checkTag(r, 4); // T_OBJ (-4)
 						a.bcond(Asm.NE, miss);
