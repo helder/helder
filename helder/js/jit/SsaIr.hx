@@ -929,8 +929,12 @@ class SsaBuilder {
 		var lw = regWords(p);
 
 		// 5. Pre-allocate pruned Phis for merge/loop-header blocks, and initial PARAMs in block 0
-		var entryDefs:Array<Array<Int>> = [for (_ in 0...nb) [for (_ in 0...nreg) -1]];
-		var exitDefs:Array<Array<Int>> = [for (_ in 0...nb) [for (_ in 0...nreg) -1]];
+		// (a row of -1s shared by every block not given its own: read only)
+		var noDefs = [for (_ in 0...nreg) -1];
+		var entryDefs:Array<Array<Int>> = [for (_ in 0...nb) noDefs];
+		var exitDefs:Array<Array<Int>> = [for (_ in 0...nb) noDefs];
+		entryDefs[0] = noDefs.copy();
+		for (bid in fn.rpo) if (bid != 0 && fn.blocks[bid].preds.length > 1) entryDefs[bid] = noDefs.copy();
 		var anyEarlyDeopt = false;
 		var phiVreg:Map<Int, Int> = new Map(); // phi inst.id -> bytecode vreg
 
@@ -993,13 +997,9 @@ class SsaBuilder {
 		// 6. Emit typed SSA instructions per RPO block
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
-			var cur = [for (v in 0...nreg) -1];
-			if (bid == 0 || b.preds.length > 1) {
-				for (v in 0...nreg) cur[v] = entryDefs[bid][v];
-			} else if (b.preds.length == 1) {
-				var pd = exitDefs[b.preds[0]];
-				for (v in 0...nreg) cur[v] = pd[v];
-			}
+			// (a block's entryDefs row is not read again: it becomes its cur)
+			var cur = (bid == 0 || b.preds.length > 1) ? entryDefs[bid]
+				: (b.preds.length == 1 ? exitDefs[b.preds[0]].copy() : noDefs.copy());
 
 			if (b.startPc == b.endPc && !(entryPad && bid == 0)) {
 				var u = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);

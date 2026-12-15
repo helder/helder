@@ -34,7 +34,25 @@ class SsaInline {
 		return c;
 	}
 
+	// The callees built in this run, by proto id (null: cannot be inlined). A callee's SSA depends only
+	// on its bytecode and feedback, which do not change during a compile, and splicing only reads it.
+	static var calleeCache:Map<Int, SsaFunc> = null;
+
+	static function calleeSsa(cp:Proto):SsaFunc {
+		if (calleeCache.exists(cp.id)) return calleeCache.get(cp.id);
+		var cfn = SsaBuilder.buildRaw(cp);
+		if (cfn != null && cfn.blocks[0].phis.length > 0) cfn = null;
+		calleeCache.set(cp.id, cfn);
+		return cfn;
+	}
+
 	public static function run(fn:SsaFunc) {
+		calleeCache = new Map();
+		runRounds(fn);
+		calleeCache = null;
+	}
+
+	static function runRounds(fn:SsaFunc) {
 		var didAny = false;
 		for (round in 0...MAX_INLINE_PASSES) {
 			var liveCount = liveInstCount(fn);
@@ -398,8 +416,8 @@ class SsaInline {
 	}
 
 	static function inlineMono(fn:SsaFunc, b:SsaBlock, idx:Int, ins:SsaInst, cp:Proto, isCtor:Bool, fwdGuardPid:Int = -1, fwdCtorProto:I64 = 0, fwdInitFn:I64 = 0):Bool {
-		var calleeFn = SsaBuilder.buildRaw(cp);
-		if (calleeFn == null || calleeFn.blocks[0].phis.length > 0) return false;
+		var calleeFn = calleeSsa(cp);
+		if (calleeFn == null) return false;
 
 		var calleeVal = isCtor ? ins.a : ins.b;
 		var post = splitBlock(fn, b, idx);
@@ -488,8 +506,8 @@ class SsaInline {
 		var n = cps.length;
 		var cfns:Array<SsaFunc> = [];
 		for (k in 0...n) {
-			var cfn = SsaBuilder.buildRaw(cps[k]);
-			if (cfn == null || cfn.blocks[0].phis.length > 0) return false;
+			var cfn = calleeSsa(cps[k]);
+			if (cfn == null) return false;
 			cfns.push(cfn);
 		}
 
