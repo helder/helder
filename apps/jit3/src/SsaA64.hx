@@ -558,6 +558,12 @@ class SsaA64 {
 					shapeInScratch = true;
 				}
 			}
+			fusedBool = -1;
+			if (b.term == SsaTerm.BRANCH_BOOL && lastLive != null && lastLive.id == b.termA
+				&& (lastLive.op == SsaOp.IS_NULLISH || lastLive.op == SsaOp.IS_UNDEF || lastLive.op == SsaOp.IS_NULL)
+				&& soleUseIsTerm(lastLive.id)) {
+				fusedBool = lastLive.id;
+			}
 			var skipArg3Id = -1;
 			if (ri == 0 && fastEntry && p.argCount >= 4) {
 				// Emit PARAM(3) first while arg3 is still intact in x6 (before any earlier PARAM can write x6).
@@ -570,7 +576,7 @@ class SsaA64 {
 				}
 			}
 			for (ins in b.insts) {
-				if (ins.id == fusedGsId || ins.id == skipArg3Id) continue;
+				if (ins.id == fusedGsId || ins.id == fusedBool || ins.id == skipArg3Id) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
@@ -3344,6 +3350,53 @@ class SsaA64 {
 		};
 	}
 
+	// A bool the block's BRANCH_BOOL alone reads, emitted by the branch as flags (boolBranch), not as 0/1.
+	var fusedBool = -1;
+	var boolUses:Array<Int>;
+
+	function soleUseIsTerm(v:Int):Bool {
+		if (boolUses == null) {
+			var n = fn.insts.length;
+			boolUses = [for (_ in 0...n) 0];
+			inline function use(x:Int) if (x >= 0 && x < n) boolUses[x]++;
+			for (ins in fn.insts) {
+				if (ins.dead) continue;
+				use(ins.a); use(ins.b); use(ins.c);
+				if (ins.args != null) for (x in ins.args) use(x);
+			}
+			for (bl in fn.blocks) { use(bl.termA); use(bl.termB); }
+			for (d in fn.deopts) {
+				for (x in d.vals) use(x);
+				use(d.fnValId); use(d.ctorThisValId);
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					use(vo.ntValId);
+					for (fv in vo.fieldVals) use(fv);
+				}
+			}
+		}
+		return boolUses[v] == 1;
+	}
+
+	function boolBranch(v:Int, ifTrue:Bool, target:Int) {
+		if (v == fusedBool) {
+			var ins = fn.insts[v];
+			var r1 = getGpr(ins.a, 0);
+			if (ins.op == SsaOp.IS_NULLISH) {
+				movI64(16, Val.UNDEF());
+				a.addSubR(2, true, 16, r1, 16);
+				a.cmpI(true, 16, 1);
+				a.bcond(ifTrue ? Asm.LS : Asm.HI, target);
+			} else {
+				movI64(16, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
+				a.cmpR(true, r1, 16);
+				a.bcond(ifTrue ? Asm.EQ : Asm.NE, target);
+			}
+			return;
+		}
+		var r = getGpr(v, 0);
+		a.cbz(false, r, target, ifTrue);
+	}
+
 	function isFallthroughTo(ri:Int, targetBid:Int):Bool {
 		var idx = ri + 1;
 		while (idx < fn.rpo.length) {
@@ -3434,8 +3487,7 @@ class SsaA64 {
 				if (t0 == nextBid && !needT0Copy && (b.term == SsaTerm.BRANCH_BOOL || b.term == SsaTerm.BRANCH_I32 || isShapePtr)) {
 					var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
 					if (b.term == SsaTerm.BRANCH_BOOL) {
-						var r = getGpr(b.termA, 0);
-						a.cbz(false, r, falseTarget, false); // cbz -> falseTarget
+						boolBranch(b.termA, false, falseTarget);
 					} else if (isShapePtr) {
 						if (!shapeInScratch) {
 							var r = getGpr(b.termA, 0);
@@ -3468,8 +3520,7 @@ class SsaA64 {
 				var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
 
 				if (b.term == SsaTerm.BRANCH_BOOL) {
-					var r = getGpr(b.termA, 0);
-					a.cbz(false, r, trueTarget, true); // cbnz -> trueTarget
+					boolBranch(b.termA, true, trueTarget);
 				} else if (b.term == SsaTerm.BRANCH_FN_PID) {
 					var r = getGpr(b.termA, 0);
 					var miss = a.newLabel();
