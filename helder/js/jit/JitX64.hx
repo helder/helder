@@ -1486,9 +1486,9 @@ class JitX64 {
 			case IrOp.DEF_METHOD_COMP:
 				loadV(argReg(0), ra);
 				loadV(argReg(1), rb);
-				loadV(argReg(2), c);
-				movPtr(argReg(3), Ptr.nil());
-				callHelper(JitA64.H_SET_ELEM); checkExc();
+				loadV(argReg(2), c & 0xFFFF);
+				a.movRI(4, argReg(3), (c >>> 16) & 0xFF);
+				callHelper(JitA64.H_DEF_METH_COMP); checkExc();
 
 			case IrOp.REST_ARGS:
 				callHelper(JitA64.H_REST_ARGS);

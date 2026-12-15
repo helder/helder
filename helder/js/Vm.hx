@@ -905,18 +905,21 @@ class Vm {
 				case IrOp.DEF_METHOD:
 					var objVal = Mem.getI64(regs, a * 8);
 					var fnVal = Mem.getI64(regs, b * 8);
-					if (Val.isFn(fnVal)) { var fp = Val.asPtr(fnVal); Mem.setI64(fp, Val.FN_HOME, objVal); Heap.writeBarrierVal(fp, objVal); }
 					var ki = c & 0xFFFF;
 					var flags = (c >>> 16) & 0xFF;
 					var namePtr = Val.asPtr(Mem.getI64(consts, ki * 8));
-					Rt.setProp(objVal, namePtr, fnVal);
-					if ((flags & 4) == 0) Rt.markNonEnum(objVal, namePtr);
+					Rt.defineMethod(objVal, namePtr, fnVal, flags);
 
 				case IrOp.DEF_METHOD_COMP:
 					var objVal = Mem.getI64(regs, a * 8);
 					var keyVal = Mem.getI64(regs, b * 8);
-					var fnVal = Mem.getI64(regs, c * 8);
-					Rt.setElemIC(objVal, keyVal, fnVal, Ptr.nil());
+					var fnVal = Mem.getI64(regs, (c & 0xFFFF) * 8);
+					var flags = (c >>> 16) & 0xFF;
+					Rt.defineMethodComp(objVal, keyVal, fnVal, flags);
+					if (Rt.hasExc) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
 
 				case IrOp.COPY_PROPS:
 					var dst = Mem.getI64(regs, a * 8), src = Mem.getI64(regs, b * 8);
@@ -926,14 +929,28 @@ class Vm {
 						var kd = Mem.getPtr(ks, Val.ARR_DATA);
 						for (i in 0...n) {
 							var kp = Val.asPtr(Mem.getI64(kd, i * 8));
-							Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
+							var pv = Rt.getProp(src, kp);
+							if (Rt.hasExc) {
+								if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; break; }
+								return Val.EXC();
+							}
+							Rt.objSetOwn(Val.asPtr(dst), kp, pv);
 						}
-						var syms = Rt.getOwnSymsArr(src);
-						var sn = Mem.getI32(syms, Val.ARR_LEN);
-						var sd = Mem.getPtr(syms, Val.ARR_DATA);
-						for (i in 0...sn) {
-							var kp = Val.asPtr(Mem.getI64(sd, i * 8));
-							Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
+						if (!Rt.hasExc) {
+							var syms = Rt.getOwnSymsArr(src);
+							var sn = Mem.getI32(syms, Val.ARR_LEN);
+							var sd = Mem.getPtr(syms, Val.ARR_DATA);
+							for (i in 0...sn) {
+								var kp = Val.asPtr(Mem.getI64(sd, i * 8));
+								if (!Rt.isNonEnum(Val.asPtr(src), kp)) {
+									var pv = Rt.getProp(src, kp);
+									if (Rt.hasExc) {
+										if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; break; }
+										return Val.EXC();
+									}
+									Rt.objSetOwn(Val.asPtr(dst), kp, pv);
+								}
+							}
 						}
 					}
 

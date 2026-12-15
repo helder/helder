@@ -1145,7 +1145,8 @@ class Ir {
 					var ki = addConst(Val.ofStr(Heap.internHx(mname)));
 					emit(IrOp.DEF_METHOD, S(sp - 2), S(sp - 1), (ki & 0xFFFF) | (flags << 16));
 				case Op.define_method_computed:
-					emit(IrOp.DEF_METHOD_COMP, S(sp - 3), S(sp - 2), S(sp - 1));
+					var flags = qcode[pc + 1];
+					emit(IrOp.DEF_METHOD_COMP, S(sp - 3), S(sp - 2), (S(sp - 1) & 0xFFFF) | (flags << 16));
 				case Op.copy_data_properties:
 					var mask = qcode[pc + 1];
 					emit(IrOp.COPY_PROPS, S(sp - 1 - (mask & 3)), S(sp - 1 - ((mask >> 2) & 7)), 0);
