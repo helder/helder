@@ -1203,6 +1203,71 @@ class Heap {
 		return s;
 	}
 
+	static function strPieceLen(v:I64):Int {
+		if (Val.isStr(v)) {
+			var p = Val.asPtr(v);
+			return (Mem.getI32(p, Val.STR_FLAGS) & 2) != 0 ? -1 : Mem.getI32(p, Val.STR_LEN);
+		}
+		if (Val.isInt(v)) {
+			var iv = Val.asInt(v);
+			var u:I64 = iv < 0 ? -(iv : I64) : (iv : I64);
+			var dl = 1;
+			while (u >= (10 : I64)) { u = u / (10 : I64); dl++; }
+			return dl + (iv < 0 ? 1 : 0);
+		}
+		if (Val.isDbl(v)) {
+			var f = Val.asDbl(v);
+			if (f >= -2147483648.0 && f <= 2147483647.0) {
+				var iv = Std.int(f);
+				if ((iv : Float) == f) {
+					var u:I64 = iv < 0 ? -(iv : I64) : (iv : I64);
+					var dl = 1;
+					while (u >= (10 : I64)) { u = u / (10 : I64); dl++; }
+					return dl + (iv < 0 ? 1 : 0);
+				}
+			}
+		}
+		return -1;
+	}
+
+	static inline function writeStrPiece(dst:Ptr, off:Int, len:Int, v:I64) {
+		if (Val.isStr(v)) {
+			var src = Val.asPtr(v).add(Val.STR_DATA);
+			var i = 0;
+			while (i + 8 <= len) { Mem.setI64(dst, off + i, Mem.getI64(src, i)); i += 8; }
+			while (i < len) { Mem.setI8(dst, off + i, Mem.getU8(src, i)); i++; }
+		} else {
+			var iv = Val.isInt(v) ? Val.asInt(v) : Std.int(Val.asDbl(v));
+			var neg = iv < 0;
+			var u:I64 = neg ? -(iv : I64) : (iv : I64);
+			if (neg) Mem.setI8(dst, off, 45);
+			var pos = off + len - 1;
+			while (true) {
+				var q = u / (10 : I64);
+				var d = (u - q * (10 : I64)).toInt();
+				Mem.setI8(dst, pos, 48 + d);
+				pos--;
+				if (q == (0 : I64)) break;
+				u = q;
+			}
+		}
+	}
+
+	public static function concatStr3(a:I64, b:I64, c:I64):Ptr {
+		var la = strPieceLen(a);
+		if (la < 0) return Ptr.nil();
+		var lb = strPieceLen(b);
+		if (lb < 0) return Ptr.nil();
+		var lc = strPieceLen(c);
+		if (lc < 0) return Ptr.nil();
+		var s = allocStr(la + lb + lc);
+		var dst = s.add(Val.STR_DATA);
+		writeStrPiece(dst, 0, la, a);
+		writeStrPiece(dst, la, lb, b);
+		writeStrPiece(dst, la + lb, lc, c);
+		return s;
+	}
+
 	// ---- Shapes ----
 
 	public static function shapeFind(sh:Ptr, key:Ptr):Int {

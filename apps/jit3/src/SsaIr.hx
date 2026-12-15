@@ -143,6 +143,7 @@ class SsaOp {
 	public static inline var STORE_ARR_INT_HOLEY = 110; // a = data*(PTR), b = idx(I32), c = val(VAL), args = [arr*(PTR)], deoptId
 	public static inline var POW_F64             = 111; // a = F64, b = F64 -> F64 (leaf H_POW_F64)
 	public static inline var MOD_F64             = 112; // a = F64, b = F64 -> F64 (leaf H_MOD_F64)
+	public static inline var STR_ADD3            = 113; // a = VAL, b = VAL, c = VAL -> VAL (H_STR_ADD3)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -154,7 +155,7 @@ class SsaOp {
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
 			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
 			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST || op == INSTANCEOF_FAST
-			|| op == POW_F64 || op == MOD_F64;
+			|| op == POW_F64 || op == MOD_F64 || op == STR_ADD3;
 	}
 
 	public static inline function hasSideEffect(op:Int):Bool {

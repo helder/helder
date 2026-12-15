@@ -38,12 +38,18 @@ class SsaSra {
 			}
 		}
 
-		// 3. Escape analysis over all instructions, Phis, terminators, and deopt chains
+		// 3. Nested fixed-point escape analysis over all instructions, Phis, terminators
 		var escaped:Map<Int, Bool> = new Map();
+		var storeDeps:Array<{container:Int, val:Int}> = [];
+		inline function candOf(vid:Int):Int {
+			if (vid < 0) return -1;
+			if (isCand.exists(vid)) return vid;
+			if (guardToAlloc.exists(vid)) return guardToAlloc.get(vid);
+			return -1;
+		}
 		inline function markEsc(vid:Int) {
-			if (vid < 0) return;
-			if (isCand.exists(vid)) escaped.set(vid, true);
-			else if (guardToAlloc.exists(vid)) escaped.set(guardToAlloc.get(vid), true);
+			var c = candOf(vid);
+			if (c >= 0) escaped.set(c, true);
 		}
 
 		for (bid in fn.rpo) {
@@ -64,14 +70,19 @@ class SsaSra {
 							markEsc(ins.a);
 						}
 					case SsaOp.STORE_SLOT:
-						if (guardToAlloc.exists(ins.a)) {
-							var aid = guardToAlloc.get(ins.a);
-							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped.set(aid, true);
+						var cont = guardToAlloc.exists(ins.a) ? guardToAlloc.get(ins.a) : -1;
+						if (cont >= 0) {
+							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped.set(cont, true);
+							var valC = candOf(ins.b);
+							if (valC >= 0) {
+								// Storing a candidate into another candidate only escapes if the container escapes!
+								if (valC == cont) escaped.set(valC, true)
+								else storeDeps.push({container: cont, val: valC});
+							}
 						} else {
 							markEsc(ins.a);
+							markEsc(ins.b);
 						}
-						// Storing a candidate as a VALUE into any object makes it escape!
-						markEsc(ins.b);
 					case SsaOp.IS_NULLISH | SsaOp.IS_NULL | SsaOp.IS_UNDEF | SsaOp.TRUTHY:
 						// Allowed on candidates (constant-folded!)
 					case _:
@@ -85,13 +96,35 @@ class SsaSra {
 			markEsc(b.termB);
 		}
 
-		// Deopt reachability & duplicate-ref checks are performed per-candidate inside `tryReplaceOne`
-		// on SURVIVING instructions only (so dead deopts from eliminated GUARD_OBJ_SHAPE(aid) or
-		// unused callPostDeopts never falsely escape inlined constructors like Vec / Complex / Ray!).
+		// Propagate escape through nested container -> value dependencies to a fixed point
+		var propChanged = true;
+		while (propChanged) {
+			propChanged = false;
+			for (dep in storeDeps) {
+				if (escaped.exists(dep.container) && !escaped.exists(dep.val)) {
+					escaped.set(dep.val, true);
+					propChanged = true;
+				}
+			}
+		}
 
+		// Order survivors OUTER-before-INNER so container STORE_SLOTs vanish before inner candidates run!
 		var survivors:Array<Int> = [];
 		for (aid in cands) if (!escaped.exists(aid)) survivors.push(aid);
 		if (survivors.length == 0) return false;
+		if (storeDeps.length > 0 && survivors.length > 1) {
+			var outerCount:Map<Int, Int> = new Map();
+			for (dep in storeDeps) {
+				if (!escaped.exists(dep.container) && !escaped.exists(dep.val)) {
+					outerCount.set(dep.container, (outerCount.exists(dep.container) ? outerCount.get(dep.container) : 0) + 1);
+				}
+			}
+			survivors.sort((a, b) -> {
+				var oa = outerCount.exists(a) ? outerCount.get(a) : 0;
+				var ob = outerCount.exists(b) ? outerCount.get(b) : 0;
+				return ob - oa;
+			});
+		}
 
 		var idom = SsaOpt.computeDom(fn);
 		var anyReplaced = false;
@@ -124,8 +157,8 @@ class SsaSra {
 		var deadStores:Array<Int> = [];
 		// Pending Phis to add if analysis succeeds: { blk, slot, args }
 		var pendingPhis:Array<{blk:Int, phi:SsaInst}> = [];
-		// Pending deopt snapshots: deoptId -> { slots, sid, shPtr, fields }
-		var deoptSnaps:Map<Int, {slots:Array<Int>, sid:Int, shPtr:I64, fields:Array<Int>}> = new Map();
+		// Pending deopt snapshots: deoptId -> { slots, ctorThis, virtRefs, sid, shPtr, fields }
+		var deoptSnaps:Map<Int, {slots:Array<Int>, ctorThis:Bool, virtRefs:Array<{vo:SsaVirtObj, fi:Int}>, sid:Int, shPtr:I64, fields:Array<Int>}> = new Map();
 
 		var undefId = -1;
 		inline function getUndef():Int {
@@ -140,12 +173,14 @@ class SsaSra {
 			return undefId;
 		}
 
-		// Record deopt snapshot if `did` (or its parent chain) references `aid` (supports multi-slot aliasing via matId!)
+		// Record deopt snapshot if `did` (or its parent chain) references `aid` (supports multi-slot aliasing, ctorThis, and nested virtObjs!)
 		function recordDeoptChain(did:Int, curSid:Int, curSh:I64, curF:Array<Int>):Bool {
 			var cur = did;
 			while (cur >= 0) {
 				var d = fn.deopts[cur];
-				if (d.fnValId == aid || d.ctorThisValId == aid) return false;
+				if (d.fnValId == aid) return false;
+				var hasCtorThis = d.ctorThisValId == aid;
+				if (!hasCtorThis && guardToAlloc.get(d.ctorThisValId) == aid) return false;
 				var slots:Array<Int> = null;
 				for (k in 0...d.vals.length) {
 					var dv = d.vals[k];
@@ -156,13 +191,28 @@ class SsaSra {
 						return false;
 					}
 				}
-				if (slots != null) {
+				var vrefs:Array<{vo:SsaVirtObj, fi:Int}> = null;
+				if (d.virtObjs != null) {
+					for (vo in d.virtObjs) {
+						if (vo.ntValId == aid) return false;
+						for (fi in 0...vo.fieldVals.length) {
+							var fv = vo.fieldVals[fi];
+							if (fv == aid) {
+								if (vrefs == null) vrefs = [];
+								vrefs.push({vo: vo, fi: fi});
+							} else if (guardToAlloc.get(fv) == aid) {
+								return false;
+							}
+						}
+					}
+				}
+				if (slots != null || hasCtorThis || vrefs != null) {
 					if (deoptSnaps.exists(cur)) {
 						var prev = deoptSnaps.get(cur);
 						if (prev.sid != curSid || prev.shPtr != curSh) return false;
 						for (j in 0...Val.OBJ_INLINE_N) if (prev.fields[j] != curF[j]) return false;
 					} else {
-						deoptSnaps.set(cur, {slots: slots, sid: curSid, shPtr: curSh, fields: curF.copy()});
+						deoptSnaps.set(cur, {slots: slots != null ? slots : [], ctorThis: hasCtorThis, virtRefs: vrefs, sid: curSid, shPtr: curSh, fields: curF.copy()});
 					}
 				}
 				cur = d.parentDeoptId;
@@ -332,7 +382,7 @@ class SsaSra {
 		for (gid in deadGuards) fn.insts[gid].dead = true;
 		for (sid in deadStores) fn.insts[sid].dead = true;
 
-		// Attach SsaVirtObj descriptors to deopts that referenced `aid` (sharing matId = aid for alias identity!)
+		// Attach SsaVirtObj descriptors to deopts that referenced `aid` (unshift so inner virtObjs materialize before outer ones!)
 		for (did in deoptSnaps.keys()) {
 			var sn = deoptSnaps.get(did);
 			var d = fn.deopts[did];
@@ -340,9 +390,24 @@ class SsaSra {
 			for (j in 0...Val.OBJ_INLINE_N) if (sn.fields[j] >= 0) maxFld = j + 1;
 			var fvals = [for (j in 0...maxFld) sn.fields[j] >= 0 ? sn.fields[j] : getUndef()];
 			if (d.virtObjs == null) d.virtObjs = [];
+			var addedAny = false;
 			for (sidx in sn.slots) {
-				d.virtObjs.push(new SsaVirtObj(aid, sidx, isCtor, isCtor ? allocIns.a : -1, sn.shPtr, sn.sid, fvals.copy()));
+				d.virtObjs.unshift(new SsaVirtObj(aid, sidx, isCtor, isCtor ? allocIns.a : -1, sn.shPtr, sn.sid, fvals.copy()));
 				d.vals[sidx] = -2; // sentinel: materialized by virtObjs!
+				addedAny = true;
+			}
+			if (sn.ctorThis) {
+				d.virtObjs.unshift(new SsaVirtObj(aid, -2, isCtor, isCtor ? allocIns.a : -1, sn.shPtr, sn.sid, fvals.copy()));
+				d.ctorThisValId = -2;
+				addedAny = true;
+			}
+			if (sn.virtRefs != null) {
+				if (!addedAny) {
+					d.virtObjs.unshift(new SsaVirtObj(aid, -1, isCtor, isCtor ? allocIns.a : -1, sn.shPtr, sn.sid, fvals.copy()));
+				}
+				for (vr in sn.virtRefs) {
+					vr.vo.fieldVals[vr.fi] = -(aid + 10); // sentinel: nested virtObj matId = aid!
+				}
 			}
 		}
 

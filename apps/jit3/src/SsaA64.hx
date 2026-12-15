@@ -478,7 +478,11 @@ class SsaA64 {
 						gIdx.set(vo.matId, gi);
 						groups.push({vo: vo, targets: []});
 					}
-					groups[gi].targets.push({base: dstBases[di], off: dstBaseOffs[di], vreg: d.vregs[vo.deoptSlotIdx], slot: vo.deoptSlotIdx});
+					if (vo.deoptSlotIdx >= 0) {
+						groups[gi].targets.push({base: dstBases[di], off: dstBaseOffs[di], vreg: d.vregs[vo.deoptSlotIdx], slot: vo.deoptSlotIdx});
+					} else if (vo.deoptSlotIdx == -2) {
+						groups[gi].targets.push({base: dstBases[di], off: dstBaseOffs[di], vreg: -1, slot: d.vals.length + 1});
+					}
 				}
 			}
 			if (groups.length == 0) return;
@@ -486,21 +490,30 @@ class SsaA64 {
 			for (g in groups) scratchSlots += 1 + g.vo.fieldVals.length;
 			var matBytes = ((scratchSlots * 8) + 15) & ~15;
 			subSp(matBytes);
-			// Pass 1: store ALL virtObj inputs (ntVal + fieldVals) into [SP, ...] BEFORE any H_MAT_OBJ call!
+			// Pass 1: store ALL non-nested virtObj inputs (ntVal + fieldVals) into [SP, ...] BEFORE any H_MAT_OBJ call!
 			var curSlot = 0;
 			var voOffs:Array<Int> = [];
-			for (g in groups) {
+			for (gi in 0...groups.length) {
+				var g = groups[gi];
 				var vo = g.vo;
 				voOffs.push(curSlot);
 				if (vo.isCtor && vo.ntValId >= 0) storeDeoptVal(vo.ntValId, Asm.SP, curSlot * 8)
 				else str64(Asm.ZR, Asm.SP, curSlot * 8);
 				curSlot++;
-				for (fv in vo.fieldVals) {
-					storeDeoptVal(fv, Asm.SP, curSlot * 8);
+				for (fi in 0...vo.fieldVals.length) {
+					var fv = vo.fieldVals[fi];
+					if (fv >= 0) {
+						storeDeoptVal(fv, Asm.SP, curSlot * 8);
+					} else if (fv <= -10) {
+						var innerMatId = -fv - 10;
+						if (gIdx.exists(innerMatId)) {
+							groups[gIdx.get(innerMatId)].targets.push({base: -1, off: 0, vreg: -1, slot: curSlot});
+						}
+					}
 					curSlot++;
 				}
 			}
-			// Pass 2: call H_MAT_OBJ ONCE per unique matId and write result to every aliased target slot!
+			// Pass 2: call H_MAT_OBJ ONCE per unique matId (inner before outer) and write result to every aliased target slot!
 			for (gi in 0...groups.length) {
 				var g = groups[gi];
 				var vo = g.vo;
@@ -513,8 +526,12 @@ class SsaA64 {
 				a.movI(false, 5, vo.fieldVals.length, 0);
 				callHelper(JitA64.H_MAT_OBJ);
 				for (t in g.targets) {
-					var targetByteOff = t.base == R_REGS ? t.vreg * 8 : (matBytes + t.off + t.slot * 8);
-					str64(0, t.base, targetByteOff);
+					if (t.base == -1) {
+						str64(0, Asm.SP, t.slot * 8);
+					} else {
+						var targetByteOff = t.base == R_REGS ? t.vreg * 8 : (matBytes + t.off + t.slot * 8);
+						str64(0, t.base, targetByteOff);
+					}
 				}
 			}
 			addSp(matBytes);
@@ -581,7 +598,7 @@ class SsaA64 {
 						if (f.vals[j] >= 0) storeDeoptVal(f.vals[j], Asm.SP, (fd.valsOff + j) * 8);
 					}
 					storeDeoptVal(f.fnValId, Asm.SP, fd.fnOff * 8);
-					if (f.isCtor) storeDeoptVal(f.ctorThisValId, Asm.SP, fd.thisOff * 8);
+					if (f.isCtor && f.ctorThisValId >= 0) storeDeoptVal(f.ctorThisValId, Asm.SP, fd.thisOff * 8);
 				}
 				if (anyVirt) {
 					var dList:Array<SsaDeopt> = [rootD];
@@ -2254,11 +2271,11 @@ class SsaA64 {
 				checkExc();
 				putGpr(ins.id, 0);
 
-			case SsaOp.STR_REPLACE_FAST:
+			case SsaOp.STR_REPLACE_FAST | SsaOp.STR_ADD3:
 				getGprIn(ins.a, 0);
 				getGprIn(ins.b, 1);
 				getGprIn(ins.c, 2);
-				callHelper(JitA64.H_STR_REPLACE);
+				callHelper(ins.op == SsaOp.STR_ADD3 ? JitA64.H_STR_ADD3 : JitA64.H_STR_REPLACE);
 				checkExc();
 				putGpr(ins.id, 0);
 

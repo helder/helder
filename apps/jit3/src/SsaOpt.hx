@@ -17,8 +17,67 @@ class SsaOpt {
 	static inline var KILL_ANY_SLOT = 8;
 	static inline var KILL_UPVAL    = 16;
 
+	static function fuseStrAdd3(fn:SsaFunc) {
+		var nv = fn.insts.length;
+		var uses = [for (_ in 0...nv) 0];
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (phi in b.phis) if (!phi.dead) for (a in phi.args) if (a >= 0) uses[a]++;
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				if (ins.a >= 0) uses[ins.a]++;
+				if (ins.b >= 0) uses[ins.b]++;
+				if (ins.c >= 0) uses[ins.c]++;
+				if (ins.args != null) for (a in ins.args) if (a >= 0) uses[a]++;
+			}
+			if (b.termA >= 0) uses[b.termA]++;
+			if (b.termB >= 0) uses[b.termB]++;
+		}
+		for (d in fn.deopts) {
+			for (dv in d.vals) if (dv >= 0) uses[dv]++;
+			if (d.fnValId >= 0) uses[d.fnValId]++;
+			if (d.ctorThisValId >= 0) uses[d.ctorThisValId]++;
+			if (d.virtObjs != null) for (vo in d.virtObjs) {
+				if (vo.ntValId >= 0) uses[vo.ntValId]++;
+				for (fv in vo.fieldVals) if (fv >= 0) uses[fv]++;
+			}
+		}
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			var n = b.insts.length;
+			for (i in 1...n) {
+				var ins = b.insts[i];
+				if (ins.dead || ins.op != SsaOp.BIN_VAL_HELPER || ins.imm != JitA64.H_STR_ADD) continue;
+				var innerId = ins.a;
+				if (innerId < 0 || uses[innerId] != 1) continue;
+				var inner = fn.insts[innerId];
+				if (inner.dead || inner.blk != bid || inner.op != SsaOp.BIN_VAL_HELPER || inner.imm != JitA64.H_STR_ADD) continue;
+				// Ensure no intervening side-effecting instruction between inner and ins
+				var j = i - 1;
+				var ok = false;
+				while (j >= 0) {
+					var prev = b.insts[j];
+					if (prev.id == innerId) { ok = true; break; }
+					if (!prev.dead && SsaOp.hasSideEffect(prev.op)) break;
+					j--;
+				}
+				if (ok) {
+					ins.op = SsaOp.STR_ADD3;
+					ins.a = inner.a;
+					ins.c = ins.b;
+					ins.b = inner.b;
+					ins.imm = 0;
+					inner.dead = true;
+				}
+			}
+		}
+	}
+
 	public static function run(fn:SsaFunc) {
 		if (fn.rpo.length <= 1 && fn.blocks[0].insts.length < 4) return;
+
+		// 0. Fuse single-use chained string concats: H_STR_ADD(H_STR_ADD(x, y), c) -> STR_ADD3(x, y, c)
+		fuseStrAdd3(fn);
 
 		// 1. Insert preheaders for natural loops (enables LICM!)
 		var idom = computeDom(fn);

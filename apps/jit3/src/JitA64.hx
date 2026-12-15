@@ -174,7 +174,8 @@ class JitA64 {
 	public static inline var H_MOD_F64             = 75;
 	public static inline var H_STR_ADD             = 76;
 	public static inline var H_NEW_OBJ_N           = 77;
-	public static inline var H_TOTAL               = 78;
+	public static inline var H_STR_ADD3            = 78;
+	public static inline var H_TOTAL               = 79;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -276,6 +277,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_MOD_F64 * 8, Callback.addr(JitLeaf.hModF64));
 		Mem.setPtr(helpersTable, H_STR_ADD * 8, Callback.addr(hStrAdd));
 		Mem.setPtr(helpersTable, H_NEW_OBJ_N * 8, Callback.addr(hNewObjN));
+		Mem.setPtr(helpersTable, H_STR_ADD3 * 8, Callback.addr(hStrAdd3));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -413,6 +415,14 @@ class JitA64 {
 	// ---- @:hxmc.callback C-ABI slow-path helpers ----
 
 	@:hxmc.callback @:hxmc.fast static function hAdd(a:I64, b:I64):I64 { prof(0); return Rt.addVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hStrAdd3(a:I64, b:I64, c:I64):I64 {
+		prof(0);
+		var s = Heap.concatStr3(a, b, c);
+		if (!s.isNull()) return Val.ofStr(s);
+		var ab = Rt.addVals(a, b);
+		if (ab == Val.EXC()) return Val.EXC();
+		return Rt.addVals(ab, c);
+	}
 	@:hxmc.callback @:hxmc.fast static function hStrAdd(a:I64, b:I64):I64 {
 		prof(0);
 		if (Val.isStr(a)) {
