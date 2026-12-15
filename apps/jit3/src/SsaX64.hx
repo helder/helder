@@ -817,12 +817,16 @@ class SsaX64 {
 
 			case SsaOp.GUARD_OBJ_SHAPE:
 				getGprIn(ins.a, Asm.RAX);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RAX, Asm.RAX);
-				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
-				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
-				a.jcc(CC.NE, deopt);
+				if (ins.imm2 == 1) {
+					untagPtr(Asm.RAX, Asm.RAX);
+				} else {
+					var deopt = deoptLabels[ins.deoptId];
+					checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
+					untagPtr(Asm.RAX, Asm.RAX);
+					a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+					a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
+					a.jcc(CC.NE, deopt);
+				}
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.SELECT:
@@ -2612,7 +2616,7 @@ class SsaX64 {
 				checkExc();
 				putGpr(ins.id, Asm.RAX);
 
-			case SsaOp.STR_REPLACE_FAST | SsaOp.STR_ADD3:
+			case SsaOp.STR_REPLACE_FAST:
 				getGprIn(ins.a, Asm.RAX);
 				getGprIn(ins.b, Asm.RCX);
 				getGprIn(ins.c, Asm.RDX);
@@ -2624,7 +2628,25 @@ class SsaX64 {
 					a.movRR(8, Asm.RDI, Asm.RAX);
 					a.movRR(8, Asm.RSI, Asm.RCX);
 				}
-				callHelper(ins.op == SsaOp.STR_ADD3 ? JitA64.H_STR_ADD3 : JitA64.H_STR_REPLACE);
+				callHelper(JitA64.H_STR_REPLACE);
+				checkExc();
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.STR_ADD3:
+				var saved = saveCallerRegs();
+				getGprIn(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				getGprIn(ins.c, Asm.RDX);
+				if (win) {
+					a.movRR(8, Asm.R8, Asm.RDX);
+					a.movRR(8, Asm.RDX, Asm.RCX);
+					a.movRR(8, Asm.RCX, Asm.RAX);
+				} else {
+					a.movRR(8, Asm.RDI, Asm.RAX);
+					a.movRR(8, Asm.RSI, Asm.RCX);
+				}
+				callHelper(JitA64.H_STR_ADD3);
+				restoreCallerRegs(saved);
 				checkExc();
 				putGpr(ins.id, Asm.RAX);
 

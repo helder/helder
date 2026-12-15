@@ -189,7 +189,7 @@ class SsaOp {
 	public static function clobbersCallerRegsInst(fn:SsaFunc, ins:SsaInst):Bool {
 		var op = ins.op;
 		if (!isCall(op)) return false;
-		if (op == NEW_OBJ_H || op == ALLOC_CTOR_OBJ || op == ARR_PUSH_FAST || op == ARR_POP_FAST) return false;
+		if (op == NEW_OBJ_H || op == ALLOC_CTOR_OBJ || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == STR_ADD3) return false;
 		if (op == NEW_ARR_H && isInlineNewArr(fn, ins)) return false;
 		return true;
 	}

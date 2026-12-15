@@ -1168,6 +1168,26 @@ class Heap {
 		return hs;
 	}
 
+	static function copyBytesFast(dst:Ptr, off:Int, src:Ptr, len:Int) {
+		if (len >= 48) {
+			LibC.memcpy(dst.add(off), src, (len : I64));
+		} else if (len >= 8) {
+			var i = 0;
+			while (i + 8 < len) {
+				Mem.setI64(dst, off + i, Mem.getI64(src, i));
+				i += 8;
+			}
+			Mem.setI64(dst, off + len - 8, Mem.getI64(src, len - 8));
+		} else if (len >= 4) {
+			Mem.setI32(dst, off, Mem.getI32(src, 0));
+			Mem.setI32(dst, off + len - 4, Mem.getI32(src, len - 4));
+		} else if (len >= 1) {
+			Mem.setI8(dst, off, Mem.getU8(src, 0));
+			if (len >= 2) Mem.setI8(dst, off + 1, Mem.getU8(src, 1));
+			if (len >= 3) Mem.setI8(dst, off + 2, Mem.getU8(src, 2));
+		}
+	}
+
 	public static function concatStr(a:Ptr, b:Ptr):Ptr {
 		var la = strLen(a), lb = strLen(b);
 		if (la == 0) return b;
@@ -1177,24 +1197,9 @@ class Heap {
 		if (!ua && !ub) {
 			var s = allocStr(n);
 			var dst = s.add(Val.STR_DATA);
-			var pa = a.add(Val.STR_DATA);
-			var pb = b.add(Val.STR_DATA);
-			if (la >= 32) {
-				LibC.memcpy(dst, pa, (la : I64));
-			} else {
-				var i = 0;
-				while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(pa, i)); i += 8; }
-				while (i < la) { Mem.setI8(dst, i, Mem.getU8(pa, i)); i++; }
-			}
-			if (lb == 1) {
-				Mem.setI8(dst, la, Mem.getU8(pb, 0));
-			} else if (lb >= 32) {
-				LibC.memcpy(dst.add(la), pb, (lb : I64));
-			} else {
-				var j = 0;
-				while (j + 8 <= lb) { Mem.setI64(dst, la + j, Mem.getI64(pb, j)); j += 8; }
-				while (j < lb) { Mem.setI8(dst, la + j, Mem.getU8(pb, j)); j++; }
-			}
+			copyBytesFast(dst, 0, a.add(Val.STR_DATA), la);
+			if (lb == 1) Mem.setI8(dst, la, Mem.getU8(b.add(Val.STR_DATA), 0))
+			else copyBytesFast(dst, la, b.add(Val.STR_DATA), lb);
 			return s;
 		}
 		var s = allocStrU16(n);
@@ -1312,12 +1317,9 @@ class Heap {
 		return -1;
 	}
 
-	static inline function writeStrPiece(dst:Ptr, off:Int, len:Int, v:I64) {
+	static function writeStrPiece(dst:Ptr, off:Int, len:Int, v:I64) {
 		if (Val.isStr(v)) {
-			var src = Val.asPtr(v).add(Val.STR_DATA);
-			var i = 0;
-			while (i + 8 <= len) { Mem.setI64(dst, off + i, Mem.getI64(src, i)); i += 8; }
-			while (i < len) { Mem.setI8(dst, off + i, Mem.getU8(src, i)); i++; }
+			copyBytesFast(dst, off, Val.asPtr(v).add(Val.STR_DATA), len);
 		} else {
 			var iv = Val.isInt(v) ? Val.asInt(v) : Std.int(Val.asDbl(v));
 			writeI32Ascii(dst, off, len, iv);
@@ -1333,19 +1335,9 @@ class Heap {
 				var lc = Mem.getI32(pc, Val.STR_LEN);
 				var s = allocStr(la + lb + lc);
 				var dst = s.add(Val.STR_DATA);
-				var sa = pa.add(Val.STR_DATA);
-				var i = 0;
-				while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(sa, i)); i += 8; }
-				while (i < la) { Mem.setI8(dst, i, Mem.getU8(sa, i)); i++; }
-				var sb = pb.add(Val.STR_DATA);
-				i = 0;
-				while (i + 8 <= lb) { Mem.setI64(dst, la + i, Mem.getI64(sb, i)); i += 8; }
-				while (i < lb) { Mem.setI8(dst, la + i, Mem.getU8(sb, i)); i++; }
-				var sc = pc.add(Val.STR_DATA);
-				var off = la + lb;
-				i = 0;
-				while (i + 8 <= lc) { Mem.setI64(dst, off + i, Mem.getI64(sc, i)); i += 8; }
-				while (i < lc) { Mem.setI8(dst, off + i, Mem.getU8(sc, i)); i++; }
+				copyBytesFast(dst, 0, pa.add(Val.STR_DATA), la);
+				copyBytesFast(dst, la, pb.add(Val.STR_DATA), lb);
+				copyBytesFast(dst, la + lb, pc.add(Val.STR_DATA), lc);
 				return s;
 			}
 		}

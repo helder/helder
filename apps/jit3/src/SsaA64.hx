@@ -893,13 +893,17 @@ class SsaA64 {
 
 			case SsaOp.GUARD_OBJ_SHAPE:
 				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
 				var d = dstGpr(ins.id, 0);
-				checkUntagObj(d, s, deopt);
-				a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
-				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, deopt);
+				if (ins.imm2 == 1) {
+					a.logicI(0, true, d, s, -1, 0xFFFF); // proven fresh-object shape: untag-only!
+				} else {
+					var deopt = deoptLabels[ins.deoptId];
+					checkUntagObj(d, s, deopt);
+					a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
+					if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+					else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
+					a.bcond(Asm.NE, deopt);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.SELECT:
@@ -2639,13 +2643,23 @@ class SsaA64 {
 				checkExc();
 				putGpr(ins.id, 0);
 
-			case SsaOp.STR_REPLACE_FAST | SsaOp.STR_ADD3:
+			case SsaOp.STR_REPLACE_FAST:
 				getGprIn(ins.a, 0);
 				getGprIn(ins.b, 1);
 				getGprIn(ins.c, 2);
-				callHelper(ins.op == SsaOp.STR_ADD3 ? JitA64.H_STR_ADD3 : JitA64.H_STR_REPLACE);
+				callHelper(JitA64.H_STR_REPLACE);
 				checkExc();
 				putGpr(ins.id, 0);
+
+			case SsaOp.STR_ADD3:
+				var d = dstGpr(ins.id, 0);
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				getGprIn(ins.c, 2);
+				callHelperPreserveCaller(JitA64.H_STR_ADD3);
+				checkExc();
+				if (d != 0) a.movR(true, d, 0);
+				putGpr(ins.id, d);
 
 			case SsaOp.ARR_PUSH_FAST:
 				var arrR = getGpr(ins.a, 0);

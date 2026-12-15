@@ -146,6 +146,36 @@ class SsaOpt {
 
 		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
 		elideRedundantHoleChecks(fn);
+
+		// 6. Elide dead intermediate OBJ_SHAPE/OBJ_SHAPE_ID writes on back-to-back STORE_SLOT transitions
+		elideDeadShapeWrites(fn);
+	}
+
+	static function elideDeadShapeWrites(fn:SsaFunc) {
+		var lastShapeStore:Map<Int, SsaInst> = new Map();
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			lastShapeStore.clear();
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				if (ins.op == SsaOp.STORE_SLOT) {
+					if (ins.imm2 > 0) {
+						var prev = lastShapeStore.get(ins.a);
+						if (prev != null) prev.imm2 = 0;
+						lastShapeStore.set(ins.a, ins);
+					} else {
+						lastShapeStore.remove(ins.a);
+					}
+					continue;
+				}
+				if (ins.deoptId >= 0 || SsaOp.isCall(ins.op)
+					|| ins.op == SsaOp.LOAD_SLOT || ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES
+					|| ins.op == SsaOp.GET_PROP_POLY || ins.op == SsaOp.STORE_GLOB || ins.op == SsaOp.STORE_UPVAL
+					|| ins.op == SsaOp.STORE_ARR_VAL || ins.op == SsaOp.STORE_ARR_INT_HOLEY) {
+					lastShapeStore.clear();
+				}
+			}
+		}
 	}
 
 	static function specializeStrAdd(fn:SsaFunc) {
@@ -1178,11 +1208,47 @@ class SsaOpt {
 			return km;
 		}
 
+		var localShape:Map<Int, Int> = new Map();
+		var localPtr:Map<Int, Int> = new Map();
+		var ptrToObj:Map<Int, Int> = new Map();
+		var undoLocK:Array<Int> = [];
+		var undoLocS:Array<Int> = [];
+		var undoLocP:Array<Int> = [];
+		function setLocal(vid:Int, sid:Int, pid:Int) {
+			undoLocK.push(vid);
+			undoLocS.push(localShape.exists(vid) ? localShape.get(vid) : -2);
+			undoLocP.push(localPtr.exists(vid) ? localPtr.get(vid) : -2);
+			localShape.set(vid, sid);
+			localPtr.set(vid, pid);
+		}
+		function restoreLocalTo(mark:Int) {
+			while (undoLocK.length > mark) {
+				var k = undoLocK.pop();
+				var s = undoLocS.pop();
+				var p = undoLocP.pop();
+				if (s == -2) localShape.remove(k) else localShape.set(k, s);
+				if (p == -2) localPtr.remove(k) else localPtr.set(k, p);
+			}
+		}
+		function escapeLocal(vid:Int) {
+			if (vid < 0) return;
+			if (localShape.exists(vid) && localShape.get(vid) >= 0) {
+				setLocal(vid, -1, -1);
+			} else if (ptrToObj.exists(vid)) {
+				var ov = ptrToObj.get(vid);
+				if (localShape.exists(ov) && localShape.get(ov) >= 0) setLocal(ov, -1, -1);
+			}
+		}
 		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int) {
 			var b = fn.blocks[bid];
 			var mapMark = undoKeys.length;
 			var slotMark = undoSlotK.length;
 			var guardMark = undoGuardK.length;
+			var locMark = undoLocK.length;
+			if (b.preds.length > 1) {
+				var lks = [for (k in localShape.keys()) if (localShape.get(k) >= 0) k];
+				for (k in lks) setLocal(k, -1, -1);
+			}
 
 			// On single-pred entry from a shape dispatch arm (BRANCH_OBJ_SHAPE or proved JUMP),
 			// register the already-unboxed GUARD_OBJ_SHAPES PTR as the dominating exact GUARD_OBJ_SHAPE!
@@ -1315,6 +1381,21 @@ class SsaOpt {
 					case SsaOp.INSTANCEOF_FAST:
 						key = "iof:" + shapeEp + ":" + ins.a + ":" + ins.b;
 					case SsaOp.GUARD_OBJ_SHAPE:
+						if (localShape.exists(ins.a) && localShape.get(ins.a) == ins.imm) {
+							var lptr = localPtr.get(ins.a);
+							if (lptr >= 0) {
+								subst[ins.id] = lptr;
+								anySubst = true;
+								ins.dead = true;
+								anyDead = true;
+								continue;
+							} else {
+								ins.imm2 = 1; // proven fresh-object shape: untag-only!
+								ins.deoptId = -1;
+								setLocal(ins.a, ins.imm, ins.id);
+								ptrToObj.set(ins.id, ins.a);
+							}
+						}
 						key = "gs:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 					case SsaOp.GUARD_FN_PROPS_SHAPE:
 						key = "gfps:" + shapeEp + ":" + ins.a + ":" + ins.imm;
@@ -1453,6 +1534,7 @@ class SsaOpt {
 				// Update epochs on side-effecting ops (and store-to-load forward STORE_SLOT / STORE_GLOB!)
 				switch op {
 					case SsaOp.STORE_SLOT:
+						escapeLocal(ins.b);
 						var nep = ++nextEpoch;
 						setSlotEp(ins.imm, nep);
 						putScoped("ls:" + nep + ":" + ins.a + ":" + ins.imm, ins.b);
@@ -1464,23 +1546,38 @@ class SsaOpt {
 								putScoped("gs:" + shapeEp + ":" + objV + ":" + ins.imm2, ins.a);
 								pushObjGuard(shapeEp + ":" + objV, ins.a, [ins.imm2]);
 							}
+							if (ptrToObj.exists(ins.a)) {
+								var ov = ptrToObj.get(ins.a);
+								if (localShape.exists(ov) && localShape.get(ov) >= 0) setLocal(ov, ins.imm2, ins.a);
+							}
 						}
+					case SsaOp.LOAD_SLOT | SsaOp.GUARD_OBJ_SHAPE:
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
+						escapeLocal(ins.a); escapeLocal(ins.b);
 						arrEp = ++nextEpoch;
 						elemEp = ++nextEpoch;
 					case SsaOp.GUARD_BOUNDS:
 						if (ins.imm == 1) arrEp = ++nextEpoch;
 					case SsaOp.STORE_GLOB:
+						escapeLocal(ins.a);
 						globEp = ++nextEpoch;
 						putScoped("lg:" + globEp + ":" + ins.imm, ins.a);
 					case SsaOp.STORE_UPVAL:
+						escapeLocal(ins.a);
 						upvalEp = ++nextEpoch;
 						putScoped("lu:" + upvalEp + ":" + ins.imm, ins.a);
 					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
+						escapeLocal(ins.c);
 						elemEp = ++nextEpoch;
-					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
-						// Does not invalidate shapeEp, arrEp, globEp, upvalEp, elemEp, or object slots!
+					case SsaOp.NEW_OBJ_H:
+						var rsh = ins.imm == 2 ? Val.Heap.rootShape2 : (ins.imm == 8 ? Val.Heap.rootShape8 : Val.Heap.rootShape);
+						setLocal(ins.id, Mem.getI32(rsh, Val.SH_ID), -1);
+					case SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
+						escapeLocal(ins.a); escapeLocal(ins.b);
+						if (ins.args != null) for (av in ins.args) escapeLocal(av);
 					case _:
+						escapeLocal(ins.a); escapeLocal(ins.b); escapeLocal(ins.c);
+						if (ins.args != null) for (av in ins.args) escapeLocal(av);
 						if (SsaOp.isCall(op)) {
 							shapeEp = ++nextEpoch;
 							arrEp = ++nextEpoch;
@@ -1505,6 +1602,7 @@ class SsaOpt {
 			restoreTo(mapMark);
 			restoreSlotTo(slotMark);
 			restoreGuardTo(guardMark);
+			restoreLocalTo(locMark);
 		}
 
 		dfs(0, 0, 0, 0, 0, 0, 0);
