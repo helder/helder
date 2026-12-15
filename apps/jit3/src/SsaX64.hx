@@ -298,6 +298,61 @@ class SsaX64 {
 		a.shiftI(Asm.SHR, 8, dst, 16);
 	}
 
+	// 64-bit constants placed after the code (emitConstPool), read RIP-relative
+	var poolVals:Array<I64> = [];
+	var poolLabels:Array<Int> = [];
+
+	function poolLabel(v:I64):Int {
+		for (i in 0...poolVals.length) if (poolVals[i] == v) return poolLabels[i];
+		var l = a.newLabel();
+		poolVals.push(v);
+		poolLabels.push(l);
+		return l;
+	}
+
+	// r <op>= [rip + constant v] (op: Asm.SUB, Asm.CMP, ...), the way Asm.leaLabel refers to a label
+	@:access(hxmc.x64.Asm)
+	function aluRipConst(op:Int, r:Int, v:I64) {
+		a.ripPlaceholder = true;
+		a.aluRM(op, 8, r, new M(-1, 0));
+		a.ripPlaceholder = false;
+		a.b.len -= 4;
+		a.labelRefs.push({at: a.b.len, label: poolLabel(v)});
+		a.b.u32(0);
+	}
+
+	// At the end of the code. emitConstPool binds the labels; Asm.finish then shortens branches before
+	// the pool, so alignConstPool (after finish, before patchLabelRefs) re-aligns it to 8 bytes.
+	function emitConstPool() {
+		for (i in 0...poolVals.length) {
+			a.bind(poolLabels[i]);
+			a.b.u32(poolVals[i].toInt());
+			a.b.u32((poolVals[i] >>> 32).toInt());
+		}
+	}
+
+	@:access(hxmc.x64.Asm)
+	function alignConstPool() {
+		if (poolVals.length == 0) return;
+		var start = a.labels[poolLabels[0]];
+		var pad = (8 - (start & 7)) & 7;
+		a.b.len = start;
+		for (_ in 0...pad) a.b.u8(0xCC);
+		for (l in poolLabels) a.labels[l] += pad;
+		emitConstPool();
+	}
+
+	// d = the pointer in src, which must carry tag 0x10000 - negTag (4: object, 5: array, 6: function),
+	// else jump to fail. Same as checkTag + untagPtr in 4 instructions instead of 7, but d is written
+	// before the jump: only for a fail path that reads neither d nor (when d == src) src.
+	// v - (tag << 48) is below 2^48 exactly when v's top 16 bits are the tag, and is then the pointer.
+	function untagChecked(d:Int, src:Int, negTag:Int, fail:Int) {
+		if (d != src) a.movRR(8, d, src);
+		aluRipConst(Asm.SUB, d, (0x10000 - negTag : I64) << 48);
+		aluRipConst(Asm.CMP, d, (1 : I64) << 48);
+		a.jcc(CC.AE, fail);
+	}
+
 	function callHelper(hid:Int) {
 		a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 		a.callM(new M(Asm.R11, hid * 8));
@@ -754,7 +809,9 @@ class SsaX64 {
 			}
 		}
 
+		emitConstPool();
 		a.finish(0);
+		alignConstPool();
 		a.patchLabelRefs();
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
 		if (!ptr.isNull()) {
@@ -766,8 +823,6 @@ class SsaX64 {
 		return ptr;
 	}
 
-	// d = a <op> b for a 32-bit ALU op (op -1: imul), computed in d's register:
-	// a constant b folds to an immediate, a spilled b to a memory operand.
 	// zext[v]: the I32 value v is held with its upper 32 bits zero, so it can index memory as is.
 	// x86-64 zeroes them on every 32-bit register write; these ops end with one (CONST_I32 and
 	// its remat are `mov r32, imm`), and spills, reloads and phi moves copy all 64 bits.
@@ -816,6 +871,8 @@ class SsaX64 {
 		return scratch;
 	}
 
+	// d = a <op> b for a 32-bit ALU op (op -1: imul), computed in d's register:
+	// a constant b folds to an immediate, a spilled b to a memory operand.
 	function emitAlu32(ins:SsaInst, op:Int) {
 		var d = gdst(ins.id);
 		var bi = fn.insts[ins.b];
@@ -955,8 +1012,7 @@ class SsaX64 {
 					untagPtr(d, src);
 				} else {
 					var deopt = deoptLabels[ins.deoptId];
-					checkTag(src, 4); a.jcc(CC.NE, deopt);
-					untagPtr(d, src);
+					untagChecked(d, src, 4, deopt);
 					a.aluMI(Asm.CMP, 4, new M(d, Val.OBJ_SHAPE_ID), ins.imm);
 					a.jcc(CC.NE, deopt);
 				}
@@ -978,8 +1034,7 @@ class SsaX64 {
 				var d = gdst(ins.id);
 				var src = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(src, 4); a.jcc(CC.NE, deopt);
-				untagPtr(d, src);
+				untagChecked(d, src, 4, deopt);
 				a.load(4, Asm.RCX, new M(d, Val.OBJ_SHAPE_ID));
 				var ok = a.newLabel();
 				var last = ins.sids.length - 1;
@@ -995,8 +1050,7 @@ class SsaX64 {
 				var d = gdst(ins.id);
 				var src = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(src, 5); a.jcc(CC.NE, deopt);
-				untagPtr(d, src);
+				untagChecked(d, src, 5, deopt);
 				if (ins.imm >= 0) {
 					a.aluMI(Asm.CMP, 4, new M(d, Val.ARR_KIND), ins.imm);
 					a.jcc(CC.NE, deopt);
@@ -1028,8 +1082,7 @@ class SsaX64 {
 			case SsaOp.GUARD_CTOR_PROTO:
 				var s = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 6); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, s);
+				untagChecked(Asm.RCX, s, 6, deopt);
 				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
 				Gc.jitPinnedVals.push(ins.imm64);
 				movI64(Asm.R11, ins.imm64);
@@ -1039,11 +1092,9 @@ class SsaX64 {
 			case SsaOp.GUARD_CTOR_SHAPE:
 				var s = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 6); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, s);
+				untagChecked(Asm.RCX, s, 6, deopt);
 				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
-				checkTag(Asm.RDX, 4); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, Asm.RDX);
+				untagChecked(Asm.RCX, Asm.RDX, 4, deopt);
 				a.load(4, Asm.RAX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW));
@@ -1060,16 +1111,14 @@ class SsaX64 {
 			case SsaOp.GUARD_ARR_PLAIN:
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(Asm.RAX, 5); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RAX, Asm.RAX);
+				untagChecked(Asm.RAX, Asm.RAX, 5, deopt);
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.ARR_FLAGS));
 				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
 
 			case SsaOp.GUARD_PROTO_OBJ:
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RAX, Asm.RAX);
+				untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_CAP));
@@ -1084,8 +1133,7 @@ class SsaX64 {
 			case SsaOp.GUARD_FN_PLAIN:
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(Asm.RAX, 6); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RAX, Asm.RAX);
+				untagChecked(Asm.RAX, Asm.RAX, 6, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROPS));
 				if (ins.imm == 0) {
 					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
@@ -1110,8 +1158,7 @@ class SsaX64 {
 			case SsaOp.GUARD_FN_PROPS_SHAPE:
 				var r = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(r, 6); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, r);
+				untagChecked(Asm.RCX, r, 6, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_PROPS));
 				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
 				a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
@@ -1121,8 +1168,7 @@ class SsaX64 {
 			case SsaOp.LOAD_FN_PROTO:
 				var r = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(r, 6); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, r);
+				untagChecked(Asm.RCX, r, 6, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
 				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
 				movI64(Asm.RDX, Val.NULL());
@@ -1771,8 +1817,7 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				var done = a.newLabel();
-				checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RAX, Asm.RAX);
+				untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
 				var last = cnt - 1;
 				for (w in 0...cnt) {
@@ -2702,11 +2747,9 @@ class SsaX64 {
 				var deopt = deoptLabels[ins.deoptId];
 				var slowAlloc = a.newLabel(), done = a.newLabel();
 				getGprIn(ins.a, Asm.RAX);
-				checkTag(Asm.RAX, 6); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, Asm.RAX); // RCX = ntFn*
+				untagChecked(Asm.RCX, Asm.RAX, 6, deopt); // RCX = ntFn*
 				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO)); // RDX = ctorProto Val
-				checkTag(Asm.RDX, 4); a.jcc(CC.NE, deopt);
-				untagPtr(Asm.RCX, Asm.RDX); // RCX = protoObj*
+				untagChecked(Asm.RCX, Asm.RDX, 4, deopt); // RCX = protoObj*
 				a.load(4, Asm.RAX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
@@ -3508,8 +3551,7 @@ class SsaX64 {
 					var otherSid = gs.sids[0] == b.termCmp ? gs.sids[1] : gs.sids[0];
 					getGprIn(gs.a, Asm.RAX);
 					var deopt = deoptLabels[gs.deoptId];
-					checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
-					untagPtr(Asm.RAX, Asm.RAX);
+					untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
 					putGpr(gs.id, Asm.RAX);
 					a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
 					if (t0 == nextBid && !needT0Copy) {
@@ -3586,8 +3628,7 @@ class SsaX64 {
 				} else if (b.term == SsaTerm.BRANCH_FN_PID) {
 					var r = getGpr(b.termA, Asm.RAX);
 					var miss = a.newLabel();
-					checkTag(r, 6); a.jcc(CC.NE, miss);
-					untagPtr(Asm.RCX, r);
+					untagChecked(Asm.RCX, r, 6, miss);
 					a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
 					a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
 					a.jcc(CC.E, trueTarget);
@@ -3605,8 +3646,7 @@ class SsaX64 {
 					} else {
 						var r = getGpr(b.termA, Asm.RAX);
 						var miss = a.newLabel();
-						checkTag(r, 4); a.jcc(CC.NE, miss);
-						untagPtr(Asm.RCX, r);
+						untagChecked(Asm.RCX, r, 4, miss);
 						a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
 						a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
 						a.jcc(CC.E, trueTarget);
