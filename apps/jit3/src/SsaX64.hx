@@ -643,10 +643,33 @@ class SsaX64 {
 
 			case SsaOp.UNBOX_I32:
 				getGprIn(ins.a, Asm.RAX);
+				var tryDbl = a.newLabel(), got = a.newLabel();
+				var deopt = deoptLabels[ins.deoptId];
 				cmpTint(Asm.RAX);
-				a.jcc(CC.B, deoptLabels[ins.deoptId]);
+				a.jcc(CC.B, tryDbl);
 				a.movRR(4, Asm.RAX, Asm.RAX);
+				a.bind(got);
 				putGpr(ins.id, Asm.RAX);
+				cold.push(() -> {
+					a.bind(tryDbl);
+					movI64(Asm.R11, Val.TAG_MIN());
+					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
+					a.jcc(CC.AE, deopt);
+					a.movqXR(Asm.XMM0, Asm.RAX);
+					a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
+					a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX);
+					a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
+					a.jcc(CC.P, deopt);
+					a.jcc(CC.NE, deopt);
+					var ok = a.newLabel();
+					a.testRR(4, Asm.RCX, Asm.RCX);
+					a.jcc(CC.NE, ok);
+					a.testRR(8, Asm.RAX, Asm.RAX);
+					a.jcc(CC.S, deopt);
+					a.bind(ok);
+					a.movRR(4, Asm.RAX, Asm.RCX);
+					a.jmp(got);
+				});
 
 			case SsaOp.UNBOX_F64:
 				getGprIn(ins.a, Asm.RAX);

@@ -734,11 +734,30 @@ class SsaA64 {
 
 			case SsaOp.UNBOX_I32:
 				var s = getGpr(ins.a, 0);
-				cmpTint(s);
-				a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
 				var d = dstGpr(ins.id, 0);
+				var tryDbl = a.newLabel(), got = a.newLabel();
+				var deopt = deoptLabels[ins.deoptId];
+				cmpTint(s);
+				a.bcond(Asm.LO, tryDbl);
 				a.movR(false, d, s);
+				a.bind(got);
 				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(tryDbl);
+					cmpTmin(s);
+					a.bcond(Asm.HS, deopt);
+					a.fmovFromGpr(0, s);
+					a.fcvtzs(false, 16, 0);
+					a.scvtf(false, 1, 16);
+					a.fcmp(0, 1);
+					a.bcond(Asm.NE, deopt);
+					var ok = a.newLabel();
+					a.cbz(false, 16, ok, true);
+					a.tbz(s, 63, deopt, true);
+					a.bind(ok);
+					a.movR(false, d, 16);
+					a.bLabel(got);
+				});
 
 			case SsaOp.UNBOX_F64:
 				var s = getGpr(ins.a, 0);

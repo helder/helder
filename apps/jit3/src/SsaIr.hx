@@ -1592,7 +1592,7 @@ class SsaBuilder {
 						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
 						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
 						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
-						if ((mono >= 0 || multiMask != 0) && !p.hasDeoptedPc1(pc)) {
+						if ((mono >= 0 && !p.hasDeoptedPc1(pc)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
 							var idx = ensureI32(readVal(rk), pc);
@@ -1651,7 +1651,7 @@ class SsaBuilder {
 						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
 						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
 						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
-						if ((mono >= 0 || multiMask != 0) && !p.hasDeoptedPc1(pc)) {
+						if ((mono >= 0 && !p.hasDeoptedPc1(pc)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
 							var idx = ensureI32(readVal(rb), pc);

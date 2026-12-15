@@ -91,6 +91,11 @@ class SsaOpt {
 			}
 		}
 
+		// 1b. Preheader loop-PHI unboxing (PARAM/dominating VAL entries with BOX_I32/BOX_F64 backedges)
+		if (loops.length > 0) {
+			unboxLoopPhis(fn, loops);
+		}
+
 		// 2. LICM (innermost loops first)
 		if (loops.length > 0) {
 			runLicm(fn, idom, loops);
@@ -116,6 +121,9 @@ class SsaOpt {
 		if (loops.length > 0 || fn.insts.length > 0) {
 			runBce(fn, idom, loops);
 		}
+
+		// 4b. Provably-safe interval/range narrowing (MUL/ADD/SUB_I32_OVF -> non-ovf, preserving JS -0)
+		runRangeNarrow(fn);
 
 		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
 		elideRedundantHoleChecks(fn);
@@ -427,7 +435,7 @@ class SsaOpt {
 		var hb = fn.blocks[L.header];
 		if (hb.entryDeoptId < 0) return -1;
 		var hd = fn.deopts[hb.entryDeoptId];
-		if (fn.p.hasDeoptedPc1(hd.pc)) return -1;
+		if (fn.p.hasDeoptedPc(hd.pc)) return -1;
 		if (hd.virtObjs != null) return -1; // keep preheader deopt simple when virtObjs live at header
 		// Map each phi in hb.phis -> its preheader incoming arg (args[0] since ph is hb.preds[0])
 		var phiPre:Map<Int, Int> = new Map();
@@ -460,6 +468,156 @@ class SsaOpt {
 		nd.isCtor = hd.isCtor;
 		nd.ctorThisValId = hd.ctorThisValId;
 		return ndId;
+	}
+
+	static function unboxLoopPhis(fn:SsaFunc, loops:Array<SsaLoop>) {
+		for (L in loops) {
+			if (L.preheader < 0) continue;
+			var hb = fn.blocks[L.header];
+			if (hb.preds.length != 2 || hb.preds[0] != L.preheader || hb.phis.length == 0) continue;
+
+			var cands:Array<{phi:SsaInst, wantI32:Bool, initV:Int, backU:Int}> = [];
+			for (phi in hb.phis) {
+				if (phi.dead || phi.rep != SsaRep.VAL || phi.args == null || phi.args.length != 2) continue;
+				var initV = phi.args[0];
+				var backV = phi.args[1];
+				if (initV < 0 || backV < 0 || initV == phi.id || backV == phi.id) continue;
+				if (L.body.exists(fn.insts[initV].blk)) continue;
+				var bi = fn.insts[backV];
+				var wantI32 = bi.op == SsaOp.BOX_I32;
+				var wantF64 = bi.op == SsaOp.BOX_F64;
+				if (!wantI32 && !wantF64) continue;
+				if (bi.a < 0) continue;
+
+				// Require at least one matching UNBOX inside L.body (and no conflicting UNBOX_F64 for I32)
+				var hasMatch = false;
+				var hasConflict = false;
+				for (bid in L.bodyList) {
+					for (ins in fn.blocks[bid].insts) {
+						if (ins.dead || ins.a != phi.id) continue;
+						if (wantI32) {
+							if (ins.op == SsaOp.UNBOX_I32) hasMatch = true;
+							else if (ins.op == SsaOp.UNBOX_F64) { hasConflict = true; break; }
+						} else {
+							if (ins.op == SsaOp.UNBOX_F64) hasMatch = true;
+						}
+					}
+					if (hasConflict) break;
+				}
+				if (hasMatch && !hasConflict) {
+					cands.push({phi: phi, wantI32: wantI32, initV: initV, backU: bi.a});
+				}
+			}
+			if (cands.length == 0) continue;
+
+			var phDeoptId = buildPreheaderDeopt(fn, L);
+			if (phDeoptId < 0) continue;
+			var ph = fn.blocks[L.preheader];
+			var mutated:Map<Int, Bool> = new Map();
+			for (c in cands) {
+				var initIns = fn.insts[c.initV];
+				var initU:Int;
+				if (initIns.op == (c.wantI32 ? SsaOp.BOX_I32 : SsaOp.BOX_F64)) {
+					initU = initIns.a;
+				} else {
+					var u = fn.addInst(ph, c.wantI32 ? SsaOp.UNBOX_I32 : SsaOp.UNBOX_F64, c.wantI32 ? SsaRep.I32 : SsaRep.F64);
+					u.a = c.initV;
+					u.deoptId = phDeoptId;
+					initU = u.id;
+				}
+				var uphi = fn.addInst(hb, SsaOp.PHI, c.wantI32 ? SsaRep.I32 : SsaRep.F64);
+				uphi.args = [initU, c.backU];
+				// Mutate old VAL phi into BOX_I32/BOX_F64(uphi) at top of hb.insts
+				c.phi.op = c.wantI32 ? SsaOp.BOX_I32 : SsaOp.BOX_F64;
+				c.phi.a = uphi.id;
+				c.phi.args = null;
+				hb.insts.unshift(c.phi);
+				mutated.set(c.phi.id, true);
+			}
+			var keepPhis:Array<SsaInst> = [];
+			for (p in hb.phis) if (!mutated.exists(p.id)) keepPhis.push(p);
+			hb.phis = keepPhis;
+		}
+	}
+
+	static function runRangeNarrow(fn:SsaFunc) {
+		var nv = fn.insts.length;
+		var minV = [for (_ in 0...nv) -2147483648.0];
+		var maxV = [for (_ in 0...nv) 2147483647.0];
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				var id = ins.id;
+				switch (ins.op) {
+					case SsaOp.CONST_I32:
+						minV[id] = ins.imm;
+						maxV[id] = ins.imm;
+					case SsaOp.LOAD_ARR_LEN:
+						minV[id] = 0.0;
+						maxV[id] = 2147483647.0;
+					case SsaOp.MOV:
+						if (ins.a >= 0) { minV[id] = minV[ins.a]; maxV[id] = maxV[ins.a]; }
+					case SsaOp.SELECT:
+						if (ins.b >= 0 && ins.c >= 0) {
+							minV[id] = Math.min(minV[ins.b], minV[ins.c]);
+							maxV[id] = Math.max(maxV[ins.b], maxV[ins.c]);
+						}
+					case SsaOp.BAND_I32:
+						var mnA = minV[ins.a], mxA = maxV[ins.a], mnB = minV[ins.b], mxB = maxV[ins.b];
+						if (mnA >= 0.0 && mnB >= 0.0) { minV[id] = 0.0; maxV[id] = Math.min(mxA, mxB); }
+						else if (mnB >= 0.0) { minV[id] = 0.0; maxV[id] = mxB; }
+						else if (mnA >= 0.0) { minV[id] = 0.0; maxV[id] = mxA; }
+					case SsaOp.SAR_I32:
+						if (ins.b >= 0 && fn.insts[ins.b].op == SsaOp.CONST_I32) {
+							var k = fn.insts[ins.b].imm & 31;
+							var div = Math.pow(2, k);
+							minV[id] = Math.floor(minV[ins.a] / div);
+							maxV[id] = Math.floor(maxV[ins.a] / div);
+						}
+					case SsaOp.SHL_I32:
+						if (ins.b >= 0 && fn.insts[ins.b].op == SsaOp.CONST_I32) {
+							var k = fn.insts[ins.b].imm & 31;
+							var scale = Math.pow(2, k);
+							var lo = minV[ins.a] * scale;
+							var hi = maxV[ins.a] * scale;
+							if (lo >= -2147483648.0 && hi <= 2147483647.0) { minV[id] = lo; maxV[id] = hi; }
+						}
+					case SsaOp.ADD_I32 | SsaOp.ADD_I32_OVF:
+						var lo = minV[ins.a] + minV[ins.b];
+						var hi = maxV[ins.a] + maxV[ins.b];
+						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
+							if (ins.op == SsaOp.ADD_I32_OVF) { ins.op = SsaOp.ADD_I32; ins.deoptId = -1; }
+							minV[id] = lo; maxV[id] = hi;
+						}
+					case SsaOp.SUB_I32 | SsaOp.SUB_I32_OVF:
+						var lo = minV[ins.a] - maxV[ins.b];
+						var hi = maxV[ins.a] - minV[ins.b];
+						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
+							if (ins.op == SsaOp.SUB_I32_OVF) { ins.op = SsaOp.SUB_I32; ins.deoptId = -1; }
+							minV[id] = lo; maxV[id] = hi;
+						}
+					case SsaOp.MUL_I32 | SsaOp.MUL_I32_OVF:
+						var mnA = minV[ins.a], mxA = maxV[ins.a], mnB = minV[ins.b], mxB = maxV[ins.b];
+						var p0 = mnA * mnB, p1 = mnA * mxB, p2 = mxA * mnB, p3 = mxA * mxB;
+						var lo = Math.min(Math.min(p0, p1), Math.min(p2, p3));
+						var hi = Math.max(Math.max(p0, p1), Math.max(p2, p3));
+						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
+							var noNegZero = (mnA >= 0.0 && mnB >= 0.0) || (mnA > 0.0 && mxB < 0.0)
+								|| (mxA < 0.0 && mnB > 0.0) || (mxA < 0.0 && mxB < 0.0);
+							if (ins.op == SsaOp.MUL_I32_OVF && noNegZero) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
+							minV[id] = lo; maxV[id] = hi;
+						}
+					case SsaOp.MIN_I32:
+						minV[id] = Math.min(minV[ins.a], minV[ins.b]);
+						maxV[id] = Math.min(maxV[ins.a], maxV[ins.b]);
+					case SsaOp.MAX_I32:
+						minV[id] = Math.max(minV[ins.a], minV[ins.b]);
+						maxV[id] = Math.max(maxV[ins.a], maxV[ins.b]);
+					default:
+				}
+			}
+		}
 	}
 
 	// ---- LICM: hoist loop-invariant ops & guards into dedicated preheader ----
