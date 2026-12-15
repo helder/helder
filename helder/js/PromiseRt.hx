@@ -5,26 +5,202 @@ import hxmc.I64;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
-// ES6+ Promise runtime and FIFO microtask queue (100% GC-managed state, zero off-heap leaks).
-class Microtask {
-	public var kind:Int; // 0=user callback, 1=promise reaction, 2=thenable unwrap, 3=async resume
+// Host event loop interface (mirrors helder/js/Promises.EventHost: 3 hooks + optional exception reporter).
+typedef EventHost = {
+	var checkpoint:Void->Void;
+	var timer:(Int, Void->Void)->Void;
+	var run:Void->Void;
+	@:optional var report:I64->Void;
+}
+
+class TimerEntry {
+	public var id:Int;
 	public var fn:I64;
-	public var arg:I64;
-	public var child:I64;
-	public var flag:Int;
-	public function new(kind:Int, fn:I64, arg:I64, child:I64, flag:Int) {
-		this.kind = kind;
+	public var argsArr:I64; // ELEM_VAL Arr or UNDEF
+	public var delayMs:Int;
+	public var repeat:Bool;
+	public var cancelled:Bool = false;
+	public var dueMs:Float;
+	public function new(id:Int, fn:I64, argsArr:I64, delayMs:Int, repeat:Bool, dueMs:Float) {
+		this.id = id;
 		this.fn = fn;
-		this.arg = arg;
-		this.child = child;
-		this.flag = flag;
+		this.argsArr = argsArr;
+		this.delayMs = delayMs;
+		this.repeat = repeat;
+		this.dueMs = dueMs;
 	}
 }
 
+// Per-VM/engine-instance microtask ring buffer + timer table + host hook.
+@:hxmc.unsafe(gc)
+class EventLoop {
+	// Flat GC-traced Val ring buffer (ELEM_VAL Arr): 4 slots per job [kindFlag, fn, arg, child].
+	// Capacity is always a power of 2 jobs (capJobs * 4 Val slots).
+	public var ring:Ptr = Ptr.nil();
+	public var capJobs:Int = 0;
+	public var head:Int = 0;
+	public var count:Int = 0;
+
+	public var host:EventHost = null;
+	public var checkpointPending:Bool = false;
+
+	// Timers (O(1) lazy cancel via Map<Int, TimerEntry>)
+	public var nextTimerId:Int = 1;
+	public var timers:Map<Int, TimerEntry> = new Map();
+	public var timerOrder:Array<TimerEntry> = [];
+
+	// Pending unhandled rejections (O(1) flag check via st[3] == 0 at end of checkpoint)
+	public var unhandled:Array<I64> = [];
+
+	public function new(?host:EventHost) {
+		this.host = host;
+		ensureRing(64);
+	}
+
+	function ensureRing(minJobs:Int) {
+		if (capJobs >= minJobs && !ring.isNull()) return;
+		var newCap = capJobs == 0 ? 64 : capJobs * 2;
+		while (newCap < minJobs) newCap <<= 1;
+		var newRing = Heap.newArr(newCap * 4, newCap * 4, Val.ELEM_VAL, Rt.arrProto);
+		var nd = Mem.getPtr(newRing, Val.ARR_DATA);
+		if (count > 0 && !ring.isNull()) {
+			var od = Mem.getPtr(ring, Val.ARR_DATA);
+			var mask = capJobs - 1;
+			for (i in 0...count) {
+				var src = ((head + i) & mask) * 4;
+				var dst = i * 4;
+				Mem.setI64(nd, dst * 8, Mem.getI64(od, src * 8));
+				Mem.setI64(nd, (dst + 1) * 8, Mem.getI64(od, (src + 1) * 8));
+				Mem.setI64(nd, (dst + 2) * 8, Mem.getI64(od, (src + 2) * 8));
+				Mem.setI64(nd, (dst + 3) * 8, Mem.getI64(od, (src + 3) * 8));
+			}
+		}
+		ring = newRing;
+		capJobs = newCap;
+		head = 0;
+	}
+
+	public inline function enqueue(kind:Int, flag:Int, fn:I64, arg:I64, child:I64) {
+		if (count >= capJobs) ensureRing(count + 1);
+		var slot = ((head + count) & (capJobs - 1)) * 4;
+		var d = Mem.getPtr(ring, Val.ARR_DATA);
+		Mem.setI64(d, slot * 8, Val.ofInt((kind & 0xFF) | (flag << 8)));
+		Mem.setI64(d, (slot + 1) * 8, fn);
+		Mem.setI64(d, (slot + 2) * 8, arg);
+		Mem.setI64(d, (slot + 3) * 8, child);
+		Heap.writeBarrier(ring);
+		count++;
+		if (host != null && !checkpointPending) {
+			checkpointPending = true;
+			host.checkpoint();
+		}
+	}
+
+	public function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		if (!ring.isNull()) markPtr(ring);
+		for (t in timers) {
+			if (!t.cancelled) {
+				markVal(t.fn);
+				markVal(t.argsArr);
+			}
+		}
+		for (p in unhandled) markVal(p);
+	}
+
+	public function scheduleTimer(fn:I64, argsArr:I64, delayMs:Int, repeat:Bool):Int {
+		var id = nextTimerId++;
+		var now = haxe.Timer.stamp() * 1000.0;
+		var entry = new TimerEntry(id, fn, argsArr, delayMs, repeat, now + delayMs);
+		timers.set(id, entry);
+		if (host != null) {
+			var self = this;
+			function arm() {
+				host.timer(entry.delayMs, () -> {
+					if (entry.cancelled) return;
+					if (entry.repeat) {
+						arm();
+					} else {
+						self.timers.remove(entry.id);
+					}
+					self.fireTimer(entry);
+				});
+			}
+			arm();
+		} else {
+			timerOrder.push(entry);
+		}
+		return id;
+	}
+
+	public function cancelTimer(id:Int) {
+		var entry = timers.get(id);
+		if (entry != null) {
+			entry.cancelled = true;
+			timers.remove(id);
+		}
+	}
+
+	public function fireTimer(entry:TimerEntry) {
+		var argc = 0;
+		var abuf = Ptr.nil();
+		if (Val.isArr(entry.argsArr)) {
+			var aa = Val.asPtr(entry.argsArr);
+			argc = Mem.getI32(aa, Val.ARR_LEN);
+			abuf = Mem.getPtr(aa, Val.ARR_DATA);
+		}
+		Rt.callJsFn(entry.fn, Val.UNDEF(), abuf, argc);
+		if (Rt.hasExc) {
+			var err = Rt.excVal;
+			Rt.hasExc = false;
+			if (host != null && host.report != null) host.report(err);
+		}
+		PromiseRt.drainMicrotasks();
+	}
+
+	public function drainStandaloneTimers() {
+		// Standalone CLI fallback when no EventHost is attached
+		while (timerOrder.length > 0) {
+			// Pick earliest non-cancelled timer
+			var bestIdx = -1;
+			var bestDue = 1e30;
+			var i = 0;
+			while (i < timerOrder.length) {
+				var e = timerOrder[i];
+				if (e.cancelled) {
+					timerOrder.splice(i, 1);
+					continue;
+				}
+				if (e.dueMs < bestDue) {
+					bestDue = e.dueMs;
+					bestIdx = i;
+				}
+				i++;
+			}
+			if (bestIdx < 0) break;
+			var entry = timerOrder[bestIdx];
+			timerOrder.splice(bestIdx, 1);
+			var waitSec = (entry.dueMs - haxe.Timer.stamp() * 1000.0) / 1000.0;
+			if (waitSec > 0.0) Sys.sleep(waitSec);
+			if (entry.cancelled) continue;
+			if (entry.repeat) {
+				entry.dueMs = haxe.Timer.stamp() * 1000.0 + entry.delayMs;
+				timerOrder.push(entry);
+			} else {
+				timers.remove(entry.id);
+			}
+			fireTimer(entry);
+		}
+	}
+}
+
+// ES6+ Promise, Generator, and Timer runtime backed by per-instance EventLoop.
 @:hxmc.unsafe(gc)
 class PromiseRt {
+	public static var loop:EventLoop = null;
 	public static var promiseProto:I64 = (0 : I64);
+	public static var genProto:I64 = (0 : I64);
 	public static var symPromState:Ptr = Ptr.nil();
+	public static var symGenState:Ptr = Ptr.nil();
 	static var sThen:Ptr = Ptr.nil();
 	static var sStatus:Ptr = Ptr.nil();
 	static var sReason:Ptr = Ptr.nil();
@@ -34,12 +210,9 @@ class PromiseRt {
 	static var sResolve:Ptr = Ptr.nil();
 	static var sReject:Ptr = Ptr.nil();
 
-	// Microtask queue (FIFO)
-	static var queue:Array<Microtask> = [];
-	static var qHead:Int = 0;
-
-	// Hook for async/await resume (wired by AsyncRt/Vm)
+	// Hooks for async/await & generator resume (wired by Vm.init)
 	public static var onAsyncResume:(I64, I64, Int) -> Void = null;
+	public static var onGenResume:(I64, I64, Int) -> I64 = null;
 
 	public static inline var STATE_PENDING   = 0;
 	public static inline var STATE_FULFILLED = 1;
@@ -56,19 +229,26 @@ class PromiseRt {
 	public static inline var B_PROM_ALLSETTL  = 208;
 	public static inline var B_PROM_ANY       = 209;
 	public static inline var B_PROM_WITHRES   = 210;
-	public static inline var B_PROM_DO_RES    = 211; // bound resolve(v)
-	public static inline var B_PROM_DO_REJ    = 212; // bound reject(r)
-	public static inline var B_PROM_FIN_FUL   = 213; // finally fulfilled wrapper
-	public static inline var B_PROM_FIN_REJ   = 214; // finally rejected wrapper
-	public static inline var B_PROM_FIN_RET   = 215; // () => savedVal / throw savedReason
-	public static inline var B_PROM_ALL_FUL   = 216; // Promise.all/allSettled/any element callback
+	public static inline var B_PROM_DO_RES    = 211;
+	public static inline var B_PROM_DO_REJ    = 212;
+	public static inline var B_PROM_FIN_FUL   = 213;
+	public static inline var B_PROM_FIN_REJ   = 214;
+	public static inline var B_PROM_FIN_RET   = 215;
+	public static inline var B_PROM_ALL_FUL   = 216;
 	public static inline var B_PROM_ALL_REJ   = 217;
 	public static inline var B_QUEUE_MICRO    = 218;
+	public static inline var B_GEN_NEXT       = 220;
+	public static inline var B_GEN_RETURN     = 221;
+	public static inline var B_GEN_THROW      = 222;
+	public static inline var B_SET_TIMEOUT    = 223;
+	public static inline var B_SET_INTERVAL   = 224;
+	public static inline var B_SET_IMMEDIATE  = 225;
+	public static inline var B_CLEAR_TIMER    = 226;
 
-	public static function init() {
-		queue = [];
-		qHead = 0;
+	public static function init(?host:EventHost) {
+		loop = new EventLoop(host);
 		symPromState = Heap.newSym(Heap.internHx("#promise"), Ptr.nil());
+		symGenState  = Heap.newSym(Heap.internHx("#gen"), Ptr.nil());
 		sThen      = Heap.internHx("then");
 		sStatus    = Heap.internHx("status");
 		sReason    = Heap.internHx("reason");
@@ -103,20 +283,42 @@ class PromiseRt {
 		Rt.fnSetProp(Val.asPtr(ctor), Heap.internHx("withResolvers"), Rt.makeNativeFn(B_PROM_WITHRES, 0));
 		Ir.setGlobal("Promise", ctor);
 		Ir.setGlobal("queueMicrotask", Rt.makeNativeFn(B_QUEUE_MICRO, 1));
+		Ir.setGlobal("setTimeout", Rt.makeNativeFn(B_SET_TIMEOUT, 2));
+		Ir.setGlobal("clearTimeout", Rt.makeNativeFn(B_CLEAR_TIMER, 1));
+		Ir.setGlobal("setInterval", Rt.makeNativeFn(B_SET_INTERVAL, 2));
+		Ir.setGlobal("clearInterval", Rt.makeNativeFn(B_CLEAR_TIMER, 1));
+		Ir.setGlobal("setImmediate", Rt.makeNativeFn(B_SET_IMMEDIATE, 1));
+		Ir.setGlobal("clearImmediate", Rt.makeNativeFn(B_CLEAR_TIMER, 1));
+
+		// Generator.prototype (inherits from IteratorPrototype so [Symbol.iterator]() returns this)
+		genProto = Val.ofObj(Heap.newObj(Rt.iterProto));
+		inline function defG(name:String, bid:Int, arity:Int) {
+			var ks = Heap.internHx(name);
+			Rt.objSetOwn(Val.asPtr(genProto), ks, Rt.makeNativeFn(bid, arity));
+			Rt.markNonEnum(genProto, ks);
+		}
+		defG("next", B_GEN_NEXT, 1);
+		defG("return", B_GEN_RETURN, 1);
+		defG("throw", B_GEN_THROW, 1);
+		Rt.objSetOwn(Val.asPtr(genProto), Rt.symToStringTag, Val.ofStr(Heap.internHx("Generator")));
+		Heap.markProto(genProto);
+	}
+
+	public static function makeGenObj(stateVal:I64):I64 {
+		var o = Heap.newObj(genProto);
+		Rt.objSetOwn(o, symGenState, stateVal);
+		return Val.ofObj(o);
 	}
 
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
 		markVal(promiseProto);
+		markVal(genProto);
 		markPtr(symPromState);
+		markPtr(symGenState);
 		markPtr(sThen); markPtr(sStatus); markPtr(sReason);
 		markPtr(sFulfilled); markPtr(sRejected);
 		markPtr(sPromise); markPtr(sResolve); markPtr(sReject);
-		for (i in qHead...queue.length) {
-			var m = queue[i];
-			markVal(m.fn);
-			markVal(m.arg);
-			markVal(m.child);
-		}
+		if (loop != null) loop.traceRoots(markVal, markPtr);
 	}
 
 	public static inline function isPromise(v:I64):Bool {
@@ -143,7 +345,6 @@ class PromiseRt {
 	}
 
 	static function makeResolveRejectPair(pVal:I64):{res:I64, rej:I64} {
-		// Shared state [0]=promise, [1]=alreadyResolved(int 0/1)
 		var pair = Heap.newArr(2, 2, Val.ELEM_VAL, Rt.arrProto);
 		var d = Mem.getPtr(pair, Val.ARR_DATA);
 		Mem.setI64(d, 0, pVal);
@@ -172,7 +373,7 @@ class PromiseRt {
 				return;
 			}
 			if (Val.isFn(thenVal)) {
-				queue.push(new Microtask(2, thenVal, val, pVal, 0));
+				loop.enqueue(2, 0, thenVal, val, pVal);
 				return;
 			}
 		}
@@ -201,14 +402,15 @@ class PromiseRt {
 				var child = Heap.arrGet(ra, i + 2);
 				var mode = Val.asInt(Heap.arrGet(ra, i + 3));
 				if (mode == 1) {
-					// Async function resume reaction: child = asyncState, flag = newState
-					queue.push(new Microtask(3, Val.UNDEF(), val, child, newState));
+					loop.enqueue(3, newState, Val.UNDEF(), val, child);
 				} else {
 					var cb = newState == STATE_FULFILLED ? onFul : onRej;
-					queue.push(new Microtask(1, cb, val, child, newState));
+					loop.enqueue(1, newState, cb, val, child);
 				}
 				i += 4;
 			}
+		} else if (newState == STATE_REJECTED && Val.asInt(Heap.arrGet(st, 3)) == 0) {
+			loop.unhandled.push(pVal);
 		}
 	}
 
@@ -234,7 +436,7 @@ class PromiseRt {
 			Heap.arrPush(ra, asyncState);
 			Heap.arrPush(ra, Val.ofInt(1));
 		} else {
-			queue.push(new Microtask(3, Val.UNDEF(), Heap.arrGet(st, 1), asyncState, state));
+			loop.enqueue(3, state, Val.UNDEF(), Heap.arrGet(st, 1), asyncState);
 		}
 	}
 
@@ -260,7 +462,7 @@ class PromiseRt {
 			Heap.arrPush(ra, Val.ofInt(0));
 		} else {
 			var cb = state == STATE_FULFILLED ? fulCb : rejCb;
-			queue.push(new Microtask(1, cb, Heap.arrGet(st, 1), child, state));
+			loop.enqueue(1, state, cb, Heap.arrGet(st, 1), child);
 		}
 		return child;
 	}
@@ -275,59 +477,91 @@ class PromiseRt {
 	}
 
 	public static function hasMicrotasks():Bool {
-		return qHead < queue.length;
+		return loop != null && loop.count > 0;
 	}
 
 	public static function drainMicrotasks():Void {
-		while (qHead < queue.length) {
-			var m = queue[qHead++];
-			if (qHead == queue.length) {
-				queue.resize(0);
-				qHead = 0;
-			}
-			switch m.kind {
+		if (loop == null) return;
+		var l = loop;
+		l.checkpointPending = false;
+		while (l.count > 0) {
+			var slot = l.head * 4;
+			var d = Mem.getPtr(l.ring, Val.ARR_DATA);
+			var kf = Val.asInt(Mem.getI64(d, slot * 8));
+			var fn = Mem.getI64(d, (slot + 1) * 8);
+			var arg = Mem.getI64(d, (slot + 2) * 8);
+			var child = Mem.getI64(d, (slot + 3) * 8);
+			// Clear ring slots so dead values can be collected promptly
+			Mem.setI64(d, (slot + 1) * 8, Val.UNDEF());
+			Mem.setI64(d, (slot + 2) * 8, Val.UNDEF());
+			Mem.setI64(d, (slot + 3) * 8, Val.UNDEF());
+			l.head = (l.head + 1) & (l.capJobs - 1);
+			l.count--;
+			var kind = kf & 0xFF;
+			var flag = kf >>> 8;
+			switch kind {
 				case 0: // queueMicrotask(fn)
-					if (Val.isFn(m.fn)) {
-						Rt.callJsFn(m.fn, Val.UNDEF(), Ptr.nil(), 0);
+					if (Val.isFn(fn)) {
+						Rt.callJsFn(fn, Val.UNDEF(), Ptr.nil(), 0);
 						if (Rt.hasExc) {
+							var err = Rt.excVal;
 							Rt.hasExc = false;
+							if (l.host != null && l.host.report != null) l.host.report(err);
 						}
 					}
 				case 1: // Promise reaction
-					if (Val.isFn(m.fn)) {
+					if (Val.isFn(fn)) {
 						var a1 = Mem.stack(8);
-						Mem.setI64(a1, 0, m.arg);
-						var res = Rt.callJsFn(m.fn, Val.UNDEF(), a1, 1);
+						Mem.setI64(a1, 0, arg);
+						var res = Rt.callJsFn(fn, Val.UNDEF(), a1, 1);
 						if (res == Val.EXC() || Rt.hasExc) {
 							var err = Rt.excVal;
 							Rt.hasExc = false;
-							rejectPromise(m.child, err);
+							rejectPromise(child, err);
 						} else {
-							resolvePromise(m.child, res);
+							resolvePromise(child, res);
 						}
 					} else {
-						if (m.flag == STATE_FULFILLED) resolvePromise(m.child, m.arg);
-						else rejectPromise(m.child, m.arg);
+						if (flag == STATE_FULFILLED) resolvePromise(child, arg);
+						else rejectPromise(child, arg);
 					}
-				case 2: // Thenable unwrap: m.fn = then, m.arg = thenable, m.child = promise
-					var pair = makeResolveRejectPair(m.child);
+				case 2: // Thenable unwrap
+					var pair = makeResolveRejectPair(child);
 					var a2 = Mem.stack(16);
 					Mem.setI64(a2, 0, pair.res);
 					Mem.setI64(a2, 8, pair.rej);
-					var res = Rt.callJsFn(m.fn, m.arg, a2, 2);
+					var res = Rt.callJsFn(fn, arg, a2, 2);
 					if (res == Val.EXC() || Rt.hasExc) {
 						var err = Rt.excVal;
 						Rt.hasExc = false;
-						// Call reject through pair.rej so alreadyResolved is respected!
 						var a1 = Mem.stack(8);
 						Mem.setI64(a1, 0, err);
 						Rt.callJsFn(pair.rej, Val.UNDEF(), a1, 1);
 					}
 				case 3: // Async function resume
-					if (onAsyncResume != null) onAsyncResume(m.child, m.arg, m.flag);
+					if (onAsyncResume != null) onAsyncResume(child, arg, flag);
 				case _:
 			}
 		}
+		// Report any still-unhandled rejections at end of microtask checkpoint (O(1) flag check)
+		if (l.unhandled.length > 0) {
+			var list = l.unhandled;
+			l.unhandled = [];
+			if (l.host != null && l.host.report != null) {
+				for (p in list) {
+					var st = getStateArr(p);
+					if (!st.isNull() && Val.asInt(Heap.arrGet(st, 3)) == 0) {
+						Heap.arrSet(st, 3, Val.ofInt(1));
+						l.host.report(Heap.arrGet(st, 1));
+					}
+				}
+			}
+		}
+	}
+
+	public static function drainAll():Void {
+		drainMicrotasks();
+		if (loop != null && loop.host == null) loop.drainStandaloneTimers();
 	}
 
 	static function promResolveVal(v:I64):I64 {
@@ -343,7 +577,27 @@ class PromiseRt {
 			case B_QUEUE_MICRO:
 				var fn = argAt(0);
 				if (!Val.isFn(fn)) return Rt.throwError("TypeError", "queueMicrotask requires a function");
-				queue.push(new Microtask(0, fn, Val.UNDEF(), Val.UNDEF(), 0));
+				loop.enqueue(0, 0, fn, Val.UNDEF(), Val.UNDEF());
+				return Val.UNDEF();
+
+			case B_SET_TIMEOUT | B_SET_INTERVAL | B_SET_IMMEDIATE:
+				var fn = argAt(0);
+				if (!Val.isFn(fn)) return Rt.throwError("TypeError", "Timer callback must be a function");
+				var isImm = bid == B_SET_IMMEDIATE;
+				var delayMs = isImm ? 0 : (argc > 1 && argAt(1) != Val.UNDEF() ? Rt.toInt32(argAt(1)) : 0);
+				if (delayMs < 0) delayMs = 0;
+				var extraStart = isImm ? 1 : 2;
+				var extraArr = Val.UNDEF();
+				if (argc > extraStart) {
+					var n = argc - extraStart;
+					var a = Heap.newArr(n, n, Val.ELEM_VAL, Rt.arrProto);
+					for (i in 0...n) Heap.arrSet(a, i, argAt(extraStart + i));
+					extraArr = Val.ofArr(a);
+				}
+				return Val.ofInt(loop.scheduleTimer(fn, extraArr, delayMs, bid == B_SET_INTERVAL));
+
+			case B_CLEAR_TIMER:
+				if (argc > 0) loop.cancelTimer(Rt.toInt32(argAt(0)));
 				return Val.UNDEF();
 
 			case B_PROM_CTOR:
@@ -475,7 +729,6 @@ class PromiseRt {
 					return p;
 				}
 				var resArr = Heap.newArr(n, n, Val.ELEM_VAL, Rt.arrProto);
-				// Shared state: [0]=outPromise, [1]=resArr, [2]=remaining(int), [3]=mode(int), [4]=settled(int)
 				var shared = Heap.newArr(5, 5, Val.ELEM_VAL, Rt.arrProto);
 				Heap.arrSet(shared, 0, p);
 				Heap.arrSet(shared, 1, Val.ofArr(resArr));
@@ -547,6 +800,13 @@ class PromiseRt {
 					}
 				}
 				return Val.UNDEF();
+
+			case B_GEN_NEXT | B_GEN_RETURN | B_GEN_THROW:
+				if (!Val.isObj(self)) return Rt.throwError("TypeError", "Generator method called on non-Generator");
+				var st = Rt.objGetOwn(Val.asPtr(self), symGenState);
+				if (!Val.isArr(st)) return Rt.throwError("TypeError", "Generator method called on incompatible receiver");
+				var mode = bid == B_GEN_NEXT ? 0 : (bid == B_GEN_RETURN ? 1 : 2);
+				return onGenResume != null ? onGenResume(st, argAt(0), mode) : Val.UNDEF();
 
 			case _:
 				return Val.UNDEF();

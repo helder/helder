@@ -74,7 +74,7 @@ class Main {
 
 		var fn = Heap.newFn(proto.id, 0, proto.meta, Ptr.nil(), Val.NULL());
 		var r = Vm.execJs(fn, proto.id, Val.UNDEF(), Ptr.nil(), 0, false);
-		if (r != Val.EXC() && !Rt.hasExc) PromiseRt.drainMicrotasks();
+		if (r != Val.EXC() && !Rt.hasExc) PromiseRt.drainAll();
 
 		var totalMs = (haxe.Timer.stamp() - t0) * 1000.0;
 		var status = 0;

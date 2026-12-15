@@ -2770,7 +2770,7 @@ class Rt {
 		return Val.ofStr(Heap.strCharStr(s, idx));
 	}
 
-	static function builtinIterNext(it:Ptr):I64 {
+	public static function builtinIterNext(it:Ptr):I64 {
 		var src = Mem.getI64(it, 0);
 		var idx = Mem.getI32(it, 16);
 		var mode = Mem.getI32(it, 20);
@@ -3875,7 +3875,7 @@ class Rt {
 	}
 
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
-		if (bid >= 200 && bid <= 219) return PromiseRt.callBuiltin(bid, self, args, argc);
+		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:
 				var out = new StringBuf();

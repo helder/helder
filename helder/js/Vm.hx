@@ -66,6 +66,8 @@ class Vm {
 		regTop = 0;
 		Rt.callJsFn = callValue;
 		Rt.evalJsCode = evalCode;
+		PromiseRt.onAsyncResume = onAsyncResume;
+		PromiseRt.onGenResume = onGenResume;
 	}
 
 	public static function makeClosure(protoId:Int, parentProto:Proto, parentRegs:Ptr, parentUpvals:Ptr):I64 {
@@ -163,6 +165,7 @@ class Vm {
 
 	public static function execJs(fn:Ptr, pid:Int, self:I64, args:Ptr, argc:Int, isNew:Bool):I64 {
 		var p = Ir.protos[pid];
+		if (p.funcKind != 0) return startResumable(p, fn, self, args, argc);
 		var meta = p.meta;
 		var nregs = p.numRegs;
 		if (regTop + nregs > REG_STACK_CAP) {
@@ -220,7 +223,185 @@ class Vm {
 		return res;
 	}
 
-	public static function interpLoop(p:Proto, fn:Ptr, regs:Ptr, rawArgs:Ptr, rawArgc:Int, startPc:Int):I64 {
+	// ---- Resumable Frames for Generators & Async Functions ----
+	// stateArr (ELEM_VAL Arr of length 11):
+	// [0]=status (0=start, 1=yield, 2=running, 3=done, 4=yieldStar, 5=await)
+	// [1]=fnVal, [2]=protoId, [3]=pc, [4]=savedRegs(ELEM_VAL Arr),
+	// [5]=catchPcs(ELEM_INT Arr), [6]=catchRegs(ELEM_INT Arr),
+	// [7]=regA, [8]=regB, [9]=outPromise, [10]=yieldedVal
+	static function makeIterResult(val:I64, done:Bool):I64 {
+		var o = Heap.newObj(Rt.objProto);
+		Rt.objSetOwn(o, Rt.sValue, val);
+		Rt.objSetOwn(o, Rt.sDone, Val.ofBool(done));
+		return Val.ofObj(o);
+	}
+
+	static function startResumable(p:Proto, fn:Ptr, self:I64, args:Ptr, argc:Int):I64 {
+		var nregs = p.numRegs;
+		var savedRegs = Heap.newArr(nregs, nregs, Val.ELEM_VAL, Rt.arrProto);
+		var sd = Mem.getPtr(savedRegs, Val.ARR_DATA);
+		var copy = argc < p.argCount ? argc : p.argCount;
+		for (i in 0...copy) Mem.setI64(sd, i * 8, Mem.getI64(args, i * 8));
+		for (i in copy...nregs) Mem.setI64(sd, i * 8, Val.UNDEF());
+		Mem.setI64(sd, p.thisReg * 8, self);
+
+		var st = Heap.newArr(11, 11, Val.ELEM_VAL, Rt.arrProto);
+		Heap.arrSet(st, 0, Val.ofInt(0));
+		Heap.arrSet(st, 1, Val.ofFn(fn));
+		Heap.arrSet(st, 2, Val.ofInt(p.id));
+		Heap.arrSet(st, 3, Val.ofInt(0));
+		Heap.arrSet(st, 4, Val.ofArr(savedRegs));
+		Heap.arrSet(st, 5, Val.ofArr(Heap.newArr(0, 4, Val.ELEM_INT, Rt.arrProto)));
+		Heap.arrSet(st, 6, Val.ofArr(Heap.newArr(0, 4, Val.ELEM_INT, Rt.arrProto)));
+		Heap.arrSet(st, 7, Val.ofInt(0));
+		Heap.arrSet(st, 8, Val.ofInt(0));
+		Heap.arrSet(st, 10, Val.UNDEF());
+
+		if (p.funcKind == 2) {
+			// Async function: create output Promise and run synchronously until first await/return/throw
+			var outP = PromiseRt.makePromise();
+			Heap.arrSet(st, 9, outP);
+			onAsyncResume(Val.ofArr(st), Val.UNDEF(), 0);
+			return outP;
+		}
+		// Generator: run parameter init up to INITIAL_YIELD, then return Generator object
+		Heap.arrSet(st, 9, Val.UNDEF());
+		var stVal = Val.ofArr(st);
+		runResumable(st, Val.UNDEF(), 0, true);
+		return PromiseRt.makeGenObj(stVal);
+	}
+
+	static function saveSuspendState(st:Ptr, status:Int, pc:Int, regs:Ptr, nregs:Int, catchPcs:Array<Int>, catchRegs:Array<Int>, catchTop:Int, regA:Int, regB:Int, yieldedVal:I64):Void {
+		Heap.arrSet(st, 0, Val.ofInt(status));
+		Heap.arrSet(st, 3, Val.ofInt(pc));
+		var savedRegs = Val.asPtr(Heap.arrGet(st, 4));
+		var sd = Mem.getPtr(savedRegs, Val.ARR_DATA);
+		for (i in 0...nregs) Mem.setI64(sd, i * 8, Mem.getI64(regs, i * 8));
+		var cpArr = Val.asPtr(Heap.arrGet(st, 5));
+		var crArr = Val.asPtr(Heap.arrGet(st, 6));
+		Mem.setI32(cpArr, Val.ARR_LEN, 0);
+		Mem.setI32(crArr, Val.ARR_LEN, 0);
+		if (catchTop > 0 && catchPcs != null) {
+			for (i in 0...catchTop) {
+				Heap.arrPush(cpArr, Val.ofInt(catchPcs[i]));
+				Heap.arrPush(crArr, Val.ofInt(catchRegs[i]));
+			}
+		}
+		Heap.arrSet(st, 7, Val.ofInt(regA));
+		Heap.arrSet(st, 8, Val.ofInt(regB));
+		Heap.arrSet(st, 10, yieldedVal);
+	}
+
+	static function runResumable(st:Ptr, arg:I64, mode:Int, isInit:Bool):I64 {
+		var status = Val.asInt(Heap.arrGet(st, 0));
+		var fn = Val.asPtr(Heap.arrGet(st, 1));
+		var pid = Val.asInt(Heap.arrGet(st, 2));
+		var startPc = Val.asInt(Heap.arrGet(st, 3));
+		var p = Ir.protos[pid];
+		var nregs = p.numRegs;
+		if (regTop + nregs > REG_STACK_CAP) return Rt.throwError("RangeError", "Maximum call stack size exceeded");
+		var base = regTop;
+		var regs = regStack.add(base * 8);
+		regTop = base + nregs;
+
+		var savedRegs = Val.asPtr(Heap.arrGet(st, 4));
+		var sd = Mem.getPtr(savedRegs, Val.ARR_DATA);
+		for (i in 0...nregs) Mem.setI64(regs, i * 8, Mem.getI64(sd, i * 8));
+
+		var cpArr = Val.asPtr(Heap.arrGet(st, 5));
+		var crArr = Val.asPtr(Heap.arrGet(st, 6));
+		var ct = Mem.getI32(cpArr, Val.ARR_LEN);
+		var catchPcs:Array<Int> = null;
+		var catchRegs:Array<Int> = null;
+		if (ct > 0) {
+			catchPcs = [for (_ in 0...16) 0];
+			catchRegs = [for (_ in 0...16) 0];
+			for (i in 0...ct) {
+				catchPcs[i] = Val.asInt(Heap.arrGet(cpArr, i));
+				catchRegs[i] = Val.asInt(Heap.arrGet(crArr, i));
+			}
+		}
+
+		var regA = Val.asInt(Heap.arrGet(st, 7));
+		var regB = Val.asInt(Heap.arrGet(st, 8));
+		var throwOnResume = false;
+		if (!isInit) {
+			if (status == 1) { // YIELD
+				if (mode == 2) throwOnResume = true;
+				else {
+					Mem.setI64(regs, regA * 8, arg);
+					Mem.setI64(regs, regB * 8, Val.ofBool(mode == 1));
+				}
+			} else if (status == 4) { // YIELD_STAR
+				Mem.setI64(regs, regA * 8, arg);
+				Mem.setI64(regs, regB * 8, Val.ofInt(mode));
+			} else if (status == 5) { // AWAIT
+				if (mode == 2) throwOnResume = true;
+				else Mem.setI64(regs, regA * 8, arg);
+			}
+		}
+
+		Heap.arrSet(st, 0, Val.ofInt(2)); // running
+		if (throwOnResume) {
+			if (ct > 0) {
+				ct--;
+				Mem.setI64(regs, catchRegs[ct] * 8, arg);
+				startPc = catchPcs[ct];
+			} else {
+				regTop = base;
+				Heap.arrSet(st, 0, Val.ofInt(3));
+				return Rt.throwExc(arg);
+			}
+		}
+
+		var res = interpLoop(p, fn, regs, Ptr.nil(), 0, startPc, st, catchPcs, catchRegs, ct);
+		regTop = base;
+		return res;
+	}
+
+	public static function onGenResume(stVal:I64, arg:I64, mode:Int):I64 {
+		var st = Val.asPtr(stVal);
+		var status = Val.asInt(Heap.arrGet(st, 0));
+		if (status == 2) return Rt.throwError("TypeError", "Generator is already running");
+		if (status == 3) {
+			if (mode == 2) return Rt.throwExc(arg);
+			return makeIterResult(mode == 1 ? arg : Val.UNDEF(), true);
+		}
+		if (status == 0 && mode != 0) {
+			Heap.arrSet(st, 0, Val.ofInt(3));
+			if (mode == 2) return Rt.throwExc(arg);
+			return makeIterResult(arg, true);
+		}
+		var res = runResumable(st, arg, mode, false);
+		if (res == Val.HOLE()) {
+			// Suspended at YIELD or YIELD_STAR
+			return makeIterResult(Heap.arrGet(st, 10), false);
+		}
+		Heap.arrSet(st, 0, Val.ofInt(3)); // completed
+		if (res == Val.EXC()) return Val.EXC();
+		return makeIterResult(res, true);
+	}
+
+	public static function onAsyncResume(stVal:I64, val:I64, mode:Int):Void {
+		var st = Val.asPtr(stVal);
+		var outP = Heap.arrGet(st, 9);
+		var res = runResumable(st, val, mode, mode == 0);
+		if (res == Val.HOLE()) {
+			// Suspended at AWAIT: attach resume reaction to awaited value!
+			PromiseRt.attachAsyncResume(Heap.arrGet(st, 10), stVal);
+			return;
+		}
+		Heap.arrSet(st, 0, Val.ofInt(3));
+		if (res == Val.EXC() || Rt.hasExc) {
+			var err = Rt.excVal;
+			Rt.hasExc = false;
+			PromiseRt.rejectPromise(outP, err);
+		} else {
+			PromiseRt.resolvePromise(outP, res);
+		}
+	}
+
+	public static function interpLoop(p:Proto, fn:Ptr, regs:Ptr, rawArgs:Ptr, rawArgc:Int, startPc:Int, suspendState:Ptr = null, initCatchPcs:Array<Int> = null, initCatchRegs:Array<Int> = null, initCatchTop:Int = 0):I64 {
 		var ins = p.ins;
 		var consts = p.consts;
 		var propIcs = p.propIcs;
@@ -231,9 +412,9 @@ class Vm {
 		var meta = p.meta;
 
 		// Local catch stack (up to 16 nested try blocks per frame)
-		var catchPcs:Array<Int> = null;
-		var catchRegs:Array<Int> = null;
-		var catchTop = 0;
+		var catchPcs:Array<Int> = initCatchPcs;
+		var catchRegs:Array<Int> = initCatchRegs;
+		var catchTop = initCatchTop;
 
 		var pc = startPc;
 
@@ -1122,6 +1303,122 @@ class Vm {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
 					}
+
+				case IrOp.INITIAL_YIELD:
+					if (suspendState != null && !suspendState.isNull()) {
+						saveSuspendState(suspendState, 0, pc, regs, p.numRegs, catchPcs, catchRegs, catchTop, 0, 0, Val.UNDEF());
+						return Val.HOLE();
+					}
+
+				case IrOp.YIELD:
+					if (suspendState != null && !suspendState.isNull()) {
+						saveSuspendState(suspendState, 1, pc, regs, p.numRegs, catchPcs, catchRegs, catchTop, a, b, Mem.getI64(regs, a * 8));
+						return Val.HOLE();
+					}
+
+				case IrOp.YIELD_STAR:
+					if (suspendState != null && !suspendState.isNull()) {
+						var innerRes = Mem.getI64(regs, a * 8);
+						var yv = Rt.getProp(innerRes, Rt.sValue);
+						if (yv == Val.EXC() || Rt.hasExc) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						saveSuspendState(suspendState, 4, pc, regs, p.numRegs, catchPcs, catchRegs, catchTop, a, b, yv);
+						return Val.HOLE();
+					}
+
+				case IrOp.AWAIT:
+					if (suspendState != null && !suspendState.isNull()) {
+						saveSuspendState(suspendState, 5, pc, regs, p.numRegs, catchPcs, catchRegs, catchTop, a, 0, Mem.getI64(regs, a * 8));
+						return Val.HOLE();
+					}
+
+				case IrOp.ITER_NEXT:
+					var iterSlot = Mem.getI64(regs, b * 8);
+					var sentVal = Mem.getI64(regs, a * 8);
+					var nr:I64;
+					if (Val.isCell(iterSlot)) {
+						var it = Val.asPtr(iterSlot);
+						var nf = Mem.getI64(it, 8);
+						if (Val.isFn(nf)) {
+							var a1 = Mem.stack(8);
+							Mem.setI64(a1, 0, sentVal);
+							nr = callValue(nf, Mem.getI64(it, 0), a1, 1);
+						} else {
+							var v = Rt.builtinIterNext(it);
+							nr = v == Val.HOLE() ? makeIterResult(Val.UNDEF(), true) : makeIterResult(v, false);
+						}
+					} else {
+						var nf = Mem.getI64(regs, c * 8);
+						var a1 = Mem.stack(8);
+						Mem.setI64(a1, 0, sentVal);
+						nr = callValue(nf, iterSlot, a1, 1);
+					}
+					if (nr == Val.EXC() || Rt.hasExc) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, nr);
+
+				case IrOp.ITER_CHECK_OBJ:
+					var rv = Mem.getI64(regs, a * 8);
+					if (!Val.isObj(rv) && !Val.isArr(rv) && !Val.isFn(rv)) {
+						Rt.throwError("TypeError", "Iterator result is not an object");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+
+				case IrOp.ITER_CALL:
+					var flags = (c >>> 16) & 0xFF;
+					var outReg = c & 0xFFFF;
+					var iterSlot = Mem.getI64(regs, b * 8);
+					var iterObj = Val.isCell(iterSlot) ? Mem.getI64(Val.asPtr(iterSlot), 0) : iterSlot;
+					var mName = (flags & 1) != 0 ? Heap.internHx("throw") : Rt.sReturn;
+					var method = Val.isObj(iterObj) ? Rt.getProp(iterObj, mName) : Val.UNDEF();
+					if (Rt.hasExc) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					if (method == Val.UNDEF() || method == Val.NULL()) {
+						Mem.setI64(regs, outReg * 8, Val.TRUE());
+					} else {
+						var cr:I64;
+						if ((flags & 2) != 0) {
+							cr = callValue(method, iterObj, Ptr.nil(), 0);
+						} else {
+							var a1 = Mem.stack(8);
+							Mem.setI64(a1, 0, Mem.getI64(regs, a * 8));
+							cr = callValue(method, iterObj, a1, 1);
+						}
+						if (cr == Val.EXC() || Rt.hasExc) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						Mem.setI64(regs, a * 8, cr);
+						Mem.setI64(regs, outReg * 8, Val.FALSE());
+					}
+
+				case IrOp.ITER_VAL_DONE:
+					var res = Mem.getI64(regs, a * 8);
+					if (!Val.isObj(res) && !Val.isArr(res) && !Val.isFn(res)) {
+						Rt.throwError("TypeError", "Iterator result is not an object");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					var done = Rt.truthy(Rt.getProp(res, Rt.sDone));
+					if (Rt.hasExc) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					var val = done ? Val.UNDEF() : Rt.getProp(res, Rt.sValue);
+					if (Rt.hasExc) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, val);
+					if (done) Mem.setI64(regs, c * 8, Val.UNDEF());
+					Mem.setI64(regs, b * 8, Val.ofBool(done));
 
 				case _:
 					return Rt.throwError("Error", "Unhandled IR op " + op);

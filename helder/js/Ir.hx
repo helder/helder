@@ -162,6 +162,14 @@ class IrOp {
 	public static inline var WITH_GET_REF   = 140; // if (has(r[a], r[b])) { r[a+1] = get(r[a], r[b]); goto c; }
 	public static inline var EVAL_CALL      = 141; // r[a] = eval_or_call(r[a], args=r[a+1..a+b])
 	public static inline var ITER_CLOSE     = 142; // iterator_close(r[a])
+	public static inline var INITIAL_YIELD  = 143; // suspend generator at start
+	public static inline var YIELD          = 144; // yield r[a]; on resume r[a]=sent, r[b]=isReturnBool
+	public static inline var YIELD_STAR     = 145; // yield* r[a].value; on resume r[a]=sent, r[b]=modeInt(0/1/2)
+	public static inline var AWAIT          = 146; // await r[a]; on resume r[a]=resolvedVal
+	public static inline var ITER_NEXT      = 147; // r[a] = call(r[c], r[b], r[a])
+	public static inline var ITER_CHECK_OBJ = 148; // throw TypeError if !isObj(r[a])
+	public static inline var ITER_CALL      = 149; // iter=r[b], val=r[a], outBool=r[c&0xFFFF], flags=c>>>16
+	public static inline var ITER_VAL_DONE  = 150; // res=r[a]->val, done=r[b], iter=r[c]
 
 	public static function isJumpOp(op:Int):Bool {
 		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
@@ -208,6 +216,7 @@ class Proto {
 	public var needsNewTarget:Bool = false;
 	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
+	public var funcKind:Int = 0; // 0=normal, 1=generator, 2=async, 3=async_generator
 	public var ctorInlineN:Int = 4;
 
 	// Flat off-heap instruction buffer: 8 bytes/ins (word0, word1)
@@ -366,6 +375,7 @@ class Ir {
 		p.localCount = c.localCount;
 		p.thisReg = c.localCount;
 		p.strict = c.strict;
+		p.funcKind = c.funcKind;
 		p.isClassCtor = c.isClassConstructor;
 		p.isArrow = c.isArrow;
 		p.isScript = isScript;
@@ -462,7 +472,7 @@ class Ir {
 					isJumpTarget[t] = true;
 					enqueue(t, sp + 1, cm);
 					enqueue(next, sp, cm);
-				case Op.return_ | Op.return_undef | Op.throw_ | Op.throw_error | Op.ret:
+				case Op.return_ | Op.return_undef | Op.return_async | Op.throw_ | Op.throw_error | Op.ret:
 					// terminal
 				case Op.call:
 					var n = qcode[pc + 1];
@@ -1078,7 +1088,7 @@ class Ir {
 						case _: IrOp.WITH_GET_REF;
 					};
 					emitJump(wop, S(sp - 1), tmp0, tgt);
-				case Op.return_:
+				case Op.return_ | Op.return_async:
 					emit(IrOp.RET, S(sp - 1), 0, 0);
 				case Op.return_undef:
 					emit(IrOp.RET_UNDEF, 0, 0, 0);
@@ -1127,6 +1137,23 @@ class Ir {
 					emit(IrOp.FOR_OF_NEXT, S(sp), S(sp + 1), S(sp - 3));
 				case Op.iterator_close:
 					emit(IrOp.ITER_CLOSE, S(sp - 3), 0, 0);
+				case Op.initial_yield:
+					emit(IrOp.INITIAL_YIELD, 0, 0, 0);
+				case Op.yield_:
+					emit(IrOp.YIELD, S(sp - 1), S(sp), 0);
+				case Op.yield_star:
+					emit(IrOp.YIELD_STAR, S(sp - 1), S(sp), 0);
+				case Op.await_:
+					emit(IrOp.AWAIT, S(sp - 1), 0, 0);
+				case Op.iterator_next:
+					emit(IrOp.ITER_NEXT, S(sp - 1), S(sp - 4), S(sp - 3));
+				case Op.iterator_check_object:
+					emit(IrOp.ITER_CHECK_OBJ, S(sp - 1), 0, 0);
+				case Op.iterator_call:
+					var flags = qcode[pc + 1];
+					emit(IrOp.ITER_CALL, S(sp - 1), S(sp - 4), (S(sp) & 0xFFFF) | (flags << 16));
+				case Op.iterator_get_value_done:
+					emit(IrOp.ITER_VAL_DONE, S(sp - 1), S(sp), S(sp - 4));
 				case Op.to_object:
 					emit(IrOp.TO_OBJ, S(sp - 1), S(sp - 1), 0);
 				case Op.to_string:
@@ -1454,7 +1481,7 @@ class Ir {
 		Mem.setI32(p.meta, Val.FM_ARG_COUNT, p.argCount);
 		Mem.setI32(p.meta, Val.FM_HOT, 0);
 		Mem.setI32(p.meta, Val.FM_PROTO_ID, p.id);
-		Mem.setI32(p.meta, Val.FM_JIT_STATE, 0);
+		Mem.setI32(p.meta, Val.FM_JIT_STATE, p.funcKind != 0 ? -1 : 0);
 		Mem.setI32(p.meta, Val.FM_LOCAL_CNT, p.localCount);
 		Mem.setI32(p.meta, Val.FM_THIS_REG, p.thisReg);
 		Mem.setI32(p.meta, Val.FM_FRAME_BYTES, (p.numRegs * 8 + 15) & ~15);
