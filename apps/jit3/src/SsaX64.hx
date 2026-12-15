@@ -80,13 +80,16 @@ class SsaX64 {
 	}
 	// Boxed value in d -> its i32 in d, as UNBOX_I32 does: ints inline, integral doubles (not -0) in
 	// cold code that jumps back to `got`, anything else to `deopt`. Falls through on the int path.
-	function unboxI32(d:Int, deopt:Int, got:Int) {
+	// With src (the boxed value's own register) the value is checked there and copied to d once.
+	function unboxI32(d:Int, deopt:Int, got:Int, src:Int = -1) {
+		if (src < 0) src = d;
 		var tryDbl = a.newLabel();
-		cmpTint(d);
+		cmpTint(src);
 		a.jcc(CC.B, tryDbl);
-		a.movRR(4, d, d);
+		a.movRR(4, d, src);
 		cold.push(() -> {
 			a.bind(tryDbl);
+			if (src != d) a.movRR(8, d, src);
 			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
 			a.jcc(CC.AE, deopt);
 			a.movqXR(Asm.XMM0, d);
@@ -906,9 +909,9 @@ class SsaX64 {
 
 			case SsaOp.UNBOX_I32:
 				var d = gdst(ins.id);
-				getGprIn(ins.a, d);
+				var rs = getGpr(ins.a, d);
 				var got = a.newLabel();
-				unboxI32(d, deoptLabels[ins.deoptId], got);
+				unboxI32(d, deoptLabels[ins.deoptId], got, rs);
 				a.bind(got);
 				putGpr(ins.id, d);
 
@@ -1769,13 +1772,14 @@ class SsaX64 {
 				}
 
 			case SsaOp.LOAD_GLOB:
+				var d = gdst(ins.id);
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
-				a.load(8, Asm.RAX, new M(Asm.RCX, ins.imm * 8));
+				a.load(8, d, new M(Asm.RCX, ins.imm * 8));
 				if (ins.imm2 == 0) {
-					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
+					aluRipConst(Asm.CMP, d, Val.HOLE());
 					a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				}
-				putGpr(ins.id, Asm.RAX);
+				putGpr(ins.id, d);
 
 			case SsaOp.STORE_GLOB:
 				var rv = getGpr(ins.a, Asm.RAX);
