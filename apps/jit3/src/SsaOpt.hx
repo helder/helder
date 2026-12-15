@@ -989,8 +989,13 @@ class SsaOpt {
 								needsGuardDeopt = true;
 
 							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_OBJ_SHAPES | SsaOp.GUARD_FN_PID | SsaOp.GUARD_CTOR_SHAPE
-								| SsaOp.GUARD_FN_PROPS_SHAPE | SsaOp.LOAD_FN_PROTO:
+								| SsaOp.GUARD_FN_PROPS_SHAPE | SsaOp.LOAD_FN_PROTO
+								| SsaOp.GUARD_PROTO_OBJ | SsaOp.GUARD_FN_PLAIN | SsaOp.GUARD_ARR_PLAIN:
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
+								needsGuardDeopt = true;
+
+							case SsaOp.GUARD_STR:
+								eligible = canHoistGuard || !checkedVals.exists(ins.a);
 								needsGuardDeopt = true;
 
 							case SsaOp.INSTANCEOF_FAST:
@@ -1471,6 +1476,26 @@ class SsaOpt {
 							continue;
 						}
 						key = "gf:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+						noResultGuard = true;
+					case SsaOp.GUARD_STR:
+						var ai = fn.insts[ins.a];
+						if ((ai.op == SsaOp.CONST_VAL && Val.isStr(ai.imm64))
+							|| ai.op == SsaOp.STR_ADD_INT || ai.op == SsaOp.STR_ADD_STR || ai.op == SsaOp.STR_ADD3
+							|| ai.op == SsaOp.STR_CHARAT || ai.op == SsaOp.STR_FROM_CC) {
+							ins.dead = true;
+							anyDead = true;
+							continue;
+						}
+						key = "gstr:" + ins.a;
+						noResultGuard = true;
+					case SsaOp.GUARD_PROTO_OBJ:
+						key = "gpo:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+						noResultGuard = true;
+					case SsaOp.GUARD_FN_PLAIN:
+						key = "gfp:" + shapeEp + ":" + ins.a;
+						noResultGuard = true;
+					case SsaOp.GUARD_ARR_PLAIN:
+						key = "gap:" + shapeEp + ":" + ins.a;
 						noResultGuard = true;
 					case SsaOp.GUARD_CTOR_SHAPE:
 						key = "gc:" + shapeEp + ":" + ins.a + ":" + ins.imm;

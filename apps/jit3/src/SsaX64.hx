@@ -918,6 +918,47 @@ class SsaX64 {
 				a.aluRI(Asm.CMP, 4, Asm.RAX, ins.imm);
 				a.jcc(CC.NE, deopt);
 
+			case SsaOp.GUARD_STR:
+				getGprIn(ins.a, Asm.RAX);
+				checkTag(Asm.RAX, 3); // T_STR (-3)
+				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
+
+			case SsaOp.GUARD_ARR_PLAIN:
+				getGprIn(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(Asm.RAX, 5); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RAX, Asm.RAX);
+				a.load(4, Asm.RCX, new M(Asm.RAX, Val.ARR_FLAGS));
+				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
+
+			case SsaOp.GUARD_PROTO_OBJ:
+				getGprIn(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RAX, Asm.RAX);
+				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
+				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_CAP));
+				a.aluRI(Asm.AND, 4, Asm.RCX, 0x40000000);
+				a.jcc(CC.E, deopt);
+				a.load(8, Asm.RAX, new M(Asm.RAX, Val.OBJ_OVERFLOW));
+				a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, deopt);
+				a.load(4, Asm.RCX, new M(Asm.RAX, Val.SH_ID));
+				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
+				a.jcc(CC.NE, deopt);
+
+			case SsaOp.GUARD_FN_PLAIN:
+				getGprIn(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(Asm.RAX, 6); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RAX, Asm.RAX);
+				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROPS));
+				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
+				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROTO));
+				movI64(Asm.RDX, Val.NULL());
+				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);
+				a.jcc(CC.NE, deopt);
+
 			case SsaOp.GUARD_EPOCH:
 				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 				a.load(8, Asm.RAX, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));

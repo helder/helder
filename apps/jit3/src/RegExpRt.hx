@@ -72,7 +72,7 @@ class RegExpRt {
 		}
 	}
 
-	static inline function toHxCached(sPtr:Ptr):String {
+	static function toHxCached(sPtr:Ptr):String {
 		var h = (sPtr.toI64() >>> 4).toInt() & STR_CACHE_MASK;
 		if (strCachePtrs[h] == sPtr) return strCacheVals[h];
 		var hs = Heap.toHx(sPtr);
@@ -491,7 +491,7 @@ class RegExpRt {
 		return Val.HOLE();
 	}
 
-	static inline function getLastIndex(o:Ptr):Int {
+	static function getLastIndex(o:Ptr):Int {
 		var v = (Mem.getPtr(o, Val.OBJ_SHAPE) == rxShape)
 			? Mem.getI64(o, Val.OBJ_INLINE)
 			: Rt.getProp(Val.ofObj(o), sLastIndex);
@@ -505,7 +505,7 @@ class RegExpRt {
 		return Std.int(Math.ffloor(f));
 	}
 
-	static inline function setLastIndex(o:Ptr, idx:Int) {
+	static function setLastIndex(o:Ptr, idx:Int) {
 		if (Mem.getPtr(o, Val.OBJ_SHAPE) == rxShape) {
 			Mem.setI64(o, Val.OBJ_INLINE, Val.ofInt(idx));
 		} else {

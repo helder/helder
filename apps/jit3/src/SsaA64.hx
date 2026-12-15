@@ -1062,6 +1062,48 @@ class SsaA64 {
 				#end
 				putGpr(ins.id, d);
 
+			case SsaOp.GUARD_STR:
+				var s = getGpr(ins.a, 0);
+				checkTag(s, 3); // T_STR (-3)
+				a.bcond(Asm.NE, deoptLabels[ins.deoptId]);
+
+			case SsaOp.GUARD_ARR_PLAIN:
+				var s = getGpr(ins.a, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(s, 5); // T_ARR (-5)
+				a.bcond(Asm.NE, deopt);
+				a.logicI(0, true, 16, s, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.ARR_FLAGS);
+				a.cbz(false, 17, deopt, true); // cbnz -> deopt
+
+			case SsaOp.GUARD_PROTO_OBJ:
+				var s = getGpr(ins.a, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkUntagObj(16, s, deopt);
+				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+				a.cbz(false, 17, deopt, true); // sid != 0 -> deopt
+				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_CAP);
+				a.tbz(17, 30, deopt, false); // (OBJ_CAP & 0x40000000) == 0 -> deopt
+				ldr64(16, 16, Val.OBJ_OVERFLOW);
+				a.cbz(true, 16, deopt);
+				a.ldst(true, 4, false, false, 17, 16, Val.SH_ID);
+				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
+				a.bcond(Asm.NE, deopt);
+
+			case SsaOp.GUARD_FN_PLAIN:
+				var s = getGpr(ins.a, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(s, 6); // T_FN (-6)
+				a.bcond(Asm.NE, deopt);
+				a.logicI(0, true, 16, s, -1, 0xFFFF);
+				ldr64(17, 16, Val.FN_PROPS);
+				a.cbz(true, 17, deopt, true); // FN_PROPS != 0 -> deopt
+				ldr64(17, 16, Val.FN_PROTO);
+				movI64(16, Val.NULL());
+				a.cmpR(true, 17, 16);
+				a.bcond(Asm.NE, deopt);
+
 			case SsaOp.GUARD_EPOCH:
 				var deopt = deoptLabels[ins.deoptId];
 				ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);

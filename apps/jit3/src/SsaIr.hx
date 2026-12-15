@@ -153,6 +153,10 @@ class SsaOp {
 	public static inline var LOAD_FN_PROTO        = 120; // a = fn(VAL), deoptId -> VAL(ctorProto)
 	public static inline var STR_ADD_INT          = 121; // a = str(VAL), b = int(I32), imm = 0(str+int)|1(int+str) -> VAL
 	public static inline var STR_ADD_STR          = 122; // a = str(VAL), b = str(VAL) -> VAL (pure, preserves caller regs)
+	public static inline var GUARD_STR            = 123; // a = VAL, deoptId (guard T_STR)
+	public static inline var GUARD_PROTO_OBJ      = 124; // a = VAL, imm = expectedRootSid, deoptId (guard proto obj root shape)
+	public static inline var GUARD_FN_PLAIN       = 125; // a = VAL, deoptId (guard T_FN, FN_PROPS==0, FN_PROTO==NULL)
+	public static inline var GUARD_ARR_PLAIN      = 126; // a = VAL, deoptId (guard T_ARR, ARR_FLAGS==0)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -201,12 +205,13 @@ class SsaOp {
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
 			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC
-			|| op == GUARD_FN_PROPS_SHAPE || op == LOAD_FN_PROTO;
+			|| op == GUARD_FN_PROPS_SHAPE || op == LOAD_FN_PROTO
+			|| op == GUARD_STR || op == GUARD_PROTO_OBJ || op == GUARD_FN_PLAIN || op == GUARD_ARR_PLAIN;
 	}
 
 	public static function hasResult(op:Int):Bool {
 		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
-			&& op != GUARD_CTOR_PROTO
+			&& op != GUARD_CTOR_PROTO && op != GUARD_STR && op != GUARD_PROTO_OBJ && op != GUARD_FN_PLAIN && op != GUARD_ARR_PLAIN
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
@@ -1468,6 +1473,46 @@ class SsaBuilder {
 									gp.a = objV; gp.imm = c;
 									cur[ra] = gp.id;
 								}
+							} else if (sid == -6 && sl == -1) {
+								var g = fn.addInst(b, SsaOp.GUARD_FN_PLAIN, SsaRep.VAL);
+								g.a = objV; g.deoptId = deoptAt(pc);
+								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
+								Gc.jitPinnedVals.push(pval);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = pval;
+								cur[ra] = cv.id;
+							} else if (sid == -5 && sl == -1) {
+								var g = fn.addInst(b, SsaOp.GUARD_ARR_PLAIN, SsaRep.VAL);
+								g.a = objV; g.deoptId = deoptAt(pc);
+								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
+								Gc.jitPinnedVals.push(pval);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = pval;
+								cur[ra] = cv.id;
+							} else if (sid == -3 && sl == -1) {
+								var g = fn.addInst(b, SsaOp.GUARD_STR, SsaRep.VAL);
+								g.a = objV; g.deoptId = deoptAt(pc);
+								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
+								Gc.jitPinnedVals.push(pval);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = pval;
+								cur[ra] = cv.id;
+							} else if (sid <= -100000000 && sl == -1) {
+								var g = fn.addInst(b, SsaOp.GUARD_PROTO_OBJ, SsaRep.VAL);
+								g.a = objV; g.imm = -100000000 - sid; g.deoptId = deoptAt(pc);
+								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
+								Gc.jitPinnedVals.push(pval);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = pval;
+								cur[ra] = cv.id;
 							} else {
 								var gp = fn.addInst(b, SsaOp.GET_PROP_IC, SsaRep.VAL);
 								gp.a = objV; gp.imm = c;
