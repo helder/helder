@@ -226,6 +226,27 @@ class SsaX64 {
 		a.callM(new M(Asm.R11, hid * 8));
 	}
 
+	function saveCallerRegs():Int {
+		var gprs = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
+		var fprs = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
+		var base = win ? 32 : 0;
+		var total = ((base + (gprs.length + fprs.length) * 8) + 15) & ~15;
+		a.aluRI(Asm.SUB, 8, Asm.RSP, total);
+		var off = base;
+		for (r in gprs) { a.store(8, new M(Asm.RSP, off), r); off += 8; }
+		for (f in fprs) { a.movsdMR(new M(Asm.RSP, off), f); off += 8; }
+		return total;
+	}
+
+	function restoreCallerRegs(total:Int) {
+		var gprs = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
+		var fprs = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
+		var off = win ? 32 : 0;
+		for (r in gprs) { a.load(8, r, new M(Asm.RSP, off)); off += 8; }
+		for (f in fprs) { a.movsdRM(f, new M(Asm.RSP, off)); off += 8; }
+		a.aluRI(Asm.ADD, 8, Asm.RSP, total);
+	}
+
 	function checkExc() {
 		movI64(Asm.R11, Val.EXC());
 		a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
@@ -2273,9 +2294,11 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
 					a.bind(slow);
+					var saved = saveCallerRegs();
 					movI64(argReg(0), Rt.objProto);
 					a.movRI(4, argReg(1), inlN);
 					callHelper(JitA64.H_NEW_OBJ_N);
+					restoreCallerRegs(saved);
 					a.jmp(done);
 				});
 
@@ -2458,8 +2481,10 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
 					a.bind(slowAlloc);
+					var saved = saveCallerRegs();
 					a.movRR(8, argReg(0), Asm.RDX); // ctorProto Val
 					callHelper(JitA64.H_NEW_OBJ);
+					restoreCallerRegs(saved);
 					a.jmp(done);
 				});
 
@@ -2474,14 +2499,15 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.INSTANCEOF_FAST:
-				var slow = a.newLabel(), retF = a.newLabel(), retT = a.newLabel(), done = a.newLabel();
+				var dl = deoptLabels[ins.deoptId];
+				var retF = a.newLabel(), retT = a.newLabel(), done = a.newLabel();
 				var loop = a.newLabel(), notObj = a.newLabel();
 				getGprIn(ins.a, Asm.RAX); // lhs
 				getGprIn(ins.b, Asm.RCX); // ctor
-				checkTag(Asm.RCX, 6); a.jcc(CC.NE, retF); // !isFn(ctor) -> false
+				checkTag(Asm.RCX, 6); a.jcc(CC.NE, dl); // !isFn(ctor) -> deopt (TypeError!)
 				untagPtr(Asm.R11, Asm.RCX);
 				a.load(8, Asm.RCX, new M(Asm.R11, Val.FN_CTOR_PROTO)); // RCX = targetProto
-				checkTag(Asm.RCX, 4); a.jcc(CC.NE, slow); // lazy ctorProto -> slow
+				checkTag(Asm.RCX, 4); a.jcc(CC.NE, dl); // lazy ctorProto -> deopt
 				checkTag(Asm.RAX, 4); a.jcc(CC.NE, notObj); // T_OBJ (-4)
 				untagPtr(Asm.R11, Asm.RAX);
 				a.load(8, Asm.RDX, new M(Asm.R11, Val.OBJ_PROTO));
@@ -2493,7 +2519,7 @@ class SsaX64 {
 				a.load(8, Asm.RDX, new M(Asm.R11, Val.ARR_PROTO));
 				a.jmp(loop);
 				a.bind(notArr);
-				checkTag(Asm.RAX, 6); a.jcc(CC.E, slow); // T_FN (-6) -> slow; all primitives -> false!
+				checkTag(Asm.RAX, 6); a.jcc(CC.E, dl); // T_FN (-6) -> deopt; all primitives -> false!
 				a.jmp(retF);
 				a.bind(loop);
 				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.E, retT);
@@ -2508,25 +2534,6 @@ class SsaX64 {
 				a.aluRR(Asm.XOR, 4, Asm.RAX, Asm.RAX);
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
-				cold.push(() -> {
-					a.bind(slow);
-					getGprIn(ins.a, Asm.RAX);
-					getGprIn(ins.b, Asm.RCX);
-					if (win) {
-						a.movRR(8, Asm.RDX, Asm.RCX);
-						a.movRR(8, Asm.RCX, Asm.RAX);
-					} else {
-						a.movRR(8, Asm.RDI, Asm.RAX);
-						a.movRR(8, Asm.RSI, Asm.RCX);
-					}
-					callHelper(JitA64.H_INSTOF);
-					checkExc();
-					movI64(Asm.RCX, Val.TRUE());
-					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
-					a.setcc(CC.E, Asm.RAX);
-					a.movzx8R(Asm.RAX, Asm.RAX);
-					a.jmp(done);
-				});
 
 			case SsaOp.RX_EXEC_FAST:
 				getGprIn(ins.a, Asm.RAX);

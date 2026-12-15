@@ -837,6 +837,10 @@ class SsaOpt {
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
+							case SsaOp.INSTANCEOF_FAST:
+								eligible = canHoistGuard && (L.killMask & KILL_SHAPE) == 0;
+								needsGuardDeopt = true;
+
 							case SsaOp.GET_PROP_POLY:
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & (KILL_SHAPE | KILL_ANY_SLOT)) == 0;
 								if (eligible) {
@@ -1178,6 +1182,8 @@ class SsaOpt {
 						key = "b" + op + ":" + ins.a + ":" + ins.b;
 					case SsaOp.CMP_I32 | SsaOp.CMP_F64:
 						key = "c" + op + ":" + ins.imm + ":" + ins.a + ":" + ins.b;
+					case SsaOp.INSTANCEOF_FAST:
+						key = "iof:" + shapeEp + ":" + ins.a + ":" + ins.b;
 					case SsaOp.GUARD_OBJ_SHAPE:
 						key = "gs:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 					case SsaOp.GUARD_OBJ_SHAPES:

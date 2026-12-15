@@ -159,8 +159,12 @@ class SsaOp {
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
 			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
-			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST || op == INSTANCEOF_FAST
+			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST
 			|| op == POW_F64 || op == MOD_F64 || op == STR_ADD3;
+	}
+
+	public static function clobbersCallerRegs(op:Int):Bool {
+		return isCall(op) && op != NEW_OBJ_H && op != ALLOC_CTOR_OBJ;
 	}
 
 	public static function hasSideEffect(op:Int):Bool {
@@ -1231,10 +1235,19 @@ class SsaBuilder {
 						cur[ra] = h.id;
 
 					case IrOp.INSTANCEOF:
-						var r = fn.addInst(b, SsaOp.INSTANCEOF_FAST, SsaRep.BOOL);
-						r.a = boxIfNeeded(readVal(rb));
-						r.b = boxIfNeeded(readVal(c));
-						cur[ra] = boxIfNeeded(r.id);
+						if (!p.hasDeoptedPc1(pc)) {
+							var r = fn.addInst(b, SsaOp.INSTANCEOF_FAST, SsaRep.BOOL);
+							r.a = boxIfNeeded(readVal(rb));
+							r.b = boxIfNeeded(readVal(c));
+							r.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(r.id);
+						} else {
+							var h = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							h.a = boxIfNeeded(readVal(rb));
+							h.b = boxIfNeeded(readVal(c));
+							h.imm = JitA64.H_INSTOF;
+							cur[ra] = h.id;
+						}
 
 					case IrOp.TO_STR | IrOp.TO_OBJ | IrOp.TYPEOF:
 						var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
@@ -2544,7 +2557,7 @@ class SsaRegAlloc {
 					}
 					curD = d.parentDeoptId;
 				}
-				if (SsaOp.isCall(ins.op)) {
+				if (SsaOp.clobbersCallerRegs(ins.op)) {
 					callPositions.push(p);
 					callDepths.push(d);
 					callInsts.push(ins);
@@ -2615,7 +2628,7 @@ class SsaRegAlloc {
 			for (v in 0...nv) {
 				if (end[v] < start[v]) continue;
 				var s = start[v], e = end[v];
-				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.isCall(fn.insts[v].op);
+				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.clobbersCallerRegs(fn.insts[v].op);
 				for (ci in 0...callPositions.length) {
 					var cp = callPositions[ci];
 					if ((cp > s && cp < e) || (cp == s && !isVCall && e > cp)) {
@@ -2723,7 +2736,7 @@ class SsaRegAlloc {
 				var slot = fn.spillCount++;
 				var entry = (slot << 8) | (isFpr ? 0x80 : 0) | (r & 0x7F);
 				var s = start[v], e = end[v];
-				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.isCall(fn.insts[v].op);
+				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.clobbersCallerRegs(fn.insts[v].op);
 				for (ci in 0...callPositions.length) {
 					var cp = callPositions[ci];
 					if ((cp > s && cp < e) || (cp == s && !isVCall && e > cp)) {
