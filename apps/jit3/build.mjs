@@ -31,6 +31,9 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   const os = target
     ? (target.startsWith('macos') ? 'macos' : target.startsWith('windows') ? 'windows' : 'linux')
     : ({darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux')
+  const arch = target
+    ? (target.includes('arm64') || target.includes('aarch64') ? 'arm64' : 'x86_64')
+    : (process.arch === 'arm64' ? 'arm64' : 'x86_64')
   const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-jit3-sym' : (target ? `bin/helder-jit3-${target}` : 'bin/helder-jit3'))
   const exe = os == 'windows' ? `${base}.exe` : base
   const hxmc = hxmcSource()
@@ -40,6 +43,8 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   fs.mkdirSync(path.dirname(exe), {recursive: true})
   const allDefines = [...defines]
   if (target && !allDefines.some(d => d.startsWith('hxmc.target='))) allDefines.push(`hxmc.target=${target}`)
+  const archDefine = arch === 'arm64' ? 'helder_jit_arm64' : 'helder_jit_x64'
+  if (!allDefines.includes('helder_jit_arm64') && !allDefines.includes('helder_jit_x64')) allDefines.push(archDefine)
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,

@@ -1,7 +1,9 @@
 import Gc;
 import Ir;
 import JitA64;
+#if !helder_jit_arm64
 import JitX64;
+#end
 import Rt;
 import SsaIr;
 import Val;
@@ -51,8 +53,12 @@ class Main {
 		Gc.init(mainSp);
 		Vm.jitEnabled = !noJit;
 		if (!noJit) {
+			#if !helder_jit_x64
 			if (JitMem.isArm64()) JitA64.init();
-			else if (JitMem.isX64()) JitX64.init();
+			#end
+			#if !helder_jit_arm64
+			if (JitMem.isX64()) JitX64.init();
+			#end
 		}
 
 		var src = sys.io.File.getContent(file);

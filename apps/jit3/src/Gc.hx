@@ -79,6 +79,7 @@ class Gc {
 
 	static function emitWbStub():Ptr {
 		if (!JitMem.isAvailable()) return Ptr.nil();
+		#if !helder_jit_x64
 		if (JitMem.isArm64()) {
 			var a = new hxmc.a64.Asm();
 			// Input: x16 = objPtr. Preserves ALL GPRs (x0..x15, x19..x28) and ALL FPRs (d0..d31)!
@@ -133,7 +134,10 @@ class Gc {
 			a.bLabel(storeL);
 			a.finish(0, "wbStub");
 			return JitMem.emitRawBytes(a.b.b, a.b.len);
-		} else if (JitMem.isX64()) {
+		}
+		#end
+		#if !helder_jit_arm64
+		if (JitMem.isX64()) {
 			var a = new hxmc.x64.Asm();
 			var isWin = hxmc.Platform.os() == 2;
 			// Input: R11 = objPtr. Preserves ALL GPRs and XMM0..XMM15!
@@ -187,6 +191,7 @@ class Gc {
 			a.finish(0);
 			return JitMem.emitRawBytes(a.b.b, a.b.len);
 		}
+		#end
 		return Ptr.nil();
 	}
 
@@ -207,6 +212,7 @@ class Gc {
 		}
 		if (wbStub.isNull()) wbStub = emitWbStub();
 		if (flushStub.isNull() && JitMem.isAvailable()) {
+			#if !helder_jit_x64
 			if (JitMem.isArm64()) {
 				var a = new hxmc.a64.Asm();
 				// Spill ALL ARM64 callee-saved GPRs (x19..x28) AND FPRs (d8..d15, used by JitA64 local pinning!)
@@ -230,7 +236,10 @@ class Gc {
 				a.pair(true, 29, 30, hxmc.a64.Asm.SP, 160, 2);
 				a.ret();
 				flushStub = JitMem.emitRawBytes(a.b.b, a.b.len);
-			} else if (JitMem.isX64()) {
+			}
+			#end
+			#if !helder_jit_arm64
+			if (JitMem.isX64()) {
 				var a = new hxmc.x64.Asm();
 				var isWin = hxmc.Platform.os() == 2;
 				a.push(hxmc.x64.Asm.RBP);
@@ -268,6 +277,7 @@ class Gc {
 				a.ret();
 				flushStub = JitMem.emitRawBytes(a.b.b, a.b.len);
 			}
+			#end
 		}
 	}
 

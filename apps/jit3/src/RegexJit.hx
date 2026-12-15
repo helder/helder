@@ -87,8 +87,12 @@ class RegexJit {
 			}
 			luts.push(lut);
 		}
+		#if !helder_jit_x64
 		if (JitMem.isArm64()) return compileA64(m, luts, anchor, firstByte, fl);
+		#end
+		#if !helder_jit_arm64
 		if (JitMem.isX64()) return compileX64(m, luts, anchor, firstByte, fl);
+		#end
 		return Ptr.nil();
 	}
 

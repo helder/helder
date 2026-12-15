@@ -1,7 +1,9 @@
 import Gc;
 import Ir;
 import Rt;
+#if !helder_jit_x64
 import SsaA64;
+#end
 import SsaIr;
 import Val;
 import Vm;
@@ -840,7 +842,13 @@ class JitA64 {
 		var res = Vm.interpLoop(p, fn, regs, rawArgs, rawArgc, startPc);
 		if (p.deoptCount <= 9) {
 			// Recompile Tier-2 SSA with the newly recorded sawDbl & IC feedback from interpLoop!
-			var np = JitMem.isX64() ? SsaX64.compile(p) : SsaA64.compile(p);
+			var np = Ptr.nil();
+			#if !helder_jit_arm64
+			if (JitMem.isX64()) np = SsaX64.compile(p);
+			#end
+			#if !helder_jit_x64
+			if (JitMem.isArm64()) np = SsaA64.compile(p);
+			#end
 			if (!np.isNull()) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, np);
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${p.name}#${p.id}\n');
@@ -921,7 +929,13 @@ class JitA64 {
 			finalRes = Vm.interpLoop(rootP, rootFn, regs, Ptr.nil(), 0, chain.rootPc);
 		}
 		if (rootP.deoptCount <= 9) {
-			var np = JitMem.isX64() ? SsaX64.compile(rootP) : SsaA64.compile(rootP);
+			var np = Ptr.nil();
+			#if !helder_jit_arm64
+			if (JitMem.isX64()) np = SsaX64.compile(rootP);
+			#end
+			#if !helder_jit_x64
+			if (JitMem.isArm64()) np = SsaA64.compile(rootP);
+			#end
 			if (!np.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, np);
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${rootP.name}#${rootP.id}\n');
