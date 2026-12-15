@@ -1149,23 +1149,24 @@ class SsaX64 {
 				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
 			case SsaOp.GUARD_FN_PROPS_SHAPE:
-				var r = getGpr(ins.a, Asm.RAX);
+				var d = gdst(ins.id);
+				var r = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
-				untagChecked(Asm.RCX, r, 6, deopt);
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_PROPS));
-				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
-				a.aluRI(Asm.CMP, 4, Asm.RDX, ins.imm); a.jcc(CC.NE, deopt);
-				putGpr(ins.id, Asm.RCX);
+				untagChecked(d, r, 6, deopt);
+				a.load(8, d, new M(d, Val.FN_PROPS));
+				a.testRR(8, d, d); a.jcc(CC.E, deopt);
+				a.aluMI(Asm.CMP, 4, new M(d, Val.OBJ_SHAPE_ID), ins.imm); a.jcc(CC.NE, deopt);
+				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_FN_PROTO:
-				var r = getGpr(ins.a, Asm.RAX);
+				var d = gdst(ins.id);
+				var r = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
-				untagChecked(Asm.RCX, r, 6, deopt);
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
-				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL()); a.jcc(CC.E, deopt);
-				putGpr(ins.id, Asm.RCX);
+				untagChecked(d, r, 6, deopt);
+				a.load(8, d, new M(d, Val.FN_CTOR_PROTO));
+				a.testRR(8, d, d); a.jcc(CC.E, deopt);
+				aluRipConst(Asm.CMP, d, Val.NULL()); a.jcc(CC.E, deopt);
+				putGpr(ins.id, d);
 
 			case SsaOp.GUARD_BOUNDS:
 				var ri = getGpr(ins.a, Asm.RAX);
@@ -1741,12 +1742,13 @@ class SsaX64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_HOLEY:
+				var d = gdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
-				aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
+				a.load(8, d, new M(dp, 0, ri, 8));
+				aluRipConst(Asm.CMP, d, Val.HOLE());
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
-				putGpr(ins.id, Asm.RAX);
+				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_HOLEY_DBL:
 				var dp = getGpr(ins.a, Asm.RAX);
@@ -2953,8 +2955,9 @@ class SsaX64 {
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_UPVALS));
 				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
-				a.load(8, Asm.RAX, new M(Asm.RCX, 0));
-				putGpr(ins.id, Asm.RAX);
+				var d = gdst(ins.id);
+				a.load(8, d, new M(Asm.RCX, 0));
+				putGpr(ins.id, d);
 
 			case SsaOp.VIRTUAL_ARGS:
 				movI64(Asm.RAX, Val.UNDEF());
