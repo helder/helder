@@ -75,16 +75,49 @@ class SsaX64 {
 	}
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
+	var lastSelectCondId:Int = -1;
 
-	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1) {
+	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
+		var isFreshYoung = false;
 		if (valId >= 0) {
 			var vi = fn.insts[valId];
 			if (vi.rep == SsaRep.I32 || vi.rep == SsaRep.F64 || vi.rep == SsaRep.BOOL
 				|| vi.op == SsaOp.BOX_I32 || vi.op == SsaOp.BOX_F64 || vi.op == SsaOp.BOX_BOOL
 				|| (vi.op == SsaOp.CONST_VAL && !Val.isPtr(vi.imm64))) return;
+			if (vi.op == SsaOp.NEW_OBJ_H || vi.op == SsaOp.NEW_ARR_H || vi.op == SsaOp.ALLOC_CTOR_OBJ
+				|| vi.op == SsaOp.STR_ADD3) isFreshYoung = true;
 		}
 		var wbL = a.newLabel(), wbDone = a.newLabel();
+		if (valReg >= 0 && !isFreshYoung && valReg != Asm.R11 && objReg != Asm.R11) {
+			// Hot path: 3 ins (not taken for ALL young=0 & already-rem=4 objects!).
+			// Cold stub: filter non-pointers & non-young targets before calling H_WB_STUB!
+			a.movzx8(Asm.R11, new M(objReg, -3));
+			a.testRI(4, Asm.R11, 2);
+			a.jcc(CC.NE, wbL);
+			a.bind(wbDone);
+			cold.push(() -> {
+				a.bind(wbL);
+				a.movRR(8, Asm.R11, valReg);
+				a.shiftI(Asm.SAR, 8, Asm.R11, 48);
+				a.aluRI(Asm.ADD, 8, Asm.R11, 7);
+				a.aluRI(Asm.CMP, 8, Asm.R11, 4);
+				a.jcc(CC.A, wbDone); // skip primitives
+				untagPtr(Asm.R11, valReg);
+				a.movzx8(Asm.R11, new M(Asm.R11, -3));
+				a.testRR(4, Asm.R11, Asm.R11);
+				a.jcc(CC.NE, wbDone); // skip OLD/REM targets
+				a.push(Asm.R10);
+				a.push(Asm.R10);
+				a.movRR(8, Asm.R11, objReg);
+				a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
+				a.callM(new M(Asm.R10, JitA64.H_WB_STUB * 8));
+				a.pop(Asm.R10);
+				a.pop(Asm.R10);
+				a.jmp(wbDone);
+			});
+			return;
+		}
 		a.movzx8(Asm.R11, new M(objReg, -3));
 		a.testRI(4, Asm.R11, 2);
 		a.jcc(CC.NE, wbL);
@@ -337,6 +370,8 @@ class SsaX64 {
 
 		var blkOffs:Array<Int> = SsaBuilder.printCode ? [for (_ in 0...fn.blocks.length) -1] : null;
 		// ---- Emit RPO blocks ----
+		var prevBid = -1;
+		var prevFallthrough = false;
 		for (ri in 0...fn.rpo.length) {
 			var bid = fn.rpo[ri];
 			var b = fn.blocks[bid];
@@ -344,6 +379,7 @@ class SsaX64 {
 			a.bind(blkLabels[bid]);
 			if (blkOffs != null) blkOffs[bid] = a.b.len;
 			wbObj0 = -1; wbObj1 = -1;
+			if (!prevFallthrough || b.preds.length != 1 || b.preds[0] != prevBid) lastSelectCondId = -1;
 			var lastLive:SsaInst = null;
 			for (ins in b.insts) if (!ins.dead) lastLive = ins;
 			var fusedGsId = -1;
@@ -357,6 +393,7 @@ class SsaX64 {
 			}
 			for (ins in b.insts) {
 				if (ins.id == fusedGsId) continue;
+				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
@@ -380,7 +417,10 @@ class SsaX64 {
 					wbObj0 = -1; wbObj1 = -1;
 				}
 			}
-			emitTerm(b, nextBid, fusedGsId, shapeInScratch);
+			var isDirectFall = b.term == SsaTerm.JUMP && b.termT0 == nextBid && (nextBid < 0 || fn.blocks[nextBid].phis.length == 0);
+			emitTerm(b, nextBid, ri, fusedGsId, shapeInScratch);
+			prevBid = bid;
+			prevFallthrough = isDirectFall;
 		}
 
 		// ---- Exception exit ----
@@ -767,10 +807,14 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.SELECT:
-				var rc = getGpr(ins.a, Asm.RDX);
 				var rf = getGpr(ins.c, Asm.RCX);
 				getGprIn(ins.b, Asm.RAX);
-				a.testRR(4, rc, rc);
+				var reuseFlags = lastSelectCondId == ins.a && fn.loc[ins.b] != SsaRegAlloc.LOC_REMAT && fn.loc[ins.c] != SsaRegAlloc.LOC_REMAT;
+				if (!reuseFlags) {
+					var rc = getGpr(ins.a, Asm.RDX);
+					a.testRR(4, rc, rc);
+					lastSelectCondId = ins.a;
+				}
 				a.cmovRR(CC.E, 8, Asm.RAX, rf);
 				putGpr(ins.id, Asm.RAX);
 
@@ -1282,7 +1326,7 @@ class SsaX64 {
 					a.movRI(4, Asm.RDX, ins.imm2);
 					a.store(4, new M(ro, Val.OBJ_SHAPE_ID), Asm.RDX);
 				}
-				emitWb(ro, ins.b, ins.a);
+				emitWb(ro, ins.b, ins.a, rv);
 
 			case SsaOp.LOAD_ARR_LEN:
 				var ra = getGpr(ins.a, Asm.RAX);
@@ -1342,7 +1386,7 @@ class SsaX64 {
 				a.bind(isHoley);
 				var dp2 = getGpr(ins.a, Asm.R11);
 				a.store(8, new M(dp2, 0, Asm.RCX, 8), rv);
-				emitWb(rArr, ins.c, ins.args[0]);
+				emitWb(rArr, ins.c, ins.args[0], rv);
 				a.bind(done);
 
 			case SsaOp.LOAD_ARR_VAL:
@@ -1395,7 +1439,7 @@ class SsaX64 {
 				a.store(8, new M(dp, 0, Asm.RCX, 8), rv);
 				if (ins.args != null && ins.args.length > 0) {
 					var ar = getGpr(ins.args[0], Asm.RAX);
-					emitWb(ar, ins.c, ins.args[0]);
+					emitWb(ar, ins.c, ins.args[0], rv);
 				}
 
 			case SsaOp.LOAD_GLOB:
@@ -3001,11 +3045,30 @@ class SsaX64 {
 		};
 	}
 
-	function emitTerm(b:SsaBlock, nextBid:Int, fusedGsId:Int = -1, shapeInScratch:Bool = false) {
+	function isFallthroughTo(ri:Int, targetBid:Int):Bool {
+		var idx = ri + 1;
+		while (idx < fn.rpo.length) {
+			var nb = fn.rpo[idx];
+			if (nb == targetBid) return true;
+			var fb = fn.blocks[nb];
+			if (fb.term == SsaTerm.JUMP && fb.phis.length == 0 && fn.blocks[fb.termT0].phis.length == 0) {
+				var anyLive = false;
+				for (fi in fb.insts) if (!fi.dead) { anyLive = true; break; }
+				if (!anyLive && idx + 1 < fn.rpo.length && fb.termT0 == fn.rpo[idx + 1]) {
+					idx++;
+					continue;
+				}
+			}
+			return false;
+		}
+		return false;
+	}
+
+	function emitTerm(b:SsaBlock, nextBid:Int, ri:Int, fusedGsId:Int = -1, shapeInScratch:Bool = false) {
 		switch b.term {
 			case SsaTerm.JUMP:
 				emitPhiCopies(b.id, b.termT0);
-				if (b.termT0 != nextBid) a.jmp(blkLabels[b.termT0]);
+				if (!isFallthroughTo(ri, b.termT0)) a.jmp(blkLabels[b.termT0]);
 
 			case SsaTerm.RET:
 				getGprIn(b.termA, Asm.RAX);

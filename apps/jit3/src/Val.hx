@@ -402,7 +402,7 @@ class Heap {
 	}
 
 	public static inline function writeBarrierVal(obj:Ptr, val:I64) {
-		if (Val.isPtr(val) && !obj.isNull() && Mem.getU8(obj, -3) == 2 && onWriteBarrier != null) onWriteBarrier(obj);
+		if (Val.isPtr(val) && !obj.isNull() && Mem.getU8(obj, -3) == 2 && Mem.getU8(Val.asPtr(val), -3) == 0 && onWriteBarrier != null) onWriteBarrier(obj);
 	}
 
 	public static var slabs:Array<GcSlab> = [];
