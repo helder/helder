@@ -1824,6 +1824,38 @@ class SsaX64 {
 				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 				if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
 				var d = gdst(ins.id);
+				if (ins.imm2 == 2) {
+					// a = the guard's Obj*, whose shape is one of ins.sids (SsaOpt): test all but the last
+					var obj = getGpr(ins.a, Asm.RAX);
+					var done = a.newLabel();
+					var n = ins.sids.length;
+					if (n > 1) a.load(4, Asm.RCX, new M(obj, Val.OBJ_SHAPE_ID));
+					for (k in 0...n) {
+						var w = 0;
+						while (Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE) != ins.sids[k]) w++;
+						var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+						var sl = Mem.getI32(ic, off + 4);
+						var next = a.newLabel();
+						if (k < n - 1) {
+							a.aluRI(Asm.CMP, 4, Asm.RCX, ins.sids[k]);
+							a.jcc(CC.NE, next);
+						}
+						if (sl < 0) movI64(d, Mem.getI64(ic, off + 8))
+						else if (sl < Val.OBJ_INLINE_N) a.load(8, d, new M(obj, Val.OBJ_INLINE + sl * 8))
+						else {
+							a.load(8, Asm.R11, new M(obj, Val.OBJ_OVERFLOW));
+							a.load(8, d, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+						}
+						if (k < n - 1) {
+							a.jmp(done);
+							a.bind(next);
+						}
+					}
+					a.bind(done);
+					putGpr(ins.id, d);
+					return;
+				}
+				var d = gdst(ins.id);
 				var src = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				var done = a.newLabel();
