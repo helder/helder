@@ -12,7 +12,11 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
+#if helder_new_vm
+@:hxmc.c extern class JitCallNative {
+#else
 @:hxmc.c @:hxmc.fast extern class JitCallNative {
+#end
 	// Native JIT function entry / OSR entry:
 	// int64_t entry(Val* regs, Fn* fn, Val* globals, Ptr helpers)
 	@:hxmc.indirect static function run(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64;

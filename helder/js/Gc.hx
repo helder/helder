@@ -14,7 +14,11 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
+#if helder_new_vm
+@:hxmc.c extern class GcStubCall {
+#else
 @:hxmc.c @:hxmc.fast extern class GcStubCall {
+#end
 	@:hxmc.indirect static function call1(stub:Ptr, cb:Ptr):Void;
 }
 
@@ -289,6 +293,13 @@ class Gc {
 			}
 			#end
 		}
+	}
+
+	static var forceMajor:Bool = false;
+
+	public static function collectMajor() {
+		forceMajor = true;
+		collect();
 	}
 
 	public static function collect() {
@@ -1485,11 +1496,13 @@ class Gc {
 		Heap.closeActiveSpan();
 		oldBytes += Heap.reusedOldBytes;
 		Heap.reusedOldBytes = (0 : I64);
-		var doMajor = (oldBytes >= majorThreshold)
+		var doMajor = forceMajor
+			|| (oldBytes >= majorThreshold)
 			|| (bypassMajorLeft > 0 && oldBytes + Heap.bytesSinceGC >= majorThreshold)
 			|| (Heap.extBytesSinceGC >= Heap.extGcThreshold * (4 : I64))
 			|| (minorCount >= 64)
 			|| (Heap.gcCount == 0);
+		forceMajor = false;
 		if (doMajor && bypassMajorLeft > 0) bypassMajorLeft--;
 		isMinor = !doMajor;
 		lastMarkedSlab = null;

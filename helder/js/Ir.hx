@@ -983,7 +983,7 @@ class Ir {
 					emit(IrOp.APPEND_ARR, S(sp - 3), S(sp - 1), S(sp - 2));
 				case Op.set_proto:
 					emit(IrOp.SET_PROTO, S(sp - 2), S(sp - 1), 0);
-				case Op.set_name:
+				case Op.set_name | Op.set_name_computed:
 					// no-op for perf (optional name)
 				case Op.delete_:
 					emit(IrOp.DEL_ELEM, S(sp - 2), S(sp - 2), S(sp - 1));

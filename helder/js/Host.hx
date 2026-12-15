@@ -54,6 +54,7 @@ class Host {
 	public static var onTraceRoots:(I64->Void, Ptr->Void) -> Void = null;
 	public static var onIndexedGet:(Dynamic, Int) -> I64 = null;
 	public static var onIndexedSet:(Dynamic, Int, I64) -> Bool = null;
+	public static var onNamedGet:(Dynamic, String) -> I64 = null;
 	public static inline var B_HOST_CALL = 261;
 
 	public static function init(?eventHost:VmEventHost, jit:Bool = true, ?mainStackPtr:Ptr) {

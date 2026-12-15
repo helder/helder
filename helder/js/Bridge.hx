@@ -2,11 +2,16 @@ package helder.js;
 
 import helder.js.Buffers;
 import helder.js.Builtins;
+import helder.js.Dates;
+import helder.js.dom.Bind;
+import helder.js.dom.Dom;
 import helder.js.Host;
 import helder.js.Ir;
 import helder.js.Lib;
 import helder.js.PromiseRt;
 import helder.js.Promises;
+import helder.js.Proxies;
+import helder.js.ProxyRt;
 import helder.js.Rt;
 import helder.js.Seed;
 import helder.js.TypedArrays;
@@ -23,6 +28,7 @@ import hxmc.unsafe.Ptr;
 @:access(helder.js.Builtins)
 @:access(helder.js.Promises)
 @:access(helder.js.PromiseRt)
+@:access(helder.js.ProxyRt)
 @:access(helder.js.TypedArrays)
 @:access(helder.js.Rt)
 @:access(helder.js.Ir)
@@ -62,20 +68,41 @@ class Bridge {
 		Host.onTraceRoots = traceRoots;
 		Host.onIndexedGet = indexedGet;
 		Host.onIndexedSet = indexedSet;
+		Host.onNamedGet = namedGet;
 		// Wire Promises.eventHost into PromiseRt.loop if present
 		syncEventHost();
+		// Sync any already-installed DOM globals (e.g. during Realm.boot -> WindowScript.install before Dom.adopt)
+		syncDomGlobals(helder.js.dom.Dom.global);
 	}
 
 	public static function reset() {
 		if (!booted) return;
 		if (PromiseRt.loop != null) PromiseRt.loop.clear();
-		haxeToVm = new haxe.ds.ObjectMap();
-		vmRoots = [];
+		// Release old document reference on cached window object so major GC can sweep it
+		if (Dom.global != null && haxeToVm.exists(Dom.global)) {
+			var gv = haxeToVm.get(Dom.global);
+			if (Val.isObj(gv)) {
+				Rt.objSetOwn(Val.asPtr(gv), Heap.internHx("document"), Val.UNDEF());
+			}
+		}
+		// Evict only per-document JsDom instances & proxies; keep permanent DOM prototypes/ctors/native fns!
+		var nextMap = new haxe.ds.ObjectMap<JsObject, I64>();
+		var nextRoots:Array<I64> = [];
+		for (k => v in haxeToVm) {
+			if (Std.isOfType(k, JsDom) || Std.isOfType(k, JsProxy) || Std.isOfType(k, JsPromise)) continue;
+			nextMap.set(k, v);
+			nextRoots.push(v);
+		}
+		haxeToVm = nextMap;
+		vmRoots = nextRoots;
 		// Clear user-added globals & lexical declarations from previous document
 		for (i in baseGlobalCount...Ir.globalNames.length) {
 			Mem.setI64(Ir.globals, i * 8, Val.HOLE());
 			Ir.globalDeclared[i] = -1;
 		}
+		// Immediately sweep unreachable DOM host wrappers so previous Document/Elements can be freed
+		Gc.collectMajor();
+		hxmc.NativeGc.collect(true);
 	}
 
 	public static function syncEventHost() {
@@ -111,6 +138,25 @@ class Bridge {
 		var o:JsObject = hostObj;
 		if (o.form != Form.INDEXED) return false;
 		return Indexed.put(o, idx, toHaxe(val));
+	}
+
+	static function namedGet(hostObj:Dynamic, name:String):I64 {
+		if (!Std.isOfType(hostObj, JsObject)) return Val.HOLE();
+		var o:JsObject = hostObj;
+		if (o.form == Form.INDEXED) {
+			var v = Indexed.named(o, name);
+			if (v != null) return toVal(v);
+		}
+		if (o.hasOwn(name)) {
+			var raw = o.getOwn(name);
+			if (Std.isOfType(raw, Accessor)) {
+				var acc:Accessor = raw;
+				if (acc.getter != null) return toVal(Lib.call(acc.getter, o, []));
+				return Val.UNDEF();
+			}
+			return toVal(raw);
+		}
+		return Val.HOLE();
 	}
 
 	static function mapWellKnownProto(o:JsObject):I64 {
@@ -174,20 +220,21 @@ class Bridge {
 			var en = (attr & Attr.HIDDEN) == 0;
 			var wr = (attr & Attr.READONLY) == 0;
 			var cf = (attr & Attr.LOCKED) == 0;
-			if (Std.isOfType(raw, Accessor)) {
+			if (k == "document" && !Std.isOfType(raw, Accessor)) {
+				var gFn = Host.newNativeFn("get document", 0, (_, _, _) -> toVal(src.getOwn("document")));
+				Rt.defineAccessorFast(dstVal, kp, gFn, Val.UNDEF(), en, cf);
+			} else if (Std.isOfType(raw, Accessor)) {
 				var acc:Accessor = raw;
 				var gVal = acc.getter != null ? toVal(acc.getter) : Val.UNDEF();
 				var sVal = acc.setter != null ? toVal(acc.setter) : Val.UNDEF();
-				var desc = Heap.newObj(Rt.objProto);
-				Rt.objSetOwn(desc, Heap.internHx("get"), gVal);
-				Rt.objSetOwn(desc, Heap.internHx("set"), sVal);
-				Rt.objSetOwn(desc, Heap.internHx("enumerable"), Val.ofBool(en));
-				Rt.objSetOwn(desc, Heap.internHx("configurable"), Val.ofBool(cf));
-				Rt.defineOwnProp(dstVal, kp, Val.ofObj(desc));
+				Rt.defineAccessorFast(dstVal, kp, gVal, sVal, en, cf);
 			} else {
 				var v = toVal(raw);
 				if (k == "prototype" && Val.isFn(dstVal)) {
 					Rt.fnSetProp(Val.asPtr(dstVal), Rt.sPrototype, v);
+				} else if (Val.isObj(dstVal)) {
+					Rt.objSetOwn(Val.asPtr(dstVal), kp, v);
+					if (!en) Rt.markNonEnum(dstVal, kp);
 				} else {
 					Rt.setProp(dstVal, kp, v);
 					if (!en) Rt.markNonEnum(dstVal, kp);
@@ -241,6 +288,16 @@ class Bridge {
 			}
 			return wrapHaxeFn(jf);
 		}
+		if (Std.isOfType(v, JsProxy)) {
+			var jpx:JsProxy = v;
+			if (haxeToVm.exists(jpx)) return haxeToVm.get(jpx);
+			var tgt = jpx.parts != null && jpx.parts.target != null ? toVal(jpx.parts.target) : Val.UNDEF();
+			var hdl = jpx.parts != null && jpx.parts.handler != null ? toVal(jpx.parts.handler) : Val.UNDEF();
+			var pv = ProxyRt.makeProxy(tgt, hdl).proxy;
+			haxeToVm.set(jpx, pv);
+			vmRoots.push(pv);
+			return pv;
+		}
 		if (Std.isOfType(v, JsPromise)) {
 			var jp:JsPromise = v;
 			if (haxeToVm.exists(jp)) return haxeToVm.get(jp);
@@ -258,6 +315,10 @@ class Bridge {
 				);
 			}
 			return vp;
+		}
+		if (Std.isOfType(v, JsDate)) {
+			var jd:JsDate = v;
+			return Rt.makeDateObj(jd.time);
 		}
 		if (Std.isOfType(v, JsBuffer)) {
 			var jb:JsBuffer = v;
@@ -324,6 +385,10 @@ class Bridge {
 		if (Val.isObj(v)) {
 			var h = Host.getHostObj(v);
 			if (h != null) return h;
+			if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(v)) {
+				var pst = ProxyRt.getState(v);
+				if (!pst.isNull()) return toHaxe(Heap.arrGet(pst, 0));
+			}
 			if (PromiseRt.isPromise(v)) {
 				var jp = new JsPromise(Promises.PromiseProto);
 				var st = PromiseRt.getState(v);
@@ -345,6 +410,11 @@ class Bridge {
 				}
 				return jp;
 			}
+			if ((Mem.getU16(Val.asPtr(v), -2) & RegExpRt.OBJ_FLAG_DATE) != 0) {
+				var jd = new JsDate(Dates.DateProto);
+				jd.time = Rt.getDateMs(v);
+				return jd;
+			}
 			var backing = Rt.abBackingArr(v);
 			if (!backing.isNull()) {
 				var blen = Mem.getI32(backing, Val.ARR_LEN);
@@ -353,14 +423,22 @@ class Bridge {
 				for (i in 0...blen) bytes.set(i, Mem.getU8(src, i));
 				return new JsBuffer(Buffers.BufferProto, bytes, blen, false);
 			}
-			// Plain VM object (e.g. options bag `{ bubbles: true }` passed to DOM constructor/method)
+			// Plain VM object (e.g. options bag `{ bubbles: true }` or Error passed to host)
 			var o = new JsObject(Builtins.ObjectProto);
+			var vp = Val.asPtr(v);
 			var ks = Rt.getOwnKeysArr(v);
 			var n = Mem.getI32(ks, Val.ARR_LEN);
 			var kd = Mem.getPtr(ks, Val.ARR_DATA);
 			for (i in 0...n) {
 				var kp = Val.asPtr(Mem.getI64(kd, i * 8));
 				o.setOwn(Heap.toHx(kp), toHaxe(Rt.getProp(v, kp)), 0);
+			}
+			// Preserve non-enumerable Error name/message for readable host error reporting
+			var msgV = Rt.objGetOwn(vp, Rt.sMessage);
+			if (msgV != Val.HOLE() && !o.hasOwn("message")) {
+				o.setOwn("message", toHaxe(msgV), 0);
+				var nameV = Rt.getProp(v, Rt.sName);
+				if (nameV != Val.UNDEF() && !o.hasOwn("name")) o.setOwn("name", toHaxe(nameV), 0);
 			}
 			return o;
 		}
@@ -380,7 +458,9 @@ class Bridge {
 			var items:Array<Dynamic> = [];
 			items.resize(n);
 			for (i in 0...n) items[i] = toHaxe(Heap.arrGet(a, i));
-			return new JsArray(Builtins.ArrayProto, items);
+			var ja = new JsArray(Builtins.ArrayProto, items);
+			ja.length = n;
+			return ja;
 		}
 		if (Val.isFn(v)) {
 			// Wrap VM JS function so DOM listeners (addEventListener, rAF, MutationObserver) can invoke it!
@@ -422,7 +502,16 @@ class Bridge {
 				for (k in names) {
 					if (k == null || k.length == 0 || k.charCodeAt(0) == 0 || NATIVE_ES.exists(k)) continue;
 					var raw = globalObj.getOwn(k);
-					if (Std.isOfType(raw, Accessor)) continue;
+					if (Std.isOfType(raw, Accessor)) {
+						var acc:Accessor = raw;
+						if (acc.getter != null) {
+							try {
+								var val = Lib.call(acc.getter, globalObj, []);
+								Ir.setGlobal(k, toVal(val));
+							} catch (_:Dynamic) {}
+						}
+						continue;
+					}
 					Ir.setGlobal(k, toVal(raw));
 				}
 			}

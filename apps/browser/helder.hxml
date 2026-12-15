@@ -1,5 +1,6 @@
 -D helder.devtools
 -D helder.eval
+-D helder_new_vm
 -D helder.worker
 # an uncaught exception's stack, in the crash reports (native symbols: build with HXMC_SYMBOLS=1)
 -D hxmc.stacks

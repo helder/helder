@@ -495,6 +495,13 @@ class Rt {
 		return Val.UNDEF();
 	}
 
+	public static function defineAccessorFast(objVal:I64, key:Ptr, getVal:I64, setVal:I64, en:Bool, cf:Bool):Void {
+		var o = objBackingPtr(objVal);
+		if (o.isNull()) return;
+		setPropDesc(o, key, new PropDesc(true, getVal, setVal, false, en, cf));
+		objSetOwn(o, key, Val.UNDEF());
+	}
+
 	public static function defineOwnProp(objVal:I64, key:Ptr, descObj:I64):I64 {
 		if (!Val.isObj(descObj)) return throwError("TypeError", "Property description must be an object");
 		var o = objBackingPtr(objVal);
@@ -1457,6 +1464,13 @@ class Rt {
 				var pv = Mem.getI64(cur, Val.OBJ_PROTO);
 				if (Val.isObj(pv)) { cur = Val.asPtr(pv); continue; }
 				if (Val.isArr(pv) || Val.isFn(pv)) return getPropWithRecv(pv, recv, key);
+				if (Host.onNamedGet != null) {
+					var h = Host.getHostObj(v);
+					if (h != null) {
+						var nv = Host.onNamedGet(h, Heap.toHx(key));
+						if (nv != Val.HOLE()) return nv;
+					}
+				}
 				return Val.UNDEF();
 			}
 		}
