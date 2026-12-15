@@ -6,7 +6,7 @@ import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
 // Host event loop interface (mirrors helder/js/Promises.EventHost: 3 hooks + optional exception reporter).
-typedef EventHost = {
+typedef VmEventHost = {
 	var checkpoint:Void->Void;
 	var timer:(Int, Void->Void)->Void;
 	var run:Void->Void;
@@ -41,7 +41,7 @@ class EventLoop {
 	public var head:Int = 0;
 	public var count:Int = 0;
 
-	public var host:EventHost = null;
+	public var host:VmEventHost = null;
 	public var checkpointPending:Bool = false;
 
 	// Timers (O(1) lazy cancel via Map<Int, TimerEntry>)
@@ -52,7 +52,7 @@ class EventLoop {
 	// Pending unhandled rejections (O(1) flag check via st[3] == 0 at end of checkpoint)
 	public var unhandled:Array<I64> = [];
 
-	public function new(?host:EventHost) {
+	public function new(?host:VmEventHost) {
 		this.host = host;
 		ensureRing(64);
 	}
@@ -138,6 +138,16 @@ class EventLoop {
 			entry.cancelled = true;
 			timers.remove(id);
 		}
+	}
+
+	public function clear() {
+		for (t in timers) t.cancelled = true;
+		timers = new Map();
+		timerOrder = [];
+		unhandled = [];
+		head = 0;
+		count = 0;
+		checkpointPending = false;
 	}
 
 	public function fireTimer(entry:TimerEntry) {
@@ -245,7 +255,7 @@ class PromiseRt {
 	public static inline var B_SET_IMMEDIATE  = 225;
 	public static inline var B_CLEAR_TIMER    = 226;
 
-	public static function init(?host:EventHost) {
+	public static function init(?host:VmEventHost) {
 		loop = new EventLoop(host);
 		symPromState = Heap.newSym(Heap.internHx("#promise"), Ptr.nil());
 		symGenState  = Heap.newSym(Heap.internHx("#gen"), Ptr.nil());
@@ -323,6 +333,16 @@ class PromiseRt {
 
 	public static inline function isPromise(v:I64):Bool {
 		return Val.isObj(v) && Rt.objGetOwn(Val.asPtr(v), symPromState) != Val.HOLE();
+	}
+
+	public static inline function getState(pVal:I64):Int {
+		var st = getStateArr(pVal);
+		return st.isNull() ? -1 : Val.asInt(Heap.arrGet(st, 0));
+	}
+
+	public static inline function getResult(pVal:I64):I64 {
+		var st = getStateArr(pVal);
+		return st.isNull() ? Val.UNDEF() : Heap.arrGet(st, 1);
 	}
 
 	static inline function getStateArr(pVal:I64):Ptr {

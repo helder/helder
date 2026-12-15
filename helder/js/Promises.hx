@@ -734,6 +734,9 @@ class Promises {
 	}
 
 	public static function drain():Void {
+		#if helder_new_vm
+		helder.js.PromiseRt.drainMicrotasks();
+		#end
 		if (draining) return;
 		draining = true;
 		var i = 0;

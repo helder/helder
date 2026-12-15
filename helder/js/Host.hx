@@ -51,9 +51,12 @@ class HostState {
 class Host {
 	public static var state:HostState = null;
 	public static var symHostSlot:Ptr = Ptr.nil();
+	public static var onTraceRoots:(I64->Void, Ptr->Void) -> Void = null;
+	public static var onIndexedGet:(Dynamic, Int) -> I64 = null;
+	public static var onIndexedSet:(Dynamic, Int, I64) -> Bool = null;
 	public static inline var B_HOST_CALL = 261;
 
-	public static function init(?eventHost:EventHost, jit:Bool = true, ?mainStackPtr:Ptr) {
+	public static function init(?eventHost:VmEventHost, jit:Bool = true, ?mainStackPtr:Ptr) {
 		state = new HostState();
 		var sp = mainStackPtr != null ? mainStackPtr : Mem.stack(8);
 		Vm.init();
@@ -73,6 +76,7 @@ class Host {
 
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
 		if (!symHostSlot.isNull()) markPtr(symHostSlot);
+		if (onTraceRoots != null) onTraceRoots(markVal, markPtr);
 	}
 
 	public static function onSweepDeadObj(objPtr:Ptr) {

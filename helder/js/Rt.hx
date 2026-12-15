@@ -2072,6 +2072,13 @@ class Rt {
 			var o = Val.asPtr(obj);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 			if (sid == 0) {
+				if (Host.onIndexedGet != null && Val.isInt(key) && (Mem.getU16(o, -2) & 1) != 0) {
+					var h = Host.getHostObj(obj);
+					if (h != null) {
+						var hr = Host.onIndexedGet(h, Val.asInt(key));
+						if (hr != Val.HOLE()) return hr;
+					}
+				}
 				if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
 					var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
 					if (hasExc) return Val.EXC();
@@ -2182,6 +2189,10 @@ class Rt {
 				}
 			}
 			if (oldSid == 0) {
+				if (Host.onIndexedSet != null && Val.isInt(key) && (Mem.getU16(o, -2) & 1) != 0) {
+					var h = Host.getHostObj(obj);
+					if (h != null && Host.onIndexedSet(h, Val.asInt(key), val)) return val;
+				}
 				if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
 					var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
 					if (hasExc) return Val.EXC();

@@ -1,0 +1,448 @@
+package helder.js;
+
+import helder.js.Buffers;
+import helder.js.Builtins;
+import helder.js.Host;
+import helder.js.Ir;
+import helder.js.Lib;
+import helder.js.PromiseRt;
+import helder.js.Promises;
+import helder.js.Rt;
+import helder.js.Seed;
+import helder.js.TypedArrays;
+import helder.js.Val;
+import helder.js.Values;
+import helder.js.Vm;
+import hxmc.I64;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+// Bidirectional bridge between Haxe DOM bindings (helder/js/dom/* using Values.JsObject/JsDom/JsFunction)
+// and the native 64-bit NaN-boxed helder.js VM + JIT engine.
+@:hxmc.unsafe(gc)
+@:access(helder.js.Builtins)
+@:access(helder.js.Promises)
+@:access(helder.js.PromiseRt)
+@:access(helder.js.TypedArrays)
+@:access(helder.js.Rt)
+@:access(helder.js.Ir)
+class Bridge {
+	public static var booted:Bool = false;
+	static var baseGlobalCount:Int = 0;
+
+	// Identity-preserving map: Haxe JsObject/JsFunction -> VM I64 Val (pinned as GC roots while alive)
+	static var haxeToVm:haxe.ds.ObjectMap<JsObject, I64> = null;
+	static var vmRoots:Array<I64> = [];
+
+	// Core ES globals owned natively by our fast VM (do NOT overwrite with legacy Builtins)
+	static final NATIVE_ES:Map<String, Bool> = [
+		"Object" => true, "Array" => true, "Function" => true, "String" => true,
+		"Number" => true, "Boolean" => true, "Symbol" => true, "Math" => true,
+		"JSON" => true, "RegExp" => true, "Date" => true, "Map" => true, "Set" => true,
+		"WeakMap" => true, "WeakSet" => true, "Promise" => true, "Proxy" => true,
+		"Reflect" => true, "Error" => true, "TypeError" => true, "RangeError" => true,
+		"ReferenceError" => true, "SyntaxError" => true, "ArrayBuffer" => true,
+		"DataView" => true, "Int8Array" => true, "Uint8Array" => true,
+		"Uint8ClampedArray" => true, "Int16Array" => true, "Uint16Array" => true,
+		"Int32Array" => true, "Uint32Array" => true, "Float32Array" => true,
+		"Float64Array" => true, "eval" => true, "parseInt" => true, "parseFloat" => true,
+		"isNaN" => true, "isFinite" => true, "Infinity" => true, "NaN" => true,
+		"undefined" => true, "queueMicrotask" => true, "setTimeout" => true,
+		"clearTimeout" => true, "setInterval" => true, "clearInterval" => true,
+		"setImmediate" => true, "clearImmediate" => true
+	];
+
+	public static function boot(?mainStackPtr:Ptr, jit:Bool = true) {
+		if (booted) return;
+		booted = true;
+		haxeToVm = new haxe.ds.ObjectMap();
+		vmRoots = [];
+		Host.init(null, jit, mainStackPtr);
+		baseGlobalCount = Ir.globalNames.length;
+		Host.onTraceRoots = traceRoots;
+		Host.onIndexedGet = indexedGet;
+		Host.onIndexedSet = indexedSet;
+		// Wire Promises.eventHost into PromiseRt.loop if present
+		syncEventHost();
+	}
+
+	public static function reset() {
+		if (!booted) return;
+		if (PromiseRt.loop != null) PromiseRt.loop.clear();
+		haxeToVm = new haxe.ds.ObjectMap();
+		vmRoots = [];
+		// Clear user-added globals & lexical declarations from previous document
+		for (i in baseGlobalCount...Ir.globalNames.length) {
+			Mem.setI64(Ir.globals, i * 8, Val.HOLE());
+			Ir.globalDeclared[i] = -1;
+		}
+	}
+
+	public static function syncEventHost() {
+		if (PromiseRt.loop == null) return;
+		var eh = Promises.eventHost;
+		if (eh != null) {
+			PromiseRt.loop.host = {
+				checkpoint: eh.checkpoint,
+				timer: eh.timer,
+				run: eh.run,
+				report: (errVal:I64) -> {
+					var hErr = toHaxe(errVal);
+					if (Inspect.thrown != null) Inspect.thrown(hErr, true);
+				}
+			};
+		}
+	}
+
+	static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		for (v in vmRoots) markVal(v);
+	}
+
+	static function indexedGet(hostObj:Dynamic, idx:Int):I64 {
+		if (!Std.isOfType(hostObj, JsObject)) return Val.HOLE();
+		var o:JsObject = hostObj;
+		if (o.form != Form.INDEXED || Indexed.length == null || Indexed.item == null) return Val.HOLE();
+		if (idx < 0 || idx >= Indexed.length(o)) return Val.UNDEF();
+		return toVal(Indexed.item(o, idx));
+	}
+
+	static function indexedSet(hostObj:Dynamic, idx:Int, val:I64):Bool {
+		if (!Std.isOfType(hostObj, JsObject)) return false;
+		var o:JsObject = hostObj;
+		if (o.form != Form.INDEXED) return false;
+		return Indexed.put(o, idx, toHaxe(val));
+	}
+
+	static function mapWellKnownProto(o:JsObject):I64 {
+		if (o == null) return Val.NULL();
+		if (o == Builtins.ObjectProto) return Rt.objProto;
+		if (o == Builtins.ArrayProto) return Rt.arrProto;
+		if (o == Builtins.FunctionProto) return Rt.fnProto;
+		if (o == Builtins.StringProto) return Rt.strProto;
+		if (o == Builtins.NumberProto) return Rt.numProto;
+		if (o == Builtins.ErrorProto) return Rt.errProto;
+		return (0 : I64);
+	}
+
+	// Wrap a Haxe JsFunction (DOM method, getter, setter, constructor) as a VM native Fn
+	static function wrapHaxeFn(f:JsFunction):I64 {
+		if (haxeToVm.exists(f)) return haxeToVm.get(f);
+		var fnVal = Host.newNativeFn(f.name != null ? f.name : "", f.arity, (selfVal, argVals, ntVal) -> {
+			var hSelf = toHaxe(selfVal);
+			var hArgs:Array<Dynamic> = [for (a in argVals) toHaxe(a)];
+			var hNt:Dynamic = (Rt.isCtorCall || ntVal != Val.UNDEF()) ? toHaxe(ntVal != Val.UNDEF() ? ntVal : Val.ofFn(Rt.curBuiltinFn)) : Seed.undefinedValue;
+			try {
+				var res:Dynamic = if (f.native != null) {
+					f.native(hSelf, hArgs, hNt);
+				} else if (f.fixed != null) {
+					var a0 = hArgs.length > 0 ? hArgs[0] : Seed.undefinedValue;
+					var a1 = hArgs.length > 1 ? hArgs[1] : Seed.undefinedValue;
+					var a2 = hArgs.length > 2 ? hArgs[2] : Seed.undefinedValue;
+					f.fixed(hSelf, a0, a1, a2);
+				} else {
+					Lib.call(f, hSelf, hArgs);
+				};
+				return toVal(res);
+			} catch (e:Dynamic) {
+				return Rt.throwExc(toVal(e));
+			}
+		});
+		haxeToVm.set(f, fnVal);
+		vmRoots.push(fnVal);
+		// Mirror own properties on constructor functions (prototype, static methods, constants)
+		syncOwnProps(f, fnVal);
+		return fnVal;
+	}
+
+	static function syncOwnProps(src:JsObject, dstVal:I64) {
+		var names = src.ownNames();
+		if (names == null) return;
+		for (k in names) {
+			if (k == null || k.length == 0) continue;
+			var kp:Ptr;
+			if (k.charCodeAt(0) == 0 && k == Symbols.toStringTag) {
+				kp = Rt.symToStringTag;
+			} else if (k.charCodeAt(0) == 0 && k == Symbols.iterator) {
+				kp = Rt.symIterator;
+			} else if (k.charCodeAt(0) == 0) {
+				continue; // skip internal symbol keys
+			} else {
+				kp = Heap.internHx(k);
+			}
+			var attr = src.attr(k);
+			var raw = src.getOwn(k);
+			var en = (attr & Attr.HIDDEN) == 0;
+			var wr = (attr & Attr.READONLY) == 0;
+			var cf = (attr & Attr.LOCKED) == 0;
+			if (Std.isOfType(raw, Accessor)) {
+				var acc:Accessor = raw;
+				var gVal = acc.getter != null ? toVal(acc.getter) : Val.UNDEF();
+				var sVal = acc.setter != null ? toVal(acc.setter) : Val.UNDEF();
+				var desc = Heap.newObj(Rt.objProto);
+				Rt.objSetOwn(desc, Heap.internHx("get"), gVal);
+				Rt.objSetOwn(desc, Heap.internHx("set"), sVal);
+				Rt.objSetOwn(desc, Heap.internHx("enumerable"), Val.ofBool(en));
+				Rt.objSetOwn(desc, Heap.internHx("configurable"), Val.ofBool(cf));
+				Rt.defineOwnProp(dstVal, kp, Val.ofObj(desc));
+			} else {
+				var v = toVal(raw);
+				if (k == "prototype" && Val.isFn(dstVal)) {
+					Rt.fnSetProp(Val.asPtr(dstVal), Rt.sPrototype, v);
+				} else {
+					Rt.setProp(dstVal, kp, v);
+					if (!en) Rt.markNonEnum(dstVal, kp);
+				}
+			}
+		}
+	}
+
+	static function hxTaKindToVm(kind:Int):Int {
+		return switch (kind) {
+			case TypedArrays.INT8: Val.ELEM_I8;
+			case TypedArrays.UINT8: Val.ELEM_U8;
+			case TypedArrays.UINT8C: Val.ELEM_U8C;
+			case TypedArrays.INT16: Val.ELEM_I16;
+			case TypedArrays.UINT16: Val.ELEM_U16;
+			case TypedArrays.INT32: Val.ELEM_I32;
+			case TypedArrays.UINT32: Val.ELEM_U32;
+			case TypedArrays.FLOAT32: Val.ELEM_F32;
+			case TypedArrays.FLOAT64: Val.ELEM_F64;
+			default: Val.ELEM_U8;
+		};
+	}
+
+	static function vmTaKindToHx(kind:Int):Int {
+		return switch (kind) {
+			case Val.ELEM_I8: TypedArrays.INT8;
+			case Val.ELEM_U8: TypedArrays.UINT8;
+			case Val.ELEM_U8C: TypedArrays.UINT8C;
+			case Val.ELEM_I16: TypedArrays.INT16;
+			case Val.ELEM_U16: TypedArrays.UINT16;
+			case Val.ELEM_I32: TypedArrays.INT32;
+			case Val.ELEM_U32: TypedArrays.UINT32;
+			case Val.ELEM_F32: TypedArrays.FLOAT32;
+			case Val.ELEM_F64: TypedArrays.FLOAT64;
+			default: TypedArrays.UINT8;
+		};
+	}
+
+	public static function toVal(v:Dynamic):I64 {
+		if (v == null) return Val.NULL();
+		if (v == Seed.undefinedValue) return Val.UNDEF();
+		if (Std.isOfType(v, Bool)) return Val.ofBool((v : Bool));
+		if (Std.isOfType(v, Int)) return Val.ofInt((v : Int));
+		if (Std.isOfType(v, Float)) return Val.ofNum((v : Float));
+		if (Std.isOfType(v, String)) return Val.ofStr(Heap.fromHx((v : String)));
+		if (Std.isOfType(v, JsFunction)) {
+			var jf:JsFunction = v;
+			// If this JsFunction is a wrapper around a VM Fn, unwrap it directly!
+			if (jf.haxe != null && Std.isOfType(jf.haxe, VmValBox)) {
+				return (jf.haxe : VmValBox).v;
+			}
+			return wrapHaxeFn(jf);
+		}
+		if (Std.isOfType(v, JsPromise)) {
+			var jp:JsPromise = v;
+			if (haxeToVm.exists(jp)) return haxeToVm.get(jp);
+			var vp = PromiseRt.makePromise();
+			haxeToVm.set(jp, vp);
+			vmRoots.push(vp);
+			if (jp.state == 1) {
+				PromiseRt.resolvePromise(vp, toVal(jp.value));
+			} else if (jp.state == 2) {
+				PromiseRt.rejectPromise(vp, toVal(jp.value));
+			} else {
+				Promises.observe(jp,
+					val -> { PromiseRt.resolvePromise(vp, toVal(val)); PromiseRt.drainMicrotasks(); },
+					err -> { PromiseRt.rejectPromise(vp, toVal(err)); PromiseRt.drainMicrotasks(); }
+				);
+			}
+			return vp;
+		}
+		if (Std.isOfType(v, JsBuffer)) {
+			var jb:JsBuffer = v;
+			var len = jb.length();
+			var abVal = Rt.makeArrayBuffer(len);
+			if (len > 0 && jb.data != null) {
+				var backing = Rt.abBackingArr(abVal);
+				var dst = Mem.getPtr(backing, Val.ARR_DATA);
+				for (i in 0...len) Mem.setI8(dst, i, jb.data.get(i));
+			}
+			return abVal;
+		}
+		if (Std.isOfType(v, JsTypedArray)) {
+			var jta:JsTypedArray = v;
+			var vk = hxTaKindToVm(jta.kind);
+			var len = jta.length();
+			var a = Heap.newArr(len, len, vk, Rt.arrProto);
+			var byteLen = len * Heap.elemSize(vk);
+			if (byteLen > 0 && jta.buffer != null && jta.buffer.data != null) {
+				var dst = Mem.getPtr(a, Val.ARR_DATA);
+				var src = jta.buffer.data;
+				var off = jta.offset;
+				for (i in 0...byteLen) Mem.setI8(dst, i, src.get(off + i));
+			}
+			return Val.ofArr(a);
+		}
+		if (Std.isOfType(v, JsArray)) {
+			var ja:JsArray = v;
+			if (haxeToVm.exists(ja)) return haxeToVm.get(ja);
+			var n = ja.items.length;
+			var arr = Heap.newArr(n, n, Val.ELEM_VAL, Rt.arrProto);
+			var av = Val.ofArr(arr);
+			haxeToVm.set(ja, av);
+			vmRoots.push(av);
+			for (i in 0...n) Heap.arrSet(arr, i, toVal(ja.items[i]));
+			return av;
+		}
+		if (Std.isOfType(v, JsObject)) {
+			var jo:JsObject = v;
+			var wk = mapWellKnownProto(jo);
+			if (wk != (0 : I64)) return wk;
+			if (haxeToVm.exists(jo)) return haxeToVm.get(jo);
+			var protoVal = jo.proto != null ? toVal(jo.proto) : Val.NULL();
+			var objVal = Host.newHostObj(protoVal, jo);
+			if (jo.form == Form.INDEXED) {
+				Heap.objToDict(Val.asPtr(objVal));
+			}
+			haxeToVm.set(jo, objVal);
+			vmRoots.push(objVal);
+			syncOwnProps(jo, objVal);
+			return objVal;
+		}
+		return Val.UNDEF();
+	}
+
+	public static function toHaxe(v:I64):Dynamic {
+		if (v == Val.UNDEF()) return Seed.undefinedValue;
+		if (v == Val.NULL()) return null;
+		if (v == Val.TRUE()) return true;
+		if (v == Val.FALSE()) return false;
+		if (Val.isInt(v)) return Val.asInt(v);
+		if (Val.isDbl(v)) return Val.asDbl(v);
+		if (Val.isStr(v)) return Heap.toHx(Val.asPtr(v));
+		if (Val.isObj(v)) {
+			var h = Host.getHostObj(v);
+			if (h != null) return h;
+			if (PromiseRt.isPromise(v)) {
+				var jp = new JsPromise(Promises.PromiseProto);
+				var st = PromiseRt.getState(v);
+				if (st == PromiseRt.STATE_FULFILLED) {
+					Promises.resolve(jp, toHaxe(PromiseRt.getResult(v)));
+				} else if (st == PromiseRt.STATE_REJECTED) {
+					Promises.reject(jp, toHaxe(PromiseRt.getResult(v)));
+				} else {
+					var onOk = Host.newNativeFn("", 1, (_, args, _) -> {
+						Promises.resolve(jp, args.length > 0 ? toHaxe(args[0]) : Seed.undefinedValue);
+						return Val.UNDEF();
+					});
+					var onErr = Host.newNativeFn("", 1, (_, args, _) -> {
+						Promises.reject(jp, args.length > 0 ? toHaxe(args[0]) : Seed.undefinedValue);
+						return Val.UNDEF();
+					});
+					var thenFn = Rt.getProp(v, PromiseRt.sThen);
+					if (Val.isFn(thenFn)) Host.call(thenFn, v, [onOk, onErr]);
+				}
+				return jp;
+			}
+			var backing = Rt.abBackingArr(v);
+			if (!backing.isNull()) {
+				var blen = Mem.getI32(backing, Val.ARR_LEN);
+				var bytes = haxe.io.Bytes.alloc(blen);
+				var src = Mem.getPtr(backing, Val.ARR_DATA);
+				for (i in 0...blen) bytes.set(i, Mem.getU8(src, i));
+				return new JsBuffer(Buffers.BufferProto, bytes, blen, false);
+			}
+			// Plain VM object (e.g. options bag `{ bubbles: true }` passed to DOM constructor/method)
+			var o = new JsObject(Builtins.ObjectProto);
+			var ks = Rt.getOwnKeysArr(v);
+			var n = Mem.getI32(ks, Val.ARR_LEN);
+			var kd = Mem.getPtr(ks, Val.ARR_DATA);
+			for (i in 0...n) {
+				var kp = Val.asPtr(Mem.getI64(kd, i * 8));
+				o.setOwn(Heap.toHx(kp), toHaxe(Rt.getProp(v, kp)), 0);
+			}
+			return o;
+		}
+		if (Val.isArr(v)) {
+			var a = Val.asPtr(v);
+			var kind = Mem.getI32(a, Val.ARR_KIND);
+			var n = Mem.getI32(a, Val.ARR_LEN);
+			if (kind >= Val.ELEM_U8) {
+				var byteLen = n * Heap.elemSize(kind);
+				var bytes = haxe.io.Bytes.alloc(byteLen);
+				var src = Mem.getPtr(a, Val.ARR_DATA);
+				for (i in 0...byteLen) bytes.set(i, Mem.getU8(src, i));
+				var hk = vmTaKindToHx(kind);
+				var buf = new JsBuffer(Buffers.BufferProto, bytes, byteLen, false);
+				return new JsTypedArray(TypedArrays.protos[hk], hk, buf, 0, n);
+			}
+			var items:Array<Dynamic> = [];
+			items.resize(n);
+			for (i in 0...n) items[i] = toHaxe(Heap.arrGet(a, i));
+			return new JsArray(Builtins.ArrayProto, items);
+		}
+		if (Val.isFn(v)) {
+			// Wrap VM JS function so DOM listeners (addEventListener, rAF, MutationObserver) can invoke it!
+			var box = new VmValBox(v);
+			vmRoots.push(v);
+			var jf = new JsFunction(Builtins.FunctionProto, JsFunction.PLAIN, "", Mem.getI32(Val.asPtr(v), Val.FN_ARITY));
+			jf.haxe = box;
+			jf.native = (self, args, _) -> {
+				var aVals = [for (a in args) toVal(a)];
+				var res = Host.call(v, toVal(self), aVals);
+				if (res == Val.EXC() || Rt.hasExc) {
+					var err = Rt.excVal;
+					Rt.hasExc = false;
+					throw toHaxe(err);
+				}
+				PromiseRt.drainMicrotasks();
+				return toHaxe(res);
+			};
+			return jf;
+		}
+		return Seed.undefinedValue;
+	}
+
+	// Mirror all DOM / host globals from Builtins.globals & Dom.global into the new VM's global scope
+	public static function syncDomGlobals(globalObj:JsObject) {
+		if (!booted) boot();
+		syncEventHost();
+		for (name => val in Builtins.globals) {
+			if (NATIVE_ES.exists(name)) continue;
+			Ir.setGlobal(name, toVal(val));
+		}
+		if (globalObj != null) {
+			var gv = toVal(globalObj);
+			Ir.setGlobal("window", gv);
+			Ir.setGlobal("self", gv);
+			Ir.setGlobal("globalThis", gv);
+			var names = globalObj.ownNames();
+			if (names != null) {
+				for (k in names) {
+					if (k == null || k.length == 0 || k.charCodeAt(0) == 0 || NATIVE_ES.exists(k)) continue;
+					var raw = globalObj.getOwn(k);
+					if (Std.isOfType(raw, Accessor)) continue;
+					Ir.setGlobal(k, toVal(raw));
+				}
+			}
+		}
+	}
+
+	// Run a JS script on the new VM + JIT engine and return the result as a Haxe Dynamic value
+	public static function evalScript(src:String, ?url:String):Dynamic {
+		if (!booted) boot();
+		var res = Host.eval(src, url);
+		if (res == Val.EXC() || Rt.hasExc) {
+			var err = Rt.excVal;
+			Rt.hasExc = false;
+			throw toHaxe(err);
+		}
+		return toHaxe(res);
+	}
+}
+
+class VmValBox {
+	public var v:I64;
+	public function new(v:I64) this.v = v;
+}

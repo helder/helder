@@ -238,6 +238,9 @@ class Dom {
 		var d = wrap(doc);
 		Builtins.globals.set("document", d);
 		global.setOwn("document", d, Attr.HIDDEN);
+		#if helder_new_vm
+		helder.js.Bridge.syncDomGlobals(global);
+		#end
 		if (adopted != null) adopted(doc);
 		#if (hxmc.dev || helder.devtools)
 		DomAgent.install();

@@ -81,8 +81,12 @@ class Eval {
 
 	// an indirect eval's value: global code, sloppy unless it says "use strict"
 	public static function run(src:String):Dynamic {
+		#if helder_new_vm
+		return helder.js.Bridge.evalScript(src);
+		#else
 		var fn = compile(src, Parser.EVAL);
 		return Run.call(fn, fn.code, global(), [], Lib.undef());
+		#end
 	}
 
 	// a classic script: its vars and functions the global object's, its
@@ -90,8 +94,12 @@ class Eval {
 	// (its URL: what its import() calls resolve against)
 	public static function script(src:String, ?url:String, ?etag:String):Dynamic {
 		try {
+			#if helder_new_vm
+			return helder.js.Bridge.evalScript(src, url);
+			#else
 			var fn = compile(src, Parser.SCRIPT, url, etag);
 			return Run.call(fn, fn.code, global(), [], Lib.undef());
+			#end
 		} catch (e:Dynamic) {
 			// (a script's exception nothing in it caught: devtools told, whoever ran it decides)
 			Inspect.report(e, false);

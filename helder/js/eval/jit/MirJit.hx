@@ -3,7 +3,7 @@ package helder.js.eval.jit;
 import helder.js.eval.Def;
 import helder.js.eval.Run.Frame;
 
-#if (helder.mir_jit && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
+#if (helder.mir_jit && !helder_new_vm && target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64"))
 import haxe.ds.Vector;
 import helder.js.Shapes;
 import helder.js.Sites;

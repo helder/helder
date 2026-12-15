@@ -91,6 +91,9 @@ class Realm {
 		Promises.hostTimers.clear();
 		Promises.timers = [];
 		Promises.immediates = [];
+		#if helder_new_vm
+		helder.js.Bridge.reset();
+		#end
 		Run.resetLexicals();
 		Modules.reset();
 		Scripts.resetDynamic();
