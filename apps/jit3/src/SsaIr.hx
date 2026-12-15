@@ -672,6 +672,14 @@ class SsaBuilder {
 
 		var fn = new SsaFunc(p);
 		var pcToBlk = [for (_ in 0...(n + 1)) -1];
+		// A jump back to pc 0 (a body that starts with a loop) would make the entry block a loop
+		// header: give the function an empty entry block that falls into it instead.
+		var entryPad = false;
+		for (pc in 0...n) {
+			var op = Mem.getI32(ins, pc * 8) & 0xFF;
+			if (IrOp.isJumpOp(op) && Mem.getI32(ins, pc * 8 + 4) == 0) entryPad = true;
+		}
+		if (entryPad) fn.blocks.push(new SsaBlock(0, 0, 0));
 		var curStart = 0;
 		for (pc in 1...(n + 1)) {
 			if (isLeader[pc]) {
@@ -696,6 +704,7 @@ class SsaBuilder {
 
 		// 2. Wire CFG edges
 		var nb = fn.blocks.length;
+		if (entryPad) { fn.blocks[0].succs.push(1); fn.blocks[1].preds.push(0); }
 		for (b in fn.blocks) {
 			if (b.startPc == b.endPc) continue;
 			var lastPc = b.endPc - 1;
@@ -869,7 +878,7 @@ class SsaBuilder {
 				for (v in 0...nreg) cur[v] = pd[v];
 			}
 
-			if (b.startPc == b.endPc) {
+			if (b.startPc == b.endPc && !(entryPad && bid == 0)) {
 				var u = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
 				u.imm64 = Val.UNDEF();
 				b.term = SsaTerm.RET;
