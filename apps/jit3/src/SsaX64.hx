@@ -2971,7 +2971,7 @@ class SsaX64 {
 			case SsaTerm.DEOPT:
 				a.jmp(deoptLabels[b.termDeopt]);
 
-			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ | SsaTerm.BRANCH_FN_PID:
+			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ | SsaTerm.BRANCH_FN_PID | SsaTerm.BRANCH_OBJ_SHAPE:
 				var t0 = b.termT0;
 				var t1 = b.termT1;
 				var needT0Copy = fn.blocks[t0].phis.length > 0;
@@ -2987,6 +2987,15 @@ class SsaX64 {
 					checkTag(r, 6); a.jcc(CC.NE, miss);
 					untagPtr(Asm.RCX, r);
 					a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+					a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
+					a.jcc(CC.E, trueTarget);
+					a.bind(miss);
+				} else if (b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
+					var r = getGpr(b.termA, Asm.RAX);
+					var miss = a.newLabel();
+					checkTag(r, 4); a.jcc(CC.NE, miss);
+					untagPtr(Asm.RCX, r);
+					a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
 					a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
 					a.jcc(CC.E, trueTarget);
 					a.bind(miss);

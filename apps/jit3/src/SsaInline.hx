@@ -458,29 +458,85 @@ class SsaInline {
 
 		var sps = [for (k in 0...n) spliceCallee(fn, cfns[k], calleeVal, selfVal, ins.args, post, ins, false, -1)];
 
-		// Wire 2..4-way BRANCH_FN_PID cascade: b -> chk1 -> ... -> chk_{n-1} (guarded)
-		var curBlk = b;
-		for (k in 0...(n - 1)) {
-			var nextChk = new SsaBlock(fn.blocks.length, b.startPc, b.startPc);
-			fn.blocks.push(nextChk);
-			curBlk.term = SsaTerm.BRANCH_FN_PID;
-			curBlk.termA = calleeVal;
-			curBlk.termCmp = cps[k].id;
-			curBlk.termT0 = sps[k].entryBid;
-			curBlk.termT1 = nextChk.id;
-			curBlk.succs = [sps[k].entryBid, nextChk.id];
-			fn.blocks[sps[k].entryBid].preds.push(curBlk.id);
-			nextChk.preds.push(curBlk.id);
-			curBlk = nextChk;
+		// Try fusing GET_PROP_POLY(recv, ic) + BRANCH_FN_PID into direct BRANCH_OBJ_SHAPE(recv, sid)!
+		var shapeWays:Array<{sid:Int, armIdx:Int}> = null;
+		if (calleeVal >= 0 && ins.a >= 0) {
+			var cIns = fn.insts[calleeVal];
+			if (cIns != null && !cIns.dead && cIns.op == SsaOp.GET_PROP_POLY && cIns.a == ins.a) {
+				var gip = cIns.icProto != null ? cIns.icProto : fn.p;
+				var gic = gip.propIcs.add(cIns.imm * Val.PIC_SIZE);
+				var gcnt = Mem.getI32(gic, Val.PIC_COUNT);
+				if (gcnt >= 2 && gcnt <= Val.PIC_MAX_WAYS) {
+					var sw:Array<{sid:Int, armIdx:Int}> = [];
+					var allOk = true;
+					for (w in 0...gcnt) {
+						var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+						var wsid = Mem.getI32(gic, off);
+						var wsl = Mem.getI32(gic, off + 4);
+						var wpv = Mem.getI64(gic, off + 8);
+						if (wsid <= 0 || wsl != -1 || !Val.isFn(wpv)) { allOk = false; break; }
+						var wpid = Mem.getI32(Val.asPtr(wpv), Val.FN_PROTO_ID);
+						var aIdx = -1;
+						for (k in 0...n) if (cps[k].id == wpid) { aIdx = k; break; }
+						if (aIdx < 0) { allOk = false; break; }
+						sw.push({sid: wsid, armIdx: aIdx});
+					}
+					if (allOk) shapeWays = sw;
+				}
+			}
 		}
-		var gfLast = fn.addInst(curBlk, SsaOp.GUARD_FN_PID, SsaRep.VAL);
-		gfLast.a = calleeVal;
-		gfLast.imm = cps[n - 1].id;
-		gfLast.deoptId = ins.callPreDeopt;
-		curBlk.term = SsaTerm.JUMP;
-		curBlk.termT0 = sps[n - 1].entryBid;
-		curBlk.succs = [sps[n - 1].entryBid];
-		fn.blocks[sps[n - 1].entryBid].preds.push(curBlk.id);
+
+		// Wire 2..4-way dispatch cascade: either direct BRANCH_OBJ_SHAPE or BRANCH_FN_PID!
+		var curBlk = b;
+		if (shapeWays != null) {
+			var nw = shapeWays.length;
+			for (w in 0...(nw - 1)) {
+				var nextChk = new SsaBlock(fn.blocks.length, b.startPc, b.startPc);
+				fn.blocks.push(nextChk);
+				curBlk.term = SsaTerm.BRANCH_OBJ_SHAPE;
+				curBlk.termA = ins.a;
+				curBlk.termCmp = shapeWays[w].sid;
+				var tgt = sps[shapeWays[w].armIdx].entryBid;
+				curBlk.termT0 = tgt;
+				curBlk.termT1 = nextChk.id;
+				curBlk.succs = [tgt, nextChk.id];
+				fn.blocks[tgt].preds.push(curBlk.id);
+				nextChk.preds.push(curBlk.id);
+				curBlk = nextChk;
+			}
+			var lastW = shapeWays[nw - 1];
+			var gsLast = fn.addInst(curBlk, SsaOp.GUARD_OBJ_SHAPE, SsaRep.PTR);
+			gsLast.a = ins.a;
+			gsLast.imm = lastW.sid;
+			gsLast.deoptId = ins.callPreDeopt;
+			var lastTgt = sps[lastW.armIdx].entryBid;
+			curBlk.term = SsaTerm.JUMP;
+			curBlk.termT0 = lastTgt;
+			curBlk.succs = [lastTgt];
+			fn.blocks[lastTgt].preds.push(curBlk.id);
+		} else {
+			for (k in 0...(n - 1)) {
+				var nextChk = new SsaBlock(fn.blocks.length, b.startPc, b.startPc);
+				fn.blocks.push(nextChk);
+				curBlk.term = SsaTerm.BRANCH_FN_PID;
+				curBlk.termA = calleeVal;
+				curBlk.termCmp = cps[k].id;
+				curBlk.termT0 = sps[k].entryBid;
+				curBlk.termT1 = nextChk.id;
+				curBlk.succs = [sps[k].entryBid, nextChk.id];
+				fn.blocks[sps[k].entryBid].preds.push(curBlk.id);
+				nextChk.preds.push(curBlk.id);
+				curBlk = nextChk;
+			}
+			var gfLast = fn.addInst(curBlk, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+			gfLast.a = calleeVal;
+			gfLast.imm = cps[n - 1].id;
+			gfLast.deoptId = ins.callPreDeopt;
+			curBlk.term = SsaTerm.JUMP;
+			curBlk.termT0 = sps[n - 1].entryBid;
+			curBlk.succs = [sps[n - 1].entryBid];
+			fn.blocks[sps[n - 1].entryBid].preds.push(curBlk.id);
+		}
 
 		// Merge return edges from all arms into `post`
 		var allEdges:Array<{bid:Int, val:Int}> = [];

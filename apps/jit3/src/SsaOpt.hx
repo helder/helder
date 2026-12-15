@@ -374,6 +374,8 @@ class SsaOpt {
 	static function analyzeLoopKills(fn:SsaFunc, L:SsaLoop) {
 		L.killMask = 0;
 		L.writtenSlots = new Map();
+		L.writtenShapeSlots = new Map();
+		L.writtenAnyShapeSlots = new Map();
 		for (bid in L.bodyList) {
 			var b = fn.blocks[bid];
 			for (ins in b.insts) {
@@ -381,6 +383,12 @@ class SsaOpt {
 				switch ins.op {
 					case SsaOp.STORE_SLOT:
 						L.writtenSlots.set(ins.imm, true);
+						var base = ins.a >= 0 ? fn.insts[ins.a] : null;
+						if (base != null && base.op == SsaOp.GUARD_OBJ_SHAPE) {
+							L.writtenShapeSlots.set(base.imm + ":" + ins.imm, true);
+						} else {
+							L.writtenAnyShapeSlots.set(ins.imm, true);
+						}
 						if (ins.imm2 > 0) L.killMask |= KILL_SHAPE;
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
 						L.killMask |= KILL_ARR_META;
@@ -555,7 +563,16 @@ class SsaOpt {
 								eligible = (L.killMask & KILL_ARR_META) == 0;
 
 							case SsaOp.LOAD_SLOT:
-								eligible = (L.killMask & KILL_ANY_SLOT) == 0 && !L.writtenSlots.exists(ins.imm);
+								if ((L.killMask & KILL_ANY_SLOT) == 0) {
+									if (!L.writtenSlots.exists(ins.imm)) {
+										eligible = true;
+									} else if ((L.killMask & KILL_SHAPE) == 0 && !L.writtenAnyShapeSlots.exists(ins.imm)) {
+										var base = ins.a >= 0 ? fn.insts[ins.a] : null;
+										if (base != null && base.op == SsaOp.GUARD_OBJ_SHAPE && !L.writtenShapeSlots.exists(base.imm + ":" + ins.imm)) {
+											eligible = true;
+										}
+									}
+								}
 
 							case SsaOp.LOAD_GLOB:
 								if (ins.imm2 == 1) {
@@ -687,17 +704,59 @@ class SsaOpt {
 			return i == sub.length;
 		}
 
+		var KILL_ELEM = 1 << 5;
+		var blkKills = [for (_ in 0...fn.blocks.length) 0];
+		for (bid in fn.rpo) {
+			var km = 0;
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead) continue;
+				switch ins.op {
+					case SsaOp.STORE_SLOT:
+						km |= KILL_ANY_SLOT;
+						if (ins.imm2 > 0) km |= KILL_SHAPE;
+					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
+						km |= KILL_ARR_META | KILL_ELEM;
+					case SsaOp.STORE_GLOB:
+						km |= KILL_GLOB;
+					case SsaOp.STORE_UPVAL:
+						km |= KILL_UPVAL;
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
+						km |= KILL_ELEM;
+					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ:
+					case _:
+						if (SsaOp.isCall(ins.op)) km |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_UPVAL | KILL_ANY_SLOT | KILL_ELEM;
+				}
+			}
+			blkKills[bid] = km;
+		}
+
+		function diamondKills(mergeBid:Int):Int {
+			var dom = idom[mergeBid];
+			if (dom < 0) return KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_UPVAL | KILL_ANY_SLOT | KILL_ELEM;
+			var km = 0;
+			var vis:Map<Int, Bool> = new Map();
+			var stk = fn.blocks[mergeBid].preds.copy();
+			while (stk.length > 0) {
+				var u = stk.pop();
+				if (u == dom || vis.exists(u)) continue;
+				vis.set(u, true);
+				km |= blkKills[u];
+				for (p in fn.blocks[u].preds) if (p != dom && !vis.exists(p)) stk.push(p);
+			}
+			return km;
+		}
+
 		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int) {
 			var b = fn.blocks[bid];
 			var mapMark = undoKeys.length;
 			var slotMark = undoSlotK.length;
 			var guardMark = undoGuardK.length;
 
-			// On CFG merges, invalidate any memory/shape category that could be killed on another incoming path!
+			// On CFG merges, invalidate only memory/shape categories actually written on incoming paths!
 			if (b.preds.length > 1) {
-				elemEp = ++nextEpoch;
 				var L = loopByHdr.get(bid);
 				if (L != null) {
+					elemEp = ++nextEpoch;
 					if ((L.killMask & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
 					if ((L.killMask & KILL_ARR_META) != 0) arrEp = ++nextEpoch;
 					if ((L.killMask & KILL_GLOB) != 0) globEp = ++nextEpoch;
@@ -711,13 +770,17 @@ class SsaOpt {
 						for (sk in L.writtenSlots.keys()) setSlotEp(sk, ++nextEpoch);
 					}
 				} else {
-					shapeEp = ++nextEpoch;
-					arrEp = ++nextEpoch;
-					globEp = ++nextEpoch;
-					upvalEp = ++nextEpoch;
-					baseSlotEp = ++nextEpoch;
-					var keys = [for (k in slotEp.keys()) k];
-					for (k in keys) setSlotEp(k, baseSlotEp);
+					var dk = diamondKills(bid);
+					if ((dk & KILL_ELEM) != 0) elemEp = ++nextEpoch;
+					if ((dk & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
+					if ((dk & KILL_ARR_META) != 0) arrEp = ++nextEpoch;
+					if ((dk & KILL_GLOB) != 0) globEp = ++nextEpoch;
+					if ((dk & KILL_UPVAL) != 0) upvalEp = ++nextEpoch;
+					if ((dk & KILL_ANY_SLOT) != 0) {
+						baseSlotEp = ++nextEpoch;
+						var keys = [for (k in slotEp.keys()) k];
+						for (k in keys) setSlotEp(k, baseSlotEp);
+					}
 				}
 			}
 
@@ -1271,6 +1334,8 @@ class SsaLoop {
 	public var backEdges:Array<Int>;
 	public var killMask:Int = 0;
 	public var writtenSlots:Map<Int, Bool> = new Map();
+	public var writtenShapeSlots:Map<String, Bool> = new Map();
+	public var writtenAnyShapeSlots:Map<Int, Bool> = new Map();
 
 	public function new(header:Int, body:Map<Int, Bool>, bodyList:Array<Int>, backEdges:Array<Int>) {
 		this.header = header;

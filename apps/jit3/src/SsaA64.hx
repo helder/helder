@@ -3001,7 +3001,7 @@ class SsaA64 {
 			case SsaTerm.DEOPT:
 				a.bLabel(deoptLabels[b.termDeopt]);
 
-			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ | SsaTerm.BRANCH_FN_PID:
+			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ | SsaTerm.BRANCH_FN_PID | SsaTerm.BRANCH_OBJ_SHAPE:
 				var t0 = b.termT0;
 				var t1 = b.termT1;
 				var needT0Copy = fn.blocks[t0].phis.length > 0;
@@ -3019,6 +3019,17 @@ class SsaA64 {
 					a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID);
 					if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
 					else { movI64(16, (b.termCmp : I64)); a.cmpR(false, 17, 16); }
+					a.bcond(Asm.EQ, trueTarget);
+					a.bind(miss);
+				} else if (b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
+					var r = getGpr(b.termA, 0);
+					var miss = a.newLabel();
+					checkTag(r, 4); // T_OBJ (-4)
+					a.bcond(Asm.NE, miss);
+					a.logicI(0, true, 16, r, -1, 0xFFFF);
+					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+					if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
+					else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
 					a.bcond(Asm.EQ, trueTarget);
 					a.bind(miss);
 				} else if (b.term == SsaTerm.BRANCH_I32) {

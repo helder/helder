@@ -186,7 +186,8 @@ class SsaTerm {
 	public static inline var BRANCH_VAL_EQ = 5; // cmp (EQ/NEQ), a = VAL, b = VAL, t0, t1, deoptId
 	public static inline var RET           = 6; // a = VAL
 	public static inline var DEOPT         = 7; // deoptId
-	public static inline var BRANCH_FN_PID = 8; // a = fnVal(VAL), cmp = expectedPid, t0 = match, t1 = mismatch
+	public static inline var BRANCH_FN_PID    = 8; // a = fnVal(VAL), cmp = expectedPid, t0 = match, t1 = mismatch
+	public static inline var BRANCH_OBJ_SHAPE = 9; // a = objVal(VAL), cmp = expectedSid, t0 = match, t1 = mismatch
 }
 
 @:hxmc.unsafe(gc)
