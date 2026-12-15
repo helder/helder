@@ -888,8 +888,9 @@ class SsaX64 {
 			case SsaOp.NOP:
 
 			case SsaOp.PARAM:
-				a.load(8, Asm.RAX, new M(R_REGS, ins.imm * 8));
-				putGpr(ins.id, Asm.RAX);
+				var d = gdst(ins.id);
+				a.load(8, d, new M(R_REGS, ins.imm * 8));
+				putGpr(ins.id, d);
 
 			case SsaOp.CONST_I32:
 				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
@@ -975,12 +976,13 @@ class SsaX64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.BOX_BOOL:
+				var d = gdst(ins.id);
 				var r = getGpr(ins.a, Asm.RCX);
 				a.testRR(4, r, r);
-				movI64(Asm.RAX, Val.FALSE());
+				movI64(d, Val.FALSE());
 				movI64(Asm.RDX, Val.TRUE());
-				a.cmovRR(CC.NE, 8, Asm.RAX, Asm.RDX);
-				putGpr(ins.id, Asm.RAX);
+				a.cmovRR(CC.NE, 8, d, Asm.RDX);
+				putGpr(ins.id, d);
 
 			case SsaOp.I32_TO_F64:
 				var r = getGpr(ins.a, Asm.RAX);
@@ -1003,16 +1005,18 @@ class SsaX64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.SELECT:
+				// d is no operand's register (SELECT is never coalesced, see SsaRegAlloc.coalesceSrc)
+				var d = gdst(ins.id);
 				var rf = getGpr(ins.c, Asm.RCX);
-				getGprIn(ins.b, Asm.RAX);
+				getGprIn(ins.b, d);
 				var reuseFlags = lastSelectCondId == ins.a && fn.loc[ins.b] != SsaRegAlloc.LOC_REMAT && fn.loc[ins.c] != SsaRegAlloc.LOC_REMAT;
 				if (!reuseFlags) {
 					var rc = getGpr(ins.a, Asm.RDX);
 					a.testRR(4, rc, rc);
 					lastSelectCondId = ins.a;
 				}
-				a.cmovRR(CC.E, 8, Asm.RAX, rf);
-				putGpr(ins.id, Asm.RAX);
+				a.cmovRR(CC.E, 8, d, rf);
+				putGpr(ins.id, d);
 
 			case SsaOp.GUARD_OBJ_SHAPES:
 				var d = gdst(ins.id);
@@ -1792,10 +1796,11 @@ class SsaX64 {
 				var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
 				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 				if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
-				getGprIn(ins.a, Asm.RAX);
+				var d = gdst(ins.id);
+				var src = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				var done = a.newLabel();
-				untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
+				untagChecked(Asm.RAX, src, 4, deopt);
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
 				var last = cnt - 1;
 				for (w in 0...cnt) {
@@ -1807,13 +1812,13 @@ class SsaX64 {
 					a.jcc(CC.NE, nextW);
 					if (sl >= 0) {
 						if (sl < Val.OBJ_INLINE_N) {
-							a.load(8, Asm.RDX, new M(Asm.RAX, Val.OBJ_INLINE + sl * 8));
+							a.load(8, d, new M(Asm.RAX, Val.OBJ_INLINE + sl * 8));
 						} else {
 							a.load(8, Asm.R11, new M(Asm.RAX, Val.OBJ_OVERFLOW));
-							a.load(8, Asm.RDX, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+							a.load(8, d, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
 						}
 					} else {
-						movI64(Asm.RDX, Mem.getI64(ic, off + 8));
+						movI64(d, Mem.getI64(ic, off + 8));
 					}
 					if (w < last) {
 						a.jmp(done);
@@ -1821,7 +1826,7 @@ class SsaX64 {
 					}
 				}
 				a.bind(done);
-				putGpr(ins.id, Asm.RDX);
+				putGpr(ins.id, d);
 
 			case SsaOp.GET_PROP_IC:
 				var ip = ins.icProto != null ? ins.icProto : p;
