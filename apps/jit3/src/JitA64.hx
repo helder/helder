@@ -183,7 +183,8 @@ class JitA64 {
 	public static inline var H_ARR_GROW            = 82;
 	public static inline var H_STR_ADD_INT         = 83;
 	public static inline var H_STR_ADD_STR         = 84;
-	public static inline var H_TOTAL               = 85;
+	public static inline var H_TIER_UP             = 85; // (pid) from a Tier-1 prologue every 1024 calls
+	public static inline var H_TOTAL               = 86;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -273,6 +274,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_FOROF_NX * 8, Callback.addr(hForOfNext));
 		Mem.setPtr(helpersTable, H_REST_ARGS * 8, Callback.addr(hRestArgs));
 		Mem.setPtr(helpersTable, H_STACK_OVF * 8, Callback.addr(hStackOvf));
+		Mem.setPtr(helpersTable, H_TIER_UP * 8, Callback.addr(hTierUp));
 		Mem.setPtr(helpersTable, H_CHECK_CTOR * 8, Callback.addr(hCheckCtor));
 		Mem.setPtr(helpersTable, H_THROW_CTOR_RET * 8, Callback.addr(hThrowCtorRet));
 		Mem.setPtr(helpersTable, H_GET_SUPER_VAL * 8, Callback.addr(hGetSuperVal));
@@ -811,6 +813,17 @@ class JitA64 {
 		return Val.HOLE();
 	}
 	@:hxmc.callback @:hxmc.fast static function hRestArgs():I64 return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
+	// A Tier-1 function called often from JIT code, which never passes Vm.execJs's counter and may
+	// have no IC misses to report: try Tier 2 (twice at most).
+	@:hxmc.callback @:hxmc.fast static function hTierUp(pid:Int):I64 {
+		if (pid < 0 || pid >= Ir.protos.length || recompileOneFn == null) return Val.UNDEF();
+		var p = Ir.protos[pid];
+		if (p.isTier2 || p.tierUpTries >= 2 || !SsaBuilder.enabled || p.deoptCount >= 10 || p.recompileCount >= 6) return Val.UNDEF();
+		p.tierUpTries++;
+		if (Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || !SsaBuilder.canCompile(p)) { p.tierUpTries = 2; return Val.UNDEF(); }
+		recompileOneFn(p, true);
+		return Val.UNDEF();
+	}
 	@:hxmc.callback @:hxmc.fast static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
 	@:hxmc.callback @:hxmc.fast static function hCheckCtor():I64 {
 		if (Vm.getNewTarget() == Val.UNDEF()) return Rt.throwError("TypeError", "Class constructor cannot be invoked without 'new'");
@@ -2011,6 +2024,23 @@ class JitA64 {
 				ldr64(16, R_HELP, H_STACK_OVF * 8);
 				a.blr(16);
 				a.bLabel(excLabel);
+			});
+		}
+		// Call counter: JIT-to-JIT calls never pass Vm.execJs's (FM_HOT), so count here and ask for Tier 2.
+		if (osrPc < 0 && origP == p && SsaBuilder.enabled) {
+			var tierUp = a.newLabel(), counted = a.newLabel();
+			movPtr(16, p.meta);
+			a.ldst(true, 4, false, false, 17, 16, Val.FM_JIT_CALLS);
+			a.addSubI(0, false, 17, 17, 1);
+			a.ldst(false, 4, false, false, 17, 16, Val.FM_JIT_CALLS);
+			a.logicI(0, false, 17, 17, 1023, 0);
+			a.cbz(false, 17, tierUp);
+			a.bind(counted);
+			addCold(() -> {
+				a.bind(tierUp);
+				a.movI(false, 0, p.id, 0);
+				callHelper(H_TIER_UP);
+				a.bLabel(counted);
 			});
 		}
 

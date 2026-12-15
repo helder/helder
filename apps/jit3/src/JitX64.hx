@@ -644,6 +644,24 @@ class JitX64 {
 			});
 		}
 
+		// Call counter: JIT-to-JIT calls never pass Vm.execJs's (FM_HOT), so count here and ask for Tier 2.
+		if (osrPc < 0 && origP == p && SsaBuilder.enabled) {
+			var tierUp = a.newLabel(), counted = a.newLabel();
+			movI64(Asm.R11, p.meta.toI64());
+			a.load(4, Asm.RAX, new M(Asm.R11, Val.FM_JIT_CALLS));
+			a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
+			a.store(4, new M(Asm.R11, Val.FM_JIT_CALLS), Asm.RAX);
+			a.testRI(4, Asm.RAX, 1023);
+			a.jcc(CC.E, tierUp);
+			a.bind(counted);
+			addCold(() -> {
+				a.bind(tierUp);
+				a.movRI(4, argReg(0), p.id);
+				callHelper(JitA64.H_TIER_UP);
+				a.jmp(counted);
+			});
+		}
+
 		movI64(R_TMIN, Val.TAG_MIN());
 		reloadPin();
 
