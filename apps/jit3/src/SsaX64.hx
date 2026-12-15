@@ -60,6 +60,7 @@ class SsaX64 {
 		this.win = win;
 		this.slotBase = win ? -64 : -48;
 		this.cold = [];
+		computeZext();
 	}
 
 	inline function slotFn():Int   return slotBase;
@@ -742,6 +743,54 @@ class SsaX64 {
 
 	// d = a <op> b for a 32-bit ALU op (op -1: imul), computed in d's register:
 	// a constant b folds to an immediate, a spilled b to a memory operand.
+	// zext[v]: the I32 value v is held with its upper 32 bits zero, so it can index memory as is.
+	// x86-64 zeroes them on every 32-bit register write; these ops end with one (CONST_I32 and
+	// its remat are `mov r32, imm`), and spills, reloads and phi moves copy all 64 bits.
+	// TO_I32_TRUNC and the truncating LOAD_ARR_INT_HOLEY_I32 keep the tag or a sign there.
+	var zext:Array<Bool>;
+
+	function computeZext() {
+		var n = fn.insts.length;
+		zext = [for (_ in 0...n) false];
+		var phis:Array<SsaInst> = [];
+		for (ins in fn.insts) {
+			if (ins.dead || ins.rep != SsaRep.I32) continue;
+			zext[ins.id] = switch ins.op {
+				case SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF | SsaOp.MUL_I32 | SsaOp.MUL_I32_OVF
+					| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.NEG_I32_OVF | SsaOp.BNOT_I32
+					| SsaOp.MIN_I32 | SsaOp.MAX_I32 | SsaOp.UNBOX_I32 | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_I32 | SsaOp.CONST_I32:
+					true;
+				case SsaOp.SHL_I32 | SsaOp.SAR_I32:
+					// a constant count of 0 (mod 32) emits nothing
+					var bi = fn.insts[ins.b];
+					bi.op != SsaOp.CONST_I32 || (bi.imm & 31) != 0;
+				case SsaOp.LOAD_ARR_INT_HOLEY_I32:
+					ins.imm == 0;
+				case SsaOp.PHI:
+					phis.push(ins);
+					ins.args != null;
+				default:
+					false;
+			}
+		}
+		var changed = true;
+		while (changed) {
+			changed = false;
+			for (phi in phis) {
+				if (!zext[phi.id]) continue;
+				for (x in phi.args) if (x < 0 || !zext[x]) { zext[phi.id] = false; changed = true; break; }
+			}
+		}
+	}
+
+	// Register holding I32 value v zero-extended, to index memory: v's own when zext, else scratch.
+	function idxGpr(v:Int, scratch:Int):Int {
+		if (zext[v]) return getGpr(v, scratch);
+		getGprIn(v, scratch);
+		a.movRR(4, scratch, scratch);
+		return scratch;
+	}
+
 	function emitAlu32(ins:SsaInst, op:Int) {
 		var d = gdst(ins.id);
 		var bi = fn.insts[ins.b];
@@ -849,7 +898,7 @@ class SsaX64 {
 			case SsaOp.BOX_I32:
 				var d = gdst(ins.id);
 				var r = getGpr(ins.a, d);
-				a.movRR(4, d, r);
+				if (r != d || !zext[ins.a]) a.movRR(4, d, r);
 				boxIntTag(d);
 				putGpr(ins.id, d);
 
@@ -1558,32 +1607,29 @@ class SsaX64 {
 			case SsaOp.LOAD_ARR_I32:
 				var d = gdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(4, d, new M(dp, 0, Asm.RCX, 4));
+				var ri = idxGpr(ins.b, Asm.RCX);
+				a.load(4, d, new M(dp, 0, ri, 4));
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_F64:
 				var xd = xdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.movsdRM(xd, new M(dp, 0, Asm.RCX, 8));
+				var ri = idxGpr(ins.b, Asm.RCX);
+				a.movsdRM(xd, new M(dp, 0, ri, 8));
 				putFpr(ins.id, xd);
 
 			case SsaOp.LOAD_ARR_INT_HOLEY:
 				var dp = getGpr(ins.a, Asm.RCX);
-				getGprIn(ins.b, Asm.RDX);
-				a.movRR(4, Asm.RDX, Asm.RDX); // zero-extend u32 idx
+				var ri = idxGpr(ins.b, Asm.RDX);
 				var rArr = getGpr(ins.c, Asm.RAX);
 				var isHoley = a.newLabel(), done = a.newLabel();
 				a.load(4, Asm.R11, new M(rArr, Val.ARR_KIND));
 				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
-				a.load(4, Asm.RAX, new M(dp, 0, Asm.RDX, 4));
+				a.load(4, Asm.RAX, new M(dp, 0, ri, 4));
 				boxIntTag(Asm.RAX);
 				a.jmp(done);
 				a.bind(isHoley);
-				a.load(8, Asm.RAX, new M(dp, 0, Asm.RDX, 8));
+				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
 				movI64(Asm.R11, Val.HOLE());
 				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
@@ -1593,20 +1639,19 @@ class SsaX64 {
 			case SsaOp.LOAD_ARR_INT_HOLEY_I32:
 				// LOAD_ARR_INT_HOLEY + UNBOX_I32: ELEM_INT loads the int; the holey path is cold
 				var dp = getGpr(ins.a, Asm.RCX);
-				getGprIn(ins.b, Asm.RDX);
-				a.movRR(4, Asm.RDX, Asm.RDX); // zero-extend u32 idx
+				var ri = idxGpr(ins.b, Asm.RDX);
 				var rArr = getGpr(ins.c, Asm.RAX);
 				var d = gdst(ins.id);
 				var isHoley = a.newLabel(), got = a.newLabel();
 				a.aluMI(Asm.CMP, 4, new M(rArr, Val.ARR_KIND), 0);
 				a.jcc(CC.NE, isHoley);
-				a.load(4, d, new M(dp, 0, Asm.RDX, 4));
+				a.load(4, d, new M(dp, 0, ri, 4));
 				a.bind(got);
 				putGpr(ins.id, d);
 				var deopt = deoptLabels[ins.deoptId], trunc = ins.imm == 1;
 				cold.push(() -> {
 					a.bind(isHoley);
-					a.load(8, d, new M(dp, 0, Asm.RDX, 8));
+					a.load(8, d, new M(dp, 0, ri, 8));
 					// HOLE is neither int nor double: deopts
 					if (trunc) truncI32(d, deopt, got) else unboxI32(d, deopt, got);
 					a.jmp(got);
@@ -1614,35 +1659,32 @@ class SsaX64 {
 
 			case SsaOp.STORE_ARR_INT_HOLEY:
 				var rArr = getGpr(ins.args[0], Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX); // zero-extend u32 idx
+				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
 				var isHoley = a.newLabel(), done = a.newLabel();
 				a.load(4, Asm.R11, new M(rArr, Val.ARR_KIND));
 				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
 				cmpTint(rv); a.jcc(CC.B, deoptLabels[ins.deoptId]);
 				var dp = getGpr(ins.a, Asm.R11);
-				a.store(4, new M(dp, 0, Asm.RCX, 4), rv);
+				a.store(4, new M(dp, 0, ri, 4), rv);
 				a.jmp(done);
 				a.bind(isHoley);
 				var dp2 = getGpr(ins.a, Asm.R11);
-				a.store(8, new M(dp2, 0, Asm.RCX, 8), rv);
+				a.store(8, new M(dp2, 0, ri, 8), rv);
 				emitWb(rArr, ins.c, ins.args[0], rv);
 				a.bind(done);
 
 			case SsaOp.LOAD_ARR_VAL:
 				var d = gdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(8, d, new M(dp, 0, Asm.RCX, 8));
+				var ri = idxGpr(ins.b, Asm.RCX);
+				a.load(8, d, new M(dp, 0, ri, 8));
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_HOLEY:
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(8, Asm.RAX, new M(dp, 0, Asm.RCX, 8));
+				var ri = idxGpr(ins.b, Asm.RCX);
+				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
 				movI64(Asm.RDX, Val.HOLE());
 				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
@@ -1650,9 +1692,8 @@ class SsaX64 {
 
 			case SsaOp.LOAD_ARR_HOLEY_DBL:
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(8, Asm.RAX, new M(dp, 0, Asm.RCX, 8));
+				var ri = idxGpr(ins.b, Asm.RCX);
+				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
 				movI64(Asm.RDX, Val.TAG_MIN());
 				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
 				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
@@ -1661,24 +1702,21 @@ class SsaX64 {
 
 			case SsaOp.STORE_ARR_I32:
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
+				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
-				a.store(4, new M(dp, 0, Asm.RCX, 4), rv);
+				a.store(4, new M(dp, 0, ri, 4), rv);
 
 			case SsaOp.STORE_ARR_F64:
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
+				var ri = idxGpr(ins.b, Asm.RCX);
 				var fv = getFpr(ins.c, Asm.XMM0);
-				a.movsdMR(new M(dp, 0, Asm.RCX, 8), fv);
+				a.movsdMR(new M(dp, 0, ri, 8), fv);
 
 			case SsaOp.STORE_ARR_VAL:
 				var dp = getGpr(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.movRR(4, Asm.RCX, Asm.RCX);
+				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
-				a.store(8, new M(dp, 0, Asm.RCX, 8), rv);
+				a.store(8, new M(dp, 0, ri, 8), rv);
 				if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(fn, ins.c)) {
 					var ar = getGpr(ins.args[0], Asm.RAX);
 					emitWb(ar, ins.c, ins.args[0], rv);
@@ -2604,7 +2642,7 @@ class SsaX64 {
 						for (i in 0...n) {
 							getGprIn(ins.args[i], Asm.RAX);
 							if (fn.insts[ins.args[i]].rep == SsaRep.I32) {
-								a.movRR(4, Asm.RAX, Asm.RAX);
+								if (!zext[ins.args[i]]) a.movRR(4, Asm.RAX, Asm.RAX);
 								a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
 							}
 							a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
