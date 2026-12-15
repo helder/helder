@@ -93,7 +93,7 @@ class SsaInline {
 										}
 									}
 								}
-							} else if (canInline(fn, ip, cp, isCtor, MAX_MONO_INS, liveCount, inLoop)) {
+							} else if (canInline(fn, ip, cp, isCtor, MAX_MONO_INS, liveCount, inLoop, ins.inlineDepth)) {
 								var prevLen = fn.insts.length;
 								if (inlineMono(fn, b, i, ins, cp, isCtor)) {
 									liveCount += fn.insts.length - prevLen;
@@ -144,8 +144,13 @@ class SsaInline {
 		if (didAny) SsaOpt.recomputeRpo(fn);
 	}
 
-	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int, liveCount:Int, inLoop:Bool):Bool {
-		if (cp == null || cp.id == fn.p.id || cp.id == callerP.id) return false;
+	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int, liveCount:Int, inLoop:Bool, callDepth:Int = 0):Bool {
+		if (cp == null) return false;
+		if (cp.id == fn.p.id) {
+			if (isCtor || callDepth != 0 || cp.insLen > 45 || cp.isScript) return false;
+		} else if (cp.id == callerP.id) {
+			return false;
+		}
 		if (cp.closureVars.length > 0 || cp.deoptCount >= 9) return false;
 		var lim = fn.p.insLen > 160 ? 55 : maxIns;
 		if (cp.insLen < 1 || cp.insLen > lim) return false;
@@ -437,7 +442,7 @@ class SsaInline {
 		var subst = [for (_ in 0...fn.insts.length) -1];
 		subst[ins.id] = finalRet;
 		SsaBuilder.replaceAll(fn, subst);
-		cp.addInlinedInto(fn.p.id);
+		if (cp.id != fn.p.id) cp.addInlinedInto(fn.p.id);
 		if (SsaBuilder.trace) {
 			Sys.stderr().writeString('[ssa-inline] ${cp.name}#${cp.id} -> ${fn.p.name}#${fn.p.id}${isCtor ? " (ctor)" : ""}\n');
 		}

@@ -2404,6 +2404,7 @@ class SsaX64 {
 					putGpr(ins.id, Asm.RAX);
 					cold.push(() -> {
 						a.bind(slow);
+						var saved = saveCallerRegs();
 						var ab = n > 0 ? ((n * 8 + 15) & ~15) : 0;
 						var sd = ab + (win ? 32 : 0);
 						var aoff = win ? 32 : 0;
@@ -2421,6 +2422,7 @@ class SsaX64 {
 						a.movRI(4, argReg(1), n);
 						callHelper(JitA64.H_NEW_ARR);
 						if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
+						restoreCallerRegs(saved);
 						a.jmp(done);
 					});
 				} else {
@@ -2607,6 +2609,7 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
 					a.bind(slow);
+					var saved = saveCallerRegs();
 					getGprIn(ins.a, Asm.RAX);
 					getGprIn(ins.b, Asm.RCX);
 					if (win) {
@@ -2617,6 +2620,7 @@ class SsaX64 {
 						a.movRR(8, Asm.RSI, Asm.RCX);
 					}
 					callHelper(JitA64.H_ARR_PUSH);
+					restoreCallerRegs(saved);
 					a.movRR(4, Asm.RAX, Asm.RAX);
 					a.jmp(done);
 				});
@@ -2646,8 +2650,10 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
 					a.bind(slow);
+					var saved = saveCallerRegs();
 					getGprIn(ins.a, argReg(0));
 					callHelper(JitA64.H_ARR_POP);
+					restoreCallerRegs(saved);
 					a.jmp(done);
 				});
 

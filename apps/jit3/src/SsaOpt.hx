@@ -117,6 +117,9 @@ class SsaOpt {
 			runGvn(fn, idom, loops);
 		}
 
+		// 3c. Fuse CMP_I32 / LNOT_BOOL(CMP_I32) + BRANCH_BOOL -> BRANCH_I32 (before BCE!)
+		fuseCmpBranches(fn);
+
 		// 4. Bounds Check Elimination (MOD_I32_POS + canonical loop IVs)
 		if (loops.length > 0 || fn.insts.length > 0) {
 			runBce(fn, idom, loops);
@@ -132,6 +135,28 @@ class SsaOpt {
 
 		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
 		elideRedundantHoleChecks(fn);
+	}
+
+	static function fuseCmpBranches(fn:SsaFunc) {
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			if (b.term != SsaTerm.BRANCH_BOOL || b.termA < 0) continue;
+			var cond = fn.insts[b.termA];
+			if (cond.op == SsaOp.CMP_I32) {
+				b.term = SsaTerm.BRANCH_I32;
+				b.termCmp = cond.imm;
+				b.termA = cond.a;
+				b.termB = cond.b;
+			} else if (cond.op == SsaOp.LNOT_BOOL && cond.a >= 0) {
+				var inner = fn.insts[cond.a];
+				if (inner.op == SsaOp.CMP_I32) {
+					b.term = SsaTerm.BRANCH_I32;
+					b.termCmp = invertCmp(inner.imm);
+					b.termA = inner.a;
+					b.termB = inner.b;
+				}
+			}
+		}
 	}
 
 	static function elideRedundantHoleChecks(fn:SsaFunc) {

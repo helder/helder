@@ -43,7 +43,7 @@ class SsaA64 {
 		for (bid in ssa.rpo) {
 			for (ins in ssa.blocks[bid].insts) {
 				if (ins.dead) continue;
-				if (ins.op == SsaOp.LOAD_GLOB || ins.op == SsaOp.STORE_GLOB || SsaOp.clobbersCallerRegs(ins.op)) {
+				if (ins.op == SsaOp.LOAD_GLOB || ins.op == SsaOp.STORE_GLOB || SsaOp.clobbersCallerRegsInst(ssa, ins)) {
 					canUseGlobReg = false; break;
 				}
 			}
@@ -66,6 +66,7 @@ class SsaA64 {
 	var wbObj1:Int = -1;
 	var lastSelectCondId:Int = -1;
 	var fastEntry:Bool = false;
+	var fastEntryLabel:Int = -1;
 
 	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
@@ -406,7 +407,7 @@ class SsaA64 {
 		epiLabel = a.newLabel();
 		excLabel = a.newLabel();
 		fastEntry = p.argCount <= 4 && !p.virtualArgs;
-		var fastEntryLabel = a.newLabel();
+		fastEntryLabel = a.newLabel();
 
 		// Standard entry (FM_ENTRY): load this + arg0..argCount-1 from regs[] into x2..x6, then fall through to fastEntry!
 		if (fastEntry) {
@@ -2454,7 +2455,7 @@ class SsaA64 {
 							a.movI(true, 0, 0, 0);
 						}
 						a.movI(false, 1, n, 0);
-						callHelper(JitA64.H_NEW_ARR);
+						callHelperPreserveCaller(JitA64.H_NEW_ARR);
 						if (ab > 0) addSp(ab);
 						a.bLabel(done);
 					});
@@ -2628,7 +2629,7 @@ class SsaA64 {
 					a.bind(slow);
 					getGprIn(ins.a, 0);
 					getGprIn(ins.b, 1);
-					callHelper(JitA64.H_ARR_PUSH);
+					callHelperPreserveCaller(JitA64.H_ARR_PUSH);
 					a.movR(false, d, 0);
 					a.bLabel(done);
 				});
@@ -2660,7 +2661,7 @@ class SsaA64 {
 				cold.push(() -> {
 					a.bind(slow);
 					getGprIn(ins.a, 0);
-					callHelper(JitA64.H_ARR_POP);
+					callHelperPreserveCaller(JitA64.H_ARR_POP);
 					if (d != 0) a.movR(true, d, 0);
 					a.bLabel(done);
 				});
@@ -2947,8 +2948,20 @@ class SsaA64 {
 				if (pid < 4096) a.cmpI(false, 16, pid);
 				else { a.movI(false, 17, pid, 0); a.cmpR(false, 16, 17); }
 				a.bcond(Asm.NE, nextL);
-				ldr64(16, 1, Val.FN_META);
-				if (cp.argCount <= 4 && !cp.virtualArgs) {
+				if (pid == fn.p.id && fastEntry) {
+					// Direct PC-relative self-recursive call to own FAST_ENTRY (zero meta/entry loads, zero indirect branch!)
+					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
+					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+					for (i in 0...copyN) getGprIn(ins.args[i], 3 + i);
+					if (copyN < cp.argCount) {
+						movI64(16, Val.UNDEF());
+						for (i in copyN...cp.argCount) a.movR(true, 3 + i, 16);
+					}
+					a.movI(true, 0, 0, 0);
+					a.bl(fastEntryLabel);
+					checkExc();
+				} else if (cp.argCount <= 4 && !cp.virtualArgs) {
+					ldr64(16, 1, Val.FN_META);
 					var useStd = a.newLabel(), callDone = a.newLabel();
 					ldr64(17, 16, Val.FM_FAST_ENTRY);
 					a.cbz(true, 17, useStd);
@@ -2988,6 +3001,7 @@ class SsaA64 {
 						a.bLabel(callDone);
 					});
 				} else {
+					ldr64(16, 1, Val.FN_META);
 					ldr64(17, 16, Val.FM_ENTRY);
 					a.cbz(true, 17, slow);
 
@@ -3329,13 +3343,17 @@ class SsaA64 {
 				} else if (b.term == SsaTerm.BRANCH_I32) {
 					var r1 = getGpr(b.termA, 0);
 					var bi = fn.insts[b.termB];
-					if (bi.op == SsaOp.CONST_I32 && bi.imm >= 0 && bi.imm <= 4095) {
-						a.cmpI(false, r1, bi.imm);
+					if (bi.op == SsaOp.CONST_I32 && bi.imm == 0 && (b.termCmp == SsaCmp.EQ || b.termCmp == SsaCmp.NEQ)) {
+						a.cbz(false, r1, trueTarget, b.termCmp == SsaCmp.NEQ);
 					} else {
-						var r2 = getGpr(b.termB, 1);
-						a.cmpR(false, r1, r2);
+						if (bi.op == SsaOp.CONST_I32 && bi.imm >= 0 && bi.imm <= 4095) {
+							a.cmpI(false, r1, bi.imm);
+						} else {
+							var r2 = getGpr(b.termB, 1);
+							a.cmpR(false, r1, r2);
+						}
+						a.bcond(intCond(b.termCmp), trueTarget);
 					}
-					a.bcond(intCond(b.termCmp), trueTarget);
 				} else if (b.term == SsaTerm.BRANCH_F64) {
 					var f1 = getFpr(b.termA, 0), f2 = getFpr(b.termB, 1);
 					a.fcmp(f1, f2);
