@@ -1019,7 +1019,7 @@ class Rt {
 					if (Mem.getI32(ic, Val.PIC_WAYS + k * Val.PIC_WAY_SIZE) == sid) {
 						var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
 						Mem.setI32(ic, off + 4, sl);
-						Mem.setI64(ic, off + 8, sl < 0 ? res : (0 : I64));
+						Mem.setI64(ic, off + 8, sl < 0 ? res : (0 : I64)); if (sl < 0) Heap.recordIcVal(res);
 						if (sl < 0) Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 						dup = true;
 						break;
@@ -1030,7 +1030,7 @@ class Rt {
 						var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 						Mem.setI32(ic, off, sid);
 						Mem.setI32(ic, off + 4, sl);
-						Mem.setI64(ic, off + 8, sl < 0 ? res : (0 : I64));
+						Mem.setI64(ic, off + 8, sl < 0 ? res : (0 : I64)); if (sl < 0) Heap.recordIcVal(res);
 						if (sl < 0) Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 						Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 					} else {
@@ -1049,7 +1049,7 @@ class Rt {
 					var lim = cnt < Val.PIC_MAX_WAYS ? cnt : Val.PIC_MAX_WAYS;
 					for (k in 0...lim) {
 						if (Mem.getI32(ic, Val.PIC_WAYS + k * Val.PIC_WAY_SIZE) == pws) {
-							Mem.setI64(ic, Val.PIC_WAYS + k * Val.PIC_WAY_SIZE + 8, res);
+							Mem.setI64(ic, Val.PIC_WAYS + k * Val.PIC_WAY_SIZE + 8, res); Heap.recordIcVal(res);
 							Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 							dup = true;
 							break;
@@ -1059,7 +1059,7 @@ class Rt {
 						var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 						Mem.setI32(ic, off, pws);
 						Mem.setI32(ic, off + 4, -1);
-						Mem.setI64(ic, off + 8, res);
+						Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 						Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 						Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 					}
@@ -1081,7 +1081,7 @@ class Rt {
 						var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 						Mem.setI32(ic, off, -5); // sentinel: Array.prototype hit
 						Mem.setI32(ic, off + 4, -1);
-						Mem.setI64(ic, off + 8, res);
+						Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 						Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 						Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 					}
@@ -1101,7 +1101,7 @@ class Rt {
 					var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 					Mem.setI32(ic, off, -3); // sentinel: String.prototype hit
 					Mem.setI32(ic, off + 4, -1);
-					Mem.setI64(ic, off + 8, res);
+					Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 					Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 					Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 				}
@@ -1120,7 +1120,7 @@ class Rt {
 					var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 					Mem.setI32(ic, off, -1); // sentinel: Number.prototype hit
 					Mem.setI32(ic, off + 4, -1);
-					Mem.setI64(ic, off + 8, res);
+					Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 					Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 					Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 				}
@@ -1143,7 +1143,7 @@ class Rt {
 						var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 						Mem.setI32(ic, off, sentinel);
 						Mem.setI32(ic, off + 4, -1);
-						Mem.setI64(ic, off + 8, res);
+						Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 						Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 						Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 					}
@@ -1192,7 +1192,7 @@ class Rt {
 									var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 									Mem.setI32(ic, off, sentinel);
 									Mem.setI32(ic, off + 4, -1);
-									Mem.setI64(ic, off + 8, res);
+									Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 									Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 									Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 								}
@@ -1214,7 +1214,7 @@ class Rt {
 							var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
 							Mem.setI32(ic, off, -6);
 							Mem.setI32(ic, off + 4, -1);
-							Mem.setI64(ic, off + 8, res);
+							Mem.setI64(ic, off + 8, res); Heap.recordIcVal(res);
 							Mem.setI32(ic, Val.PIC_EPOCH, Heap.protoEpoch);
 							Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
 						}
@@ -1367,7 +1367,7 @@ class Rt {
 								var off = Val.EIC_WAYS + oc * Val.EIC_WAY_SIZE;
 								Mem.setI32(eic, off, sid);
 								Mem.setI32(eic, off + 4, sl);
-								Mem.setPtr(eic, off + 8, ik);
+								Mem.setPtr(eic, off + 8, ik); Heap.recordIcPtr(ik);
 								Mem.setPtr(eic, off + 16, Ptr.nil());
 								Mem.setI32(eic, Val.EIC_OCOUNT, oc + 1);
 							}
@@ -1457,7 +1457,7 @@ class Rt {
 							var off = Val.EIC_WAYS + oc * Val.EIC_WAY_SIZE;
 							Mem.setI32(eic, off, oldSid);
 							Mem.setI32(eic, off + 4, sl);
-							Mem.setPtr(eic, off + 8, ik);
+							Mem.setPtr(eic, off + 8, ik); Heap.recordIcPtr(ik);
 							Mem.setPtr(eic, off + 16, dstSh);
 							Mem.setI32(eic, Val.EIC_OCOUNT, oc + 1);
 						}

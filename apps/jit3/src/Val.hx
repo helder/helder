@@ -258,6 +258,7 @@ class Val {
 		var prev = Mem.getI32(cic, CIC_PID);
 		if (prev == -1) {
 			Mem.setPtr(cic, CIC_FN, cf);
+			Heap.recordIcPtr(cf);
 			Mem.setI32(cic, CIC_PID, cpid);
 			Mem.setI32(cic, CIC_POLY_N, 1);
 			Mem.setI32(cic, CIC_POLY_PIDS, cpid);
@@ -288,6 +289,7 @@ class Val {
 		if (prev == 0) {
 			Mem.setI32(cic, CIC_SHAPE, enc);
 			Mem.setI64(cic, CIC_METHOD, ctorProto);
+			Heap.recordIcVal(ctorProto);
 		} else if (prev != -1 && (prev != enc || Mem.getI64(cic, CIC_METHOD) != ctorProto)) {
 			Mem.setI32(cic, CIC_SHAPE, -1);
 			Mem.setI64(cic, CIC_METHOD, (0 : I64));
@@ -470,6 +472,18 @@ class Heap {
 	static var permLimit:Ptr = Ptr.nil();
 	public static var allShapes:Array<Ptr> = [];
 	public static var youngShapeStart:Int = 0;
+	public static var dirtyIcVals:Array<Ptr> = [];
+
+	public static inline function recordIcPtr(p:Ptr) {
+		if (!p.isNull() && Mem.getU8(p, -3) == 0) dirtyIcVals.push(p);
+	}
+
+	public static inline function recordIcVal(v:I64) {
+		if (Val.isPtr(v)) {
+			var p = Val.asPtr(v);
+			if (Mem.getU8(p, -3) == 0) dirtyIcVals.push(p);
+		}
+	}
 
 	// Interned string hash table (off-heap open addressing: Ptr[mask+1], weak during GC)
 	public static var internTab:Ptr = Ptr.nil();

@@ -39,6 +39,9 @@ class Gc {
 	static var majorThreshold:I64 = (16 * 1024 * 1024 : I64);
 	static var adaptNurs:I64 = (8 * 1024 * 1024 : I64);
 	static var lowSurvStreak:Int = 0;
+	static var highSurvStreak:Int = 0;
+	static var bypassMajorLeft:Int = 0;
+	static var youngProtoStart:Int = 0;
 	public static var minorTotal:Int = 0;
 	public static var majorTotal:Int = 0;
 	public static var markMs:Float = 0.0;
@@ -566,7 +569,13 @@ class Gc {
 				}
 			}
 		}
-		for (p in Ir.protos) traceProto(p);
+		if (!isMinor) {
+			for (p in Ir.protos) traceProto(p);
+		} else {
+			var np = Ir.protos.length;
+			for (pi in youngProtoStart...np) traceProto(Ir.protos[pi]);
+			for (dp in Heap.dirtyIcVals) markPtr(dp);
+		}
 
 		// 4. JIT-embedded pinned Vals
 		for (v in jitPinnedVals) markVal(v);
@@ -1298,13 +1307,21 @@ class Gc {
 		Heap.slabs = keepSlabs;
 		Heap.recomputeSlabBounds();
 		Heap.gcReclaimedBytes += reclaimed;
+		var allocInNurs = Heap.bytesSinceGC;
 		Heap.bytesSinceGC = (0 : I64);
 		var minNurs = (8 * 1024 * 1024 : I64);
 		var maxNurs = (32 * 1024 * 1024 : I64);
+		var maxBypass = (128 * 1024 * 1024 : I64);
 		if (minor) {
 			oldBytes += promoted;
 			minorCount++;
 			Heap.liveBytes = oldBytes;
+			if (allocInNurs > (0 : I64) && promoted * (4 : I64) >= allocInNurs * (3 : I64)) {
+				highSurvStreak++;
+				if (highSurvStreak >= 2) bypassMajorLeft = 4;
+			} else {
+				highSurvStreak = 0;
+			}
 			if (promoted <= (Heap.gcThreshold >>> 4)) {
 				lowSurvStreak++;
 				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < (24 * 1024 * 1024 : I64)) {
@@ -1315,9 +1332,14 @@ class Gc {
 				lowSurvStreak = 0;
 				if (adaptNurs > minNurs) adaptNurs -= (2 * 1024 * 1024 : I64);
 			}
-			var nurs = oldBytes >>> 1;
-			if (nurs < adaptNurs) nurs = adaptNurs;
-			Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
+			if (bypassMajorLeft > 0) {
+				var headroom = majorThreshold - oldBytes;
+				Heap.gcThreshold = headroom < minNurs ? minNurs : (headroom > maxBypass ? maxBypass : headroom);
+			} else {
+				var nurs = oldBytes >>> 1;
+				if (nurs < adaptNurs) nurs = adaptNurs;
+				Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
+			}
 		} else {
 			oldBytes = liveBytes;
 			minorCount = 0;
@@ -1328,9 +1350,14 @@ class Gc {
 			var nextMajor = totalLive > (32 * 1024 * 1024 : I64) ? (totalLive * (5 : I64)) >>> 1 : totalLive * (2 : I64);
 			var minMajor = (16 * 1024 * 1024 : I64);
 			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
-			var nurs = liveBytes >>> 1;
-			if (nurs < adaptNurs) nurs = adaptNurs;
-			Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
+			if (bypassMajorLeft > 0) {
+				var headroom = majorThreshold - oldBytes;
+				Heap.gcThreshold = headroom < minNurs ? minNurs : (headroom > maxBypass ? maxBypass : headroom);
+			} else {
+				var nurs = liveBytes >>> 1;
+				if (nurs < adaptNurs) nurs = adaptNurs;
+				Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
+			}
 			var extThresh = liveExt * (2 : I64);
 			var minExtThresh = (8 * 1024 * 1024 : I64);
 			Heap.extGcThreshold = extThresh > minExtThresh ? extThresh : minExtThresh;
@@ -1345,7 +1372,12 @@ class Gc {
 		Heap.closeActiveSpan();
 		oldBytes += Heap.reusedOldBytes;
 		Heap.reusedOldBytes = (0 : I64);
-		var doMajor = (oldBytes >= majorThreshold) || (Heap.extBytesSinceGC >= Heap.extGcThreshold * (4 : I64)) || (minorCount >= 64) || (Heap.gcCount == 0);
+		var doMajor = (oldBytes >= majorThreshold)
+			|| (bypassMajorLeft > 0 && oldBytes + Heap.bytesSinceGC >= majorThreshold)
+			|| (Heap.extBytesSinceGC >= Heap.extGcThreshold * (4 : I64))
+			|| (minorCount >= 64)
+			|| (Heap.gcCount == 0);
+		if (doMajor && bypassMajorLeft > 0) bypassMajorLeft--;
 		isMinor = !doMajor;
 		lastMarkedSlab = null;
 		dirtySlabs.resize(0);
@@ -1377,6 +1409,8 @@ class Gc {
 			Heap.installBestSpan(4096);
 		}
 		Heap.youngShapeStart = Heap.allShapes.length;
+		youngProtoStart = Ir.protos.length;
+		Heap.dirtyIcVals.resize(0);
 		Heap.gcCount++;
 		if (isMinor) minorTotal++ else majorTotal++;
 		Heap.gcMs += (haxe.Timer.stamp() - t0) * 1000.0;
