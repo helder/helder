@@ -453,6 +453,32 @@ class Gc {
 		slab.bmValid = true;
 	}
 
+	static function buildDirtySpansBitmap(slab:GcSlab) {
+		var baseI = slab.base.toI64();
+		var bm = slab.bitmap;
+		for (sp in slab.dirtySpans) {
+			var cur = sp.base;
+			var end = sp.isTail ? slab.used : sp.limit;
+			if (!Mem.ult(cur.toI64(), end.toI64())) continue;
+			var startBit = ((cur.toI64() - baseI).toInt()) >>> 3;
+			var endBit = ((end.toI64() - baseI).toInt()) >>> 3;
+			var b0 = startBit >>> 3;
+			var b1 = (endBit + 7) >>> 3;
+			if (b1 > slab.bitmapBytes) b1 = slab.bitmapBytes;
+			if (b1 > b0) Mem.zero(bm.add(b0), (b1 - b0 : I64));
+			while (Mem.ult(cur.toI64(), end.toI64())) {
+				var sz = Mem.getI32(cur, 0);
+				if (sz <= 0) break;
+				if (Mem.getU8(cur, 4) != Val.GC_FREE) {
+					var off = (cur.toI64() - baseI).toInt();
+					setBit(bm, off >>> 3);
+				}
+				cur = cur.add(sz);
+			}
+		}
+		slab.dirtyBmValid = true;
+	}
+
 	static function markConservative(raw:Ptr) {
 		var rawI = raw.toI64();
 		if ((rawI & (7 : I64)) != (0 : I64)) return;
@@ -472,7 +498,22 @@ class Gc {
 					if (isMinor && !slab.dirty) return;
 					var lo = base + (Val.GC_HDR : I64);
 					if (!Mem.ult(rawI, lo)) {
-						if (!slab.bmValid) buildSlabBitmap(slab);
+						if (isMinor && slab.hasOld) {
+							var inDirty = false;
+							for (sp in slab.dirtySpans) {
+								var sLo = sp.base.toI64() + (Val.GC_HDR : I64);
+								var sHi = (sp.isTail ? slab.used : sp.limit).toI64();
+								if (!Mem.ult(rawI, sLo) && Mem.ult(rawI, sHi)) { inDirty = true; break; }
+							}
+							if (!inDirty) return;
+						}
+						var m = Mem.getU8(raw, -3);
+						if (isMinor ? (m != 0) : ((m & 1) != 0)) return;
+						if (isMinor && slab.hasOld && !slab.bmValid) {
+							if (!slab.dirtyBmValid) buildDirtySpansBitmap(slab);
+						} else if (!slab.bmValid) {
+							buildSlabBitmap(slab);
+						}
 						var hdrOff = (rawI - lo).toInt();
 						if (getBit(slab.bitmap, hdrOff >>> 3)) {
 							markPtr(raw);
@@ -1009,6 +1050,7 @@ class Gc {
 					slab.dirtySpans.resize(0);
 					slab.youngExtObjs.resize(0);
 					slab.youngExtOverflow = false;
+					slab.dirtyBmValid = false;
 					keepSlabs.push(slab);
 					continue;
 				}
@@ -1120,6 +1162,7 @@ class Gc {
 					slab.dirtySpans.resize(0);
 					slab.youngExtObjs.resize(0);
 					slab.youngExtOverflow = false;
+					slab.dirtyBmValid = false;
 					Heap.freeSlabs.push(slab);
 				} else {
 					LibC.free(slab.base);
@@ -1254,6 +1297,7 @@ class Gc {
 					slab.dirtySpans.resize(0);
 					slab.youngExtObjs.resize(0);
 					slab.youngExtOverflow = false;
+					slab.dirtyBmValid = false;
 					Heap.freeSlabs.push(slab);
 				} else {
 					LibC.free(slab.base);

@@ -335,6 +335,7 @@ class GcSlab {
 	public var bitmapBytes:Int;
 	public var dirty:Bool = true;
 	public var bmValid:Bool = false;
+	public var dirtyBmValid:Bool = false;
 	public var hasOld:Bool = false;
 	public var hasMarked:Bool = false;
 	public var hasExt:Bool = false;
@@ -351,6 +352,7 @@ class GcSlab {
 		this.bitmap = LibC.malloc((this.bitmapBytes : I64));
 		this.dirty = true;
 		this.bmValid = false;
+		this.dirtyBmValid = false;
 		this.hasOld = false;
 		this.hasMarked = false;
 		this.hasExt = false;
@@ -584,6 +586,7 @@ class Heap {
 			recycled.used = recycled.base;
 			recycled.dirty = true;
 			recycled.bmValid = false;
+			recycled.dirtyBmValid = false;
 			recycled.hasOld = false;
 			recycled.hasMarked = false;
 			recycled.hasExt = false;
@@ -641,6 +644,7 @@ class Heap {
 		}
 		sl.dirty = true;
 		sl.bmValid = false;
+		sl.dirtyBmValid = false;
 		sl.dirtySpans.push(sp);
 		curSpanStart = sp.base;
 		curSpanLimit = sp.limit;

@@ -13,7 +13,8 @@ import hxmc.unsafe.Mem;
 //     resumes cleanly in Vm.interpLoop (H_DEOPT_INLINE) with 100% exact JS semantics!
 @:hxmc.unsafe(gc)
 class SsaInline {
-	static inline var MAX_ROUNDS        = 4;
+	static inline var MAX_INLINE_DEPTH  = 4;
+	static inline var MAX_INLINE_PASSES = 12;
 	static inline var MAX_MONO_INS      = 105;
 	static inline var MAX_POLY_INS      = 80;
 	static inline var MAX_POLY_SUM      = 220;
@@ -32,7 +33,7 @@ class SsaInline {
 
 	public static function run(fn:SsaFunc) {
 		var didAny = false;
-		for (round in 0...MAX_ROUNDS) {
+		for (round in 0...MAX_INLINE_PASSES) {
 			var liveCount = liveInstCount(fn);
 			if (liveCount >= MAX_LOOP_LEAF_SSA) break;
 			var changed = false;
@@ -60,7 +61,7 @@ class SsaInline {
 				var i = 0;
 				while (i < b.insts.length) {
 					var ins = b.insts[i];
-					if (ins.dead || ins.inlineDepth >= MAX_ROUNDS || ins.callPreDeopt < 0 || ins.callPostDeopt < 0) {
+					if (ins.dead || ins.inlineDepth >= MAX_INLINE_DEPTH || ins.callPreDeopt < 0 || ins.callPostDeopt < 0) {
 						i++;
 						continue;
 					}

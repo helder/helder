@@ -440,7 +440,8 @@ class SsaOpt {
 		var hb = fn.blocks[L.header];
 		if (hb.entryDeoptId < 0) return -1;
 		var hd = fn.deopts[hb.entryDeoptId];
-		if (fn.p.hasDeoptedPc(hd.pc)) return -1;
+		var hdProto = (hd.protoId >= 0 && hd.protoId < Ir.protos.length) ? Ir.protos[hd.protoId] : fn.p;
+		if (hdProto.hasDeoptedPc(hd.pc)) return -1;
 		if (hd.virtObjs != null) return -1; // keep preheader deopt simple when virtObjs live at header
 		// Map each phi in hb.phis -> its preheader incoming arg (args[0] since ph is hb.preds[0])
 		var phiPre:Map<Int, Int> = new Map();
@@ -747,13 +748,30 @@ class SsaOpt {
 			// `h` itself, plus the unique loop-body successor of `h` if `h` is a standard header-exit branch!
 			var safeGuardBlk:Map<Int, Bool> = new Map();
 			safeGuardBlk.set(h, true);
-			if (hb.succs.length == 1 && L.body.exists(hb.succs[0])) {
-				safeGuardBlk.set(hb.succs[0], true);
-			} else if (hb.succs.length == 2) {
-				var s0In = L.body.exists(hb.succs[0]);
-				var s1In = L.body.exists(hb.succs[1]);
-				if (s0In && !s1In) safeGuardBlk.set(hb.succs[0], true);
-				else if (s1In && !s0In) safeGuardBlk.set(hb.succs[1], true);
+			var cur = h;
+			var hops = 0;
+			while (hops < 12) {
+				var curB = fn.blocks[cur];
+				if (curB.succs.length == 1) {
+					var nxt = curB.succs[0];
+					if (L.body.exists(nxt) && fn.blocks[nxt].preds.length == 1 && !safeGuardBlk.exists(nxt)) {
+						safeGuardBlk.set(nxt, true);
+						cur = nxt;
+						hops++;
+						continue;
+					}
+				} else if (curB.succs.length == 2) {
+					var s0In = L.body.exists(curB.succs[0]);
+					var s1In = L.body.exists(curB.succs[1]);
+					var bodyIn = (s0In && !s1In) ? curB.succs[0] : ((s1In && !s0In) ? curB.succs[1] : -1);
+					if (bodyIn >= 0 && !safeGuardBlk.exists(bodyIn)) {
+						safeGuardBlk.set(bodyIn, true);
+						cur = bodyIn;
+						hops++;
+						continue;
+					}
+				}
+				break;
 			}
 
 			// Track values explicitly null/type-checked inside the loop so we never hoist a guard past a null check!
