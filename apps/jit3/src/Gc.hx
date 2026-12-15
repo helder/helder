@@ -787,7 +787,7 @@ class Gc {
 		var out:Array<GcSpan> = [];
 		for (sp in arr) {
 			var sl = sp.slab;
-			if (!sl.dirty) {
+			if (!sl.dirty || sl.hasOld) {
 				out.push(sp);
 			} else if (!sl.dirtyLo.isNull()) {
 				var sLo = sp.base.toI64();
@@ -821,7 +821,132 @@ class Gc {
 				keepSlabs.push(slab);
 				continue;
 			}
-			// Fast reclaim for 100% dead young slabs (no old objects, no survivors)
+			// O(1) zero-survivor reclaim for BOTH pure-young (!hasOld) AND old (hasOld) slabs!
+			if (minor && !slab.hasMarked && !slab.youngExtOverflow) {
+				for (hdr in slab.youngExtObjs) {
+					var kind = Mem.getU8(hdr, 4);
+					if (kind != Val.GC_FREE) {
+						finalizeDeadObject(hdr, kind);
+						Mem.setI8(hdr, 4, Val.GC_FREE);
+					}
+				}
+				if (!slab.hasOld) {
+					reclaimed += (slab.used.toI64() - slab.base.toI64());
+					if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
+						slab.used = slab.base;
+						slab.dirty = true;
+						slab.bmValid = false;
+						slab.hasOld = false;
+						slab.hasMarked = false;
+						slab.hasExt = false;
+						slab.dirtyLo = slab.base;
+						slab.dirtyHi = slab.base.add(slab.cap);
+						slab.dirtySpans.resize(0);
+						slab.youngExtObjs.resize(0);
+						slab.youngExtOverflow = false;
+						Heap.freeSlabs.push(slab);
+					} else {
+						LibC.free(slab.base);
+						LibC.free(slab.bitmap);
+						Heap.currentSlabBytes -= (slab.cap : I64);
+					}
+					continue;
+				} else {
+					for (sp in slab.dirtySpans) {
+						if (sp.isTail) {
+							reclaimed += (slab.used.toI64() - sp.base.toI64());
+							slab.used = sp.base;
+							Heap.pushFreeSpan(sp);
+						} else {
+							var sz = (sp.limit.toI64() - sp.base.toI64()).toInt();
+							Mem.setI32(sp.base, 0, sz);
+							Mem.setI32(sp.base, 4, 0); // GC_FREE
+							reclaimed += (sp.usedBytes : I64);
+							Heap.pushFreeSpan(sp);
+						}
+					}
+					slab.dirty = false;
+					slab.dirtyLo = Ptr.nil();
+					slab.dirtyHi = Ptr.nil();
+					slab.dirtySpans.resize(0);
+					slab.youngExtObjs.resize(0);
+					slab.youngExtOverflow = false;
+					keepSlabs.push(slab);
+					continue;
+				}
+			}
+
+			// Exact dirtySpans minor sweep for surviving hasOld slabs (avoids scanning untouched old objects!)
+			if (minor && slab.hasOld) {
+				var oldHasExt = slab.hasExt;
+				for (sp in slab.dirtySpans) {
+					var cur = sp.base;
+					var end = sp.isTail ? slab.used : sp.limit;
+					var runStart = Ptr.nil();
+					while (Mem.ult(cur.toI64(), end.toI64())) {
+						var h = Mem.getI64(cur, 0);
+						var sz = h.toInt();
+						if (sz <= 0) break;
+						var hi = (h >>> 32).toInt();
+						var kind = hi & 0xFF;
+						var mark = (hi >>> 8) & 0xFF;
+						if (kind != Val.GC_FREE && mark != 0) {
+							if (!runStart.isNull()) {
+								var rsz = (cur.toI64() - runStart.toI64()).toInt();
+								Mem.setI32(runStart, 0, rsz);
+								Mem.setI32(runStart, 4, 0);
+								if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, cur, slab, false));
+								runStart = Ptr.nil();
+							}
+							if (mark == 1) {
+								Mem.setI8(cur, 5, 2); // promote to OLD
+								promoted += (sz : I64);
+								liveBytes += (sz : I64);
+								if (oldHasExt && (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT)) {
+									var esz = liveExtSize(cur.add(Val.GC_HDR), kind);
+									if (esz > 0) liveExt += (esz : I64);
+								}
+							}
+						} else {
+							if (kind != Val.GC_FREE) {
+								if (oldHasExt) {
+									if (kind == Val.GC_OBJ) {
+										if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) finalizeDeadObject(cur, kind);
+									} else if (kind == Val.GC_ARR) {
+										var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
+										if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) finalizeDeadObject(cur, kind);
+									} else if (kind == Val.GC_DICT) {
+										finalizeDeadObject(cur, kind);
+									}
+								}
+								reclaimed += (sz : I64);
+							}
+							if (runStart.isNull()) runStart = cur;
+						}
+						cur = cur.add(sz);
+					}
+					if (sp.isTail) {
+						if (!runStart.isNull()) slab.used = runStart;
+						var tailRem = (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt();
+						if (tailRem >= 16384) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
+					} else if (!runStart.isNull()) {
+						var rsz = (end.toI64() - runStart.toI64()).toInt();
+						Mem.setI32(runStart, 0, rsz);
+						Mem.setI32(runStart, 4, 0);
+						if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
+					}
+				}
+				slab.dirty = false;
+				slab.dirtyLo = Ptr.nil();
+				slab.dirtyHi = Ptr.nil();
+				slab.dirtySpans.resize(0);
+				slab.youngExtObjs.resize(0);
+				slab.youngExtOverflow = false;
+				keepSlabs.push(slab);
+				continue;
+			}
+
+			// Fast reclaim for 100% dead young slabs with youngExtOverflow
 			if (minor && !slab.hasOld && !slab.hasMarked) {
 				if (slab.hasExt) {
 					var cur = slab.base;
@@ -854,6 +979,9 @@ class Gc {
 					slab.hasExt = false;
 					slab.dirtyLo = slab.base;
 					slab.dirtyHi = slab.base.add(slab.cap);
+					slab.dirtySpans.resize(0);
+					slab.youngExtObjs.resize(0);
+					slab.youngExtOverflow = false;
 					Heap.freeSlabs.push(slab);
 				} else {
 					LibC.free(slab.base);
@@ -970,6 +1098,9 @@ class Gc {
 					slab.hasExt = false;
 					slab.dirtyLo = slab.base;
 					slab.dirtyHi = slab.base.add(slab.cap);
+					slab.dirtySpans.resize(0);
+					slab.youngExtObjs.resize(0);
+					slab.youngExtOverflow = false;
 					Heap.freeSlabs.push(slab);
 				} else {
 					LibC.free(slab.base);
@@ -997,6 +1128,9 @@ class Gc {
 				slab.dirty = false;
 				slab.dirtyLo = Ptr.nil();
 				slab.dirtyHi = Ptr.nil();
+				slab.dirtySpans.resize(0);
+				slab.youngExtObjs.resize(0);
+				slab.youngExtOverflow = false;
 				slab.hasOld = true;
 				if (!minor) slab.hasExt = slabHasExt;
 				keepSlabs.push(slab);

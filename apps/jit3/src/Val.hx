@@ -338,6 +338,9 @@ class GcSlab {
 	public var hasExt:Bool = false;
 	public var dirtyLo:Ptr = Ptr.nil();
 	public var dirtyHi:Ptr = Ptr.nil();
+	public var dirtySpans:Array<GcSpan> = [];
+	public var youngExtObjs:Array<Ptr> = [];
+	public var youngExtOverflow:Bool = false;
 	public function new(base:Ptr, cap:Int) {
 		this.base = base;
 		this.cap = cap;
@@ -351,6 +354,9 @@ class GcSlab {
 		this.hasExt = false;
 		this.dirtyLo = base;
 		this.dirtyHi = base.add(cap);
+		this.dirtySpans = [];
+		this.youngExtObjs = [];
+		this.youngExtOverflow = false;
 	}
 }
 
@@ -360,11 +366,13 @@ class GcSpan {
 	public var limit:Ptr;
 	public var slab:GcSlab;
 	public var isTail:Bool;
+	public var usedBytes:Int = 0;
 	public function new(base:Ptr, limit:Ptr, slab:GcSlab, isTail:Bool) {
 		this.base = base;
 		this.limit = limit;
 		this.slab = slab;
 		this.isTail = isTail;
+		this.usedBytes = 0;
 	}
 }
 
@@ -452,6 +460,7 @@ class Heap {
 		return p;
 	}
 	public static var curSlab:GcSlab = null;
+	public static var curSpan:GcSpan = null;
 	static var curSpanStart:Ptr = Ptr.nil();
 	static var curSpanLimit:Ptr = Ptr.nil();
 	static var curSpanIsTail:Bool = false;
@@ -565,6 +574,9 @@ class Heap {
 			recycled.hasExt = false;
 			recycled.dirtyLo = recycled.base;
 			recycled.dirtyHi = recycled.base.add(recycled.cap);
+			recycled.dirtySpans.resize(0);
+			recycled.youngExtObjs.resize(0);
+			recycled.youngExtOverflow = false;
 			insertSlabSorted(recycled);
 			return recycled;
 		}
@@ -584,6 +596,7 @@ class Heap {
 			bytesSinceGC += used;
 			totalBytes += used;
 		}
+		if (curSpan != null) curSpan.usedBytes = used.toInt();
 		if (curSpanIsTail) {
 			curSlab.used = bump;
 		} else {
@@ -596,11 +609,14 @@ class Heap {
 		Mem.setPtr(ctl, Val.HCTL_BUMP, Ptr.nil());
 		Mem.setPtr(ctl, Val.HCTL_LIMIT, Ptr.nil());
 		curSlab = null;
+		curSpan = null;
 	}
 
 	public static function installSpan(sp:GcSpan) {
 		var sl = sp.slab;
 		curSlab = sl;
+		curSpan = sp;
+		sp.usedBytes = 0;
 		if (!sl.dirty || sl.dirtyLo.isNull()) {
 			sl.dirtyLo = sp.base;
 			sl.dirtyHi = sp.limit;
@@ -610,11 +626,25 @@ class Heap {
 		}
 		sl.dirty = true;
 		sl.bmValid = false;
+		sl.dirtySpans.push(sp);
 		curSpanStart = sp.base;
 		curSpanLimit = sp.limit;
 		curSpanIsTail = sp.isTail;
 		Mem.setPtr(ctl, Val.HCTL_BUMP, sp.base);
 		Mem.setPtr(ctl, Val.HCTL_LIMIT, sp.limit);
+	}
+
+	static inline function recordSlabExt(sl:GcSlab, p:Ptr) {
+		sl.hasExt = true;
+		var hdr = p.add(-Val.GC_HDR);
+		if (Mem.getU8(hdr, 5) == 0 && !sl.youngExtOverflow) {
+			var n = sl.youngExtObjs.length;
+			if (n < 256) {
+				if (n == 0 || sl.youngExtObjs[n - 1] != hdr) sl.youngExtObjs.push(hdr);
+			} else {
+				sl.youngExtOverflow = true;
+			}
+		}
 	}
 
 	public static function markSlabHasExt(p:Ptr) {
@@ -624,7 +654,7 @@ class Heap {
 		if (cs != null) {
 			var cb = cs.base.toI64();
 			if (!Mem.ult(rawI, cb) && Mem.ult(rawI, cb + (cs.cap : I64))) {
-				cs.hasExt = true;
+				recordSlabExt(cs, p);
 				return;
 			}
 		}
@@ -636,7 +666,7 @@ class Heap {
 			if (Mem.ult(rawI, sb)) {
 				hi = mid - 1;
 			} else if (Mem.ult(rawI, sb + (sl.cap : I64))) {
-				sl.hasExt = true;
+				recordSlabExt(sl, p);
 				return;
 			} else {
 				lo = mid + 1;
