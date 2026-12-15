@@ -121,8 +121,8 @@ class SsaOp {
 	public static inline var NEW_OBJ_H       = 80; // -> VAL (calls H_NEW_OBJ(Rt.objProto))
 	public static inline var NEW_ARR_H       = 81; // args = elemVals -> VAL (calls H_NEW_ARR)
 	public static inline var CALL_NEW_IC     = 82; // a = callee(VAL), b = newTarget(VAL), args = argVals, imm = cicIdx -> VAL
-	public static inline var LOAD_UPVAL      = 83; // imm = upvalIdx -> VAL
-	public static inline var STORE_UPVAL     = 84; // a = VAL, imm = upvalIdx
+	public static inline var LOAD_UPVAL      = 83; // imm = upvalIdx, a = fn(VAL) whose upval (-1: this frame's function) -> VAL
+	public static inline var STORE_UPVAL     = 84; // a = VAL, imm = upvalIdx, b = fn(VAL) whose upval (-1: this frame's function)
 	public static inline var UNARY_VAL_HELPER = 85; // a = VAL, imm = helperId (H_TYPEOF/H_TO_STR/H_TO_OBJ/H_THROW) -> VAL
 	public static inline var LOOSE_EQ_H      = 86; // a = VAL, b = VAL, imm = isEq(1/0) -> BOOL
 	public static inline var ARR_PUSH_FAST   = 87; // a = arr(VAL), b = val(VAL) -> I32 (inline push, cold H_ARR_PUSH)
@@ -557,7 +557,7 @@ class SsaBuilder {
 		// a generator or async function returns its iterator or promise, which its body does not
 		// make (the functions Tier 1 does not compile either)
 		if (p.funcKind != 0 || p.hasPriv) return false;
-		if (p.virtualArgs || p.closureVars.length > 0 || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
+		if (p.virtualArgs || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
 		if (p.insLen < 1 || p.insLen > 120 || p.numRegs > 96) return false;
 		return checkSupportedOps(p, false);
 	}
@@ -730,6 +730,7 @@ class SsaBuilder {
 		if (fn == null) return null;
 		// Slice 3: CFG-aware inlining -> Slice 4: Escape Analysis & SRA -> Slice 2: LICM/GVN/Guard/BCE -> Refine + DCE
 		SsaInline.run(fn);
+		resolveKnownUpvals(fn);
 		refineTypes(fn);
 		if (SsaSra.run(fn)) {
 			refineTypes(fn);
@@ -2453,6 +2454,33 @@ class SsaBuilder {
 		// 8. Refine Phi representations on raw SSA (for clean inlining & optimization)
 		refineTypes(fn);
 		return fn;
+	}
+
+	// An inlined closure's upvals through the CLOSURE_H that made it (always in the root frame, as an
+	// inlined callee makes no closure): its own cells, or the root function's upvals.
+	static function resolveKnownUpvals(fn:SsaFunc) {
+		for (bid in fn.rpo) for (ins in fn.blocks[bid].insts) {
+			if (ins.dead) continue;
+			var isLoad = ins.op == SsaOp.LOAD_UPVAL;
+			if (!isLoad && ins.op != SsaOp.STORE_UPVAL) continue;
+			var fv = isLoad ? ins.a : ins.b;
+			if (fv < 0 || fn.insts[fv].op != SsaOp.CLOSURE_H) continue;
+			var cl = fn.insts[fv];
+			// (code of another function, on a path where this closure is not the one called)
+			if (ins.icProto == null || ins.icProto.id != cl.imm) continue;
+			var cvs = Ir.protos[cl.imm].closureVars;
+			var cv = cvs[ins.imm];
+			if (cv.isLocal) {
+				var k = 0;
+				for (j in 0...ins.imm) if (cvs[j].isLocal) k++;
+				if (isLoad) { ins.op = SsaOp.LOAD_CELL; ins.a = cl.args[k]; }
+				else { ins.op = SsaOp.STORE_CELL; ins.b = ins.a; ins.a = cl.args[k]; }
+				ins.imm = 0;
+			} else {
+				if (isLoad) ins.a = -1 else ins.b = -1;
+				ins.imm = cv.varIdx;
+			}
+		}
 	}
 
 	static function logSkipNull(p:Proto, reason:String):SsaFunc {

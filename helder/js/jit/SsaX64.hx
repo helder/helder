@@ -3046,7 +3046,8 @@ class SsaX64 {
 				});
 
 			case SsaOp.LOAD_UPVAL:
-				a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
+				if (ins.a >= 0) untagPtr(Asm.RCX, getGpr(ins.a, Asm.RCX));
+				else a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_UPVALS));
 				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
 				var d = gdst(ins.id);
@@ -3076,7 +3077,8 @@ class SsaX64 {
 
 			case SsaOp.STORE_UPVAL:
 				var rv = getGpr(ins.a, Asm.RDX);
-				a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
+				if (ins.b >= 0) untagPtr(Asm.RCX, getGpr(ins.b, Asm.RCX));
+				else a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_UPVALS));
 				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
 				a.store(8, new M(Asm.RCX, 0), rv);

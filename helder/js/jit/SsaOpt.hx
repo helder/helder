@@ -1884,7 +1884,8 @@ class SsaOpt {
 						}
 					case SsaOp.GUARD_FN_PID:
 						var ai = fn.insts[ins.a];
-						if (ai.op == SsaOp.CONST_VAL && Val.isFn(ai.imm64) && Mem.getI32(Val.asPtr(ai.imm64), Val.FN_PROTO_ID) == ins.imm) {
+						if ((ai.op == SsaOp.CONST_VAL && Val.isFn(ai.imm64) && Mem.getI32(Val.asPtr(ai.imm64), Val.FN_PROTO_ID) == ins.imm)
+							|| (ai.op == SsaOp.CLOSURE_H && ai.imm == ins.imm)) {
 							ins.dead = true;
 							anyDead = true;
 							continue;
@@ -1938,7 +1939,7 @@ class SsaOpt {
 					case SsaOp.LOAD_GLOB:
 						key = "lg:" + globEp + ":" + ins.imm;
 					case SsaOp.LOAD_UPVAL:
-						key = "lu:" + upvalEp + ":" + ins.imm;
+						key = "lu:" + upvalEp + ":" + ins.imm + ":" + ins.a;
 					case SsaOp.LOAD_CELL:
 						key = "lc:" + upvalEp + ":" + ins.a;
 					case SsaOp.SELECT:
@@ -2006,7 +2007,7 @@ class SsaOpt {
 					case SsaOp.STORE_UPVAL:
 						escapeLocal(ins.a);
 						upvalEp = ++nextEpoch;
-						putScoped("lu:" + upvalEp + ":" + ins.imm, ins.a);
+						putScoped("lu:" + upvalEp + ":" + ins.imm + ":" + ins.b, ins.a);
 					case SsaOp.STORE_CELL:
 						escapeLocal(ins.b);
 						upvalEp = ++nextEpoch;

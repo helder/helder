@@ -2887,7 +2887,10 @@ class SsaA64 {
 
 			case SsaOp.LOAD_UPVAL:
 				var d = dstGpr(ins.id, 0);
-				ldr64(16, R_FN, Val.FN_UPVALS);
+				if (ins.a >= 0) {
+					a.logicI(0, true, 16, getGpr(ins.a, 16), -1, 0xFFFF); // Fn*
+					ldr64(16, 16, Val.FN_UPVALS);
+				} else ldr64(16, R_FN, Val.FN_UPVALS);
 				ldr64(16, 16, ins.imm * 8);
 				ldr64(d, 16, 0);
 				putGpr(ins.id, d);
@@ -2919,7 +2922,10 @@ class SsaA64 {
 
 			case SsaOp.STORE_UPVAL:
 				var rv = getGpr(ins.a, 0);
-				ldr64(16, R_FN, Val.FN_UPVALS);
+				if (ins.b >= 0) {
+					a.logicI(0, true, 16, getGpr(ins.b, 16), -1, 0xFFFF); // Fn*
+					ldr64(16, 16, Val.FN_UPVALS);
+				} else ldr64(16, R_FN, Val.FN_UPVALS);
 				ldr64(16, 16, ins.imm * 8);
 				str64(rv, 16, 0);
 				emitWb(16, ins.a);

@@ -74,6 +74,9 @@ class SsaInline {
 						var cic = ip.callIcs.add(ins.imm * Val.CIC_SIZE);
 						var isCtor = ins.op == SsaOp.CALL_NEW_IC;
 						var tpid = (!isCtor && ins.imm2 == 2) ? (Mem.getI32(cic, Val.CIC_SHAPE) - 1) : Mem.getI32(cic, Val.CIC_PID);
+						// a closure made in this function: its function is known, whatever the call site saw
+						var kc = isCtor ? ins.a : ins.b;
+						if (ins.imm2 != 2 && kc >= 0 && fn.insts[kc].op == SsaOp.CLOSURE_H) tpid = fn.insts[kc].imm;
 
 						if (tpid >= 0 && tpid < Ir.protos.length) {
 							var cp = Ir.protos[tpid];
@@ -154,7 +157,7 @@ class SsaInline {
 		} else if (cp.id == callerP.id) {
 			return false;
 		}
-		if (cp.closureVars.length > 0 || cp.deoptCount >= 9) return false;
+		if (cp.deoptCount >= 9) return false;
 		var lim = fn.p.insLen > 160 ? 55 : maxIns;
 		if (cp.insLen < 1 || cp.insLen > lim) return false;
 		var cap = (inLoop && cp.insLen <= 30) ? MAX_LOOP_LEAF_SSA : MAX_TOTAL_SSA;
@@ -297,6 +300,9 @@ class SsaInline {
 				if (ci.args != null) {
 					ni.args = [for (a in ci.args) mapVal(a)];
 				}
+				// the callee's own upvals: those of the function value called
+				if (ci.op == SsaOp.LOAD_UPVAL && ci.a < 0) ni.a = calleeVal;
+				if (ci.op == SsaOp.STORE_UPVAL && ci.b < 0) ni.b = calleeVal;
 			}
 
 			// Terminator
