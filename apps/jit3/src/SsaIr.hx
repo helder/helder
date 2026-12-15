@@ -204,6 +204,7 @@ class SsaInst {
 	public var deoptId:Int = -1;
 	public var args:Array<Int> = null; // for PHI and CALL_IC
 	public var sids:Array<Int> = null; // for GUARD_OBJ_SHAPES (sorted ascending shapeIds)
+	public var callSaves:Array<Int> = null; // packed (slot<<8)|(isFpr?0x80:0)|reg for caller-saved vals live across outer calls
 	public var dead:Bool = false;
 	// Inlining metadata (Slice 3)
 	public var callDstVreg:Int = -1;
@@ -2341,6 +2342,8 @@ class SsaRegAlloc {
 		var weight = [for (_ in 0...nv) 0];
 		var maxDepth = [for (_ in 0...nv) 0];
 		var callPositions:Array<Int> = [];
+		var callDepths:Array<Int> = [];
+		var callInsts:Array<SsaInst> = [];
 
 		// 0. Compute per-block loop depth from RPO back-edges for loop-weighted spill priority
 		var loopDepth = [for (_ in 0...fn.blocks.length) 0];
@@ -2412,7 +2415,11 @@ class SsaRegAlloc {
 					}
 					curD = d.parentDeoptId;
 				}
-				if (SsaOp.isCall(ins.op)) callPositions.push(p);
+				if (SsaOp.isCall(ins.op)) {
+					callPositions.push(p);
+					callDepths.push(d);
+					callInsts.push(ins);
+				}
 				pos += 2;
 			}
 			// Terminator uses
@@ -2472,17 +2479,19 @@ class SsaRegAlloc {
 			}
 		}
 
-		// 3. Identify intervals that cross a call site (must use callee-saved reg or spill!)
+		// 3. Identify intervals that cross a call site, and record max call loop-depth crossed!
 		var crossesCall = [for (_ in 0...nv) false];
+		var maxCallDepth = [for (_ in 0...nv) -1];
 		if (callPositions.length > 0) {
 			for (v in 0...nv) {
 				if (end[v] < start[v]) continue;
 				var s = start[v], e = end[v];
-				for (cp in callPositions) {
-					if (cp > s && cp < e) { crossesCall[v] = true; break; }
-					// Also if value is live at a call and used after it, OR if a guard/deopt after call uses it:
-					if (cp == s && fn.insts[v].op != SsaOp.CALL_IC && !SsaOp.isCall(fn.insts[v].op) && e > cp) {
-						crossesCall[v] = true; break;
+				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.isCall(fn.insts[v].op);
+				for (ci in 0...callPositions.length) {
+					var cp = callPositions[ci];
+					if ((cp > s && cp < e) || (cp == s && !isVCall && e > cp)) {
+						crossesCall[v] = true;
+						if (callDepths[ci] > maxCallDepth[v]) maxCallDepth[v] = callDepths[ci];
 					}
 				}
 			}
@@ -2522,11 +2531,14 @@ class SsaRegAlloc {
 				active = nextActive;
 
 				var chosen = -1;
+				var canUseCallerAroundOuterCall = crossesCall[v] && maxDepth[v] > maxCallDepth[v];
 				if (!crossesCall[v] && freeCaller.length > 0) {
 					chosen = freeCaller.pop();
 				} else if (freeCallee.length > 0) {
 					chosen = freeCallee.pop();
 					usedCallee.set(chosen, true);
+				} else if (canUseCallerAroundOuterCall && freeCaller.length > 0) {
+					chosen = freeCaller.pop();
 				}
 
 				if (chosen >= 0) {
@@ -2540,7 +2552,7 @@ class SsaRegAlloc {
 					for (i in 0...active.length) {
 						var av = active[i];
 						var r = fn.loc[av];
-						if (crossesCall[v] && callee.indexOf(r) < 0) continue;
+						if (crossesCall[v] && !canUseCallerAroundOuterCall && callee.indexOf(r) < 0) continue;
 						var ad = maxDepth[av];
 						if (ad < bestD || (ad == bestD && end[av] > bestEnd)) {
 							bestD = ad;
@@ -2565,6 +2577,31 @@ class SsaRegAlloc {
 
 		allocPool(false, calleeGprs, callerGprs, usedCalleeG);
 		allocPool(true, calleeFprs, callerFprs, usedCalleeF);
+
+		// 5. Attach spill/reload saves to outer calls crossed by caller-saved intervals!
+		if (callPositions.length > 0) {
+			for (v in 0...nv) {
+				if (!crossesCall[v]) continue;
+				var r = fn.loc[v];
+				if (r < 0) continue;
+				var isFpr = fn.insts[v].rep == SsaRep.F64;
+				var isCaller = isFpr ? callerFprs.indexOf(r) >= 0 : callerGprs.indexOf(r) >= 0;
+				if (!isCaller) continue;
+				var slot = fn.spillCount++;
+				var entry = (slot << 8) | (isFpr ? 0x80 : 0) | (r & 0x7F);
+				var s = start[v], e = end[v];
+				var isVCall = fn.insts[v].op == SsaOp.CALL_IC || SsaOp.isCall(fn.insts[v].op);
+				for (ci in 0...callPositions.length) {
+					var cp = callPositions[ci];
+					if ((cp > s && cp < e) || (cp == s && !isVCall && e > cp)) {
+						var cins = callInsts[ci];
+						if (cins.callSaves == null) cins.callSaves = [];
+						cins.callSaves.push(entry);
+					}
+				}
+			}
+		}
+
 		fn.usedCalleeGprs = [for (r in calleeGprs) if (usedCalleeG.exists(r)) r];
 		fn.usedCalleeFprs = [for (r in calleeFprs) if (usedCalleeF.exists(r)) r];
 	}

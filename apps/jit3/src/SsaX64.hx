@@ -309,7 +309,21 @@ class SsaX64 {
 			if (blkOffs != null) blkOffs[bid] = a.b.len;
 			wbObj0 = -1; wbObj1 = -1;
 			for (ins in b.insts) {
+				if (ins.callSaves != null) {
+					for (cs in ins.callSaves) {
+						var off = spillOff(-((cs >>> 8) + 1));
+						var r = cs & 0x7F;
+						if ((cs & 0x80) != 0) a.movsdMR(new M(Asm.RBP, off), r) else a.store(8, new M(Asm.RBP, off), r);
+					}
+				}
 				emitInst(ins);
+				if (ins.callSaves != null) {
+					for (cs in ins.callSaves) {
+						var off = spillOff(-((cs >>> 8) + 1));
+						var r = cs & 0x7F;
+						if ((cs & 0x80) != 0) a.movsdRM(r, new M(Asm.RBP, off)) else a.load(8, r, new M(Asm.RBP, off));
+					}
+				}
 				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H) {
 					wbObj0 = ins.id; wbObj1 = -1;
 				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
