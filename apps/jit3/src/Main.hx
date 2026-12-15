@@ -11,7 +11,7 @@ import helder.js.jit.JitX64;
 import helder.js.jit.SsaIr;
 import helder.js.eval.Parser;
 import helder.js.eval.Resolve;
-import helder.js.eval.jit.JitMem;
+import helder.js.jit.JitMem;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 

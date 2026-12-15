@@ -1,4 +1,4 @@
-package helder.js.eval.jit;
+package helder.js.wasm;
 
 // Strongly-typed ARM64 (AArch64) machine code assembler for the baseline JIT.
 // Every encoding validates operand bit-widths; any out-of-range operand sets

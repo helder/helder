@@ -7,10 +7,10 @@ import helder.js.wasm.WasmTypes.WasmModule;
 import hxmc.I64;
 
 #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
-import helder.js.eval.jit.Arm64;
-import helder.js.eval.jit.JitMem;
-import helder.js.eval.jit.JitMem.JitCall;
-import helder.js.eval.jit.X64;
+import helder.js.wasm.Arm64;
+import helder.js.jit.JitMem;
+import helder.js.jit.JitMem.JitCall;
+import helder.js.wasm.X64;
 import hxmc.unsafe.BytesPtr;
 import hxmc.unsafe.Ptr;
 

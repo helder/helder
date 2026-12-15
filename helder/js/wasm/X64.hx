@@ -1,4 +1,4 @@
-package helder.js.eval.jit;
+package helder.js.wasm;
 
 // Strongly-typed x86_64 machine-code assembler for the JS Baseline JIT.
 // Emits standard baseline x86_64 + SSE2 instructions (no AVX/FMA/SSE4.1 required),

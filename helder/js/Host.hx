@@ -7,7 +7,7 @@ import helder.js.Val;
 import helder.js.Vm;
 import helder.js.eval.Parser;
 import helder.js.eval.Resolve;
-import helder.js.eval.jit.JitMem;
+import helder.js.jit.JitMem;
 import helder.js.jit.JitA64;
 #if !helder_jit_arm64
 import helder.js.jit.JitX64;

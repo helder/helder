@@ -1,4 +1,4 @@
-package helder.js.eval.jit;
+package helder.js.eval;
 
 import haxe.ds.Vector;
 import helder.js.eval.Op as JsOp;

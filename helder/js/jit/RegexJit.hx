@@ -4,7 +4,7 @@ import helder.js.Val;
 import helder.js.Vm.JitCallNative;
 import haxe.ds.Vector;
 import helder.js.RegexMatcher;
-import helder.js.eval.jit.JitMem;
+import helder.js.jit.JitMem;
 import hxmc.I64;
 import hxmc.a64.Asm as A64;
 import hxmc.x64.Asm as X64;

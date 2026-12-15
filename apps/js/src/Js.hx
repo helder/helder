@@ -1,40 +1,30 @@
+import helder.js.Bridge;
 import helder.js.Builtins;
 import helder.js.Lib;
+import helder.js.PromiseRt;
 import helder.js.Promises;
 import helder.js.Seed;
 import helder.js.Values;
+import helder.js.Vm;
 import helder.js.eval.Eval;
 import helder.js.eval.Modules;
-import helder.js.eval.jit.Jit;
-import helder.js.eval.jit.JitTrace;
-import helder.js.eval.jit.MirJit;
-import helder.js.eval.jit.SlotsJit;
+import helder.js.jit.SsaIr;
 
 using StringTools;
 
-// helder-js: a script or a module run on helder's JS engine (helder.js.eval:
-// the interpreter, SlotsJit and MirJit), with the web's minimum common API
-// as its globals (WinterCG) and none of node's. Diagnostics go to stderr or
-// --trace-out, never to stdout, so a script's output compares with node's.
+// helder-js: a script or a module run on helder's JS engine (helder.js VM + Tier-1/Tier-2 JIT),
+// with the web's minimum common API as its globals (WinterCG) and none of node's.
 class Js {
 	static final USAGE = "usage: helder-js [options] <script.js | module.mjs> [args...]
 
-Tiers (as node's --max-opt and --jitless):
-  --max-tier=N          0 the interpreter alone, 1 up to SlotsJit (baseline), 2 up to MirJit (default)
-  --jitless             --max-tier=0
-  --no-slots-jit        no SlotsJit (nor MirJit, which SlotsJit enters)
-  --no-mir-jit          no MirJit
-  --no-osr              no on-stack replacement into compiled loops
-  --mir-sync            MirJit compiles on the main thread (as HELDER_MIR_ASYNC=0)
-  --mir-budget=N        bytecode words a loop function runs in SlotsJit before MirJit compiles it
+Tiers:
+  --max-tier=N          0 interpreter alone, 1 Tier-1 baseline JIT, 2 Tier-2 SSA JIT (default)
+  --jitless / --no-jit  --max-tier=0
 
-Diagnostics (JSON lines on stderr, or --trace-out):
-  --trace-tier          each function's tier changes: counts, bytecode size, compile time by phase
-  --trace-deopt         each bailout out of compiled code: function, pc, op, reason
-  --print-code=NAME     the bytecode, MIR before and after Opt and the machine code of functions named NAME (* any)
-  --print-ic=NAME       the inline caches' feedback of functions named NAME (* any), when the script ends
-  --jit-stats           a summary when the script ends (one JSON line)
-  --trace-out=FILE      write the diagnostics to FILE
+Diagnostics:
+  --trace-deopt         log bailouts out of compiled code
+  --dump-ssa[=NAME]     dump Tier-2 SSA IR for functions matching NAME
+  --print-opt-code[=N]  dump compiled machine code hex for functions matching N
   --module / --script   run the file as a module or a classic script (default: .mjs a module, else a script
                         unless it has a top-level import or export)
 ";
@@ -66,33 +56,16 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 					var n = Std.parseInt(value ?? "");
 					if (n == null || n < 0) fail("--max-tier: 0, 1 or 2");
 					maxTier = n > 2 ? 2 : n;
-				case "--jitless":
+				case "--jitless" | "--no-jit":
 					maxTier = 0;
-				case "--no-slots-jit":
-					SlotsJit.enabled = false;
-				case "--no-mir-jit":
-					MirJit.enabled = false;
-				case "--no-osr":
-					Jit.osrThreshold = 1 << 30;
-				case "--mir-sync":
-					MirJit.async = false;
-				case "--mir-budget":
-					var n = Std.parseInt(value ?? "");
-					if (n == null || n < 1) fail("--mir-budget: bytecode words a loop function runs before MirJit");
-					SlotsJit.mirLoopBudget = n;
-				case "--trace-tier":
-					JitTrace.tier = true;
 				case "--trace-deopt":
-					JitTrace.deopt = true;
-				case "--print-code":
-					JitTrace.printCode = value ?? "*";
-				case "--print-ic":
-					JitTrace.printIc = value ?? "*";
-				case "--jit-stats":
-					JitTrace.stats = true;
-				case "--trace-out":
-					if (value == null) fail("--trace-out=FILE");
-					JitTrace.open(value);
+					SsaBuilder.traceDeopt = true;
+				case "--dump-ssa":
+					SsaBuilder.dumpSsa = true;
+					SsaBuilder.ssaFilter = value ?? "*";
+				case "--print-opt-code":
+					SsaBuilder.printCode = true;
+					SsaBuilder.codeFilter = value ?? "*";
 				case "--module":
 					kind = "module";
 				case "--script":
@@ -103,15 +76,15 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 		}
 		if (file == null) fail(USAGE);
 		if (Sys.getEnv("JIT") == "0") maxTier = 0;
-		if (maxTier < 2) MirJit.enabled = false;
-		if (maxTier < 1) Jit.enabled = false;
-		JitTrace.start();
 
 		// (as node has them: the built-ins writable, a polyfill may patch them)
 		Builtins.freezeBuiltins = false;
 		// (performance.now as node's: a script here is the user's own, not a page's)
 		helder.js.WebGlobals.clockSteps = 0;
 		WinterGlobals.install();
+		Bridge.boot(null, maxTier >= 1);
+		if (maxTier < 2) SsaBuilder.enabled = false;
+		Bridge.syncDomGlobals(null);
 
 		var path = sys.FileSystem.absolutePath(file);
 		if (!sys.FileSystem.exists(path) || sys.FileSystem.isDirectory(path)) fail("helder-js: cannot read " + file, 1);
@@ -121,20 +94,18 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 		var code = 0;
 		try {
 			if (kind == "module") runModule(path, src) else runScript(path, src);
+			if (PromiseRt.loop != null) PromiseRt.loop.drainStandaloneTimers();
 			Promises.runEventLoop();
 		} catch (e:Dynamic) {
 			uncaught(e);
 			code = 1;
 		}
-		JitTrace.finish();
 		Sys.stdout().flush();
 		Sys.exit(code);
 	}
 
 	static function runScript(path:String, src:String) {
-		var fn = Eval.compile(src, helder.js.eval.Parser.SCRIPT, path);
-		JitTrace.root(fn.code.code);
-		helder.js.eval.Run.call(fn, fn.code, helder.js.eval.Run.currentGlobal(), [], Lib.undef());
+		Eval.script(src, path);
 	}
 
 	static function runModule(path:String, src:String) {
@@ -144,7 +115,6 @@ Diagnostics (JSON lines on stderr, or --trace-out):
 			return sys.FileSystem.exists(p) && !sys.FileSystem.isDirectory(p) ? sys.io.File.getContent(p) : null;
 		};
 		var m = Modules.compile(url, src, false);
-		JitTrace.root(m.code);
 		Modules.requests(m);
 		Modules.link(m);
 		var rejected:Dynamic = null, failed = false;

@@ -70,7 +70,7 @@ class Interp {
 		Builtins.freezeBuiltins = false;
 		// (JIT=0: the interpreter alone)
 		#if (!hxmc.target || hxmc.target == "macos-arm64")
-		if (Sys.getEnv("JIT") == "0") helder.js.eval.jit.Jit.enabled = false;
+		if (Sys.getEnv("JIT") == "0") helder.js.Vm.jitEnabled = false;
 		#end
 		Seed.libInit();
 		Seed.libInstallAll();

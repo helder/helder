@@ -7,7 +7,7 @@ import helder.js.Val;
 import helder.js.jit.JitA64;
 import helder.js.jit.SsaIr;
 import helder.js.jit.SsaOpt;
-import helder.js.eval.jit.JitMem;
+import helder.js.jit.JitMem;
 import hxmc.I64;
 import hxmc.x64.Asm;
 import hxmc.x64.Asm.CC;

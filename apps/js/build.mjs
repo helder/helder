@@ -61,22 +61,19 @@ export function build({
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources))
     return exe
   fs.mkdirSync(path.dirname(base), {recursive: true})
+  const archDef = process.arch === 'arm64' ? 'helder_jit_arm64' : 'helder_jit_x64'
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,
     '-cp', path.join(HERE, 'src'),
-    ...(mir ? [
-      '-cp', path.join(hxmc, 'hxmc/src'),
-      '-cp', path.join(hxmc, 'haxe/src'),
-      '-D', 'helder.mir_jit'
-    ] : []),
+    ...(mir ? ['-cp', path.join(hxmc, 'hxmc/src'), '-cp', path.join(hxmc, 'haxe/src')] : []),
     '-main', 'Js',
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
-    // (op names for --print-code and --trace-deopt; the tiers' trace hooks)
+    '-D', 'helder_new_vm',
+    '-D', archDef,
     '-D', 'helder_eval_dump',
-    '-D', 'helder.jit_trace',
     '-D', `helder.os=${os}`,
     ...(os == 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
     ...defines.flatMap(d => ['-D', d]),

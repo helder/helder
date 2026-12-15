@@ -10,7 +10,7 @@ import helder.js.Vm;
 import helder.js.jit.SsaA64;
 #end
 import helder.js.jit.SsaIr;
-import helder.js.eval.jit.JitMem;
+import helder.js.jit.JitMem;
 import hxmc.I64;
 import hxmc.a64.Asm;
 import hxmc.unsafe.Callback;

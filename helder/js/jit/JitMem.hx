@@ -1,4 +1,4 @@
-package helder.js.eval.jit;
+package helder.js.jit;
 
 #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 import hxmc.I64;

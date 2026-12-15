@@ -2,7 +2,7 @@ package helder.js.eval;
 
 import haxe.ds.Vector;
 import helder.js.eval.Op as JsOp;
-import helder.js.eval.jit.Liveness;
+import helder.js.eval.Liveness;
 
 // A large function's locals in fewer slots: two that are never live at once
 // share one, as a register allocator's do (a bundle's 140 `var`s of a switch's
