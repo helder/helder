@@ -609,11 +609,10 @@ class Vm {
 
 				case IrOp.SET_PROTO:
 					var o = Mem.getI64(regs, a * 8), pr = Mem.getI64(regs, b * 8);
-					if (Val.isObj(o)) {
-						if (Val.isObj(pr)) Heap.markProto(pr);
-						Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr);
-						Heap.writeBarrierVal(Val.asPtr(o), pr);
-						Heap.bumpEpoch();
+					var sr = Rt.setPrototypeOf(o, pr, false);
+					if (sr == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
 					}
 
 				case IrOp.TO_OBJ:

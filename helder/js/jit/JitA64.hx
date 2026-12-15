@@ -800,11 +800,7 @@ class JitA64 {
 		return r;
 	}
 	@:hxmc.callback @:hxmc.fast static function hSetProto(o:I64, pr:I64):Void {
-		if (Val.isObj(o)) {
-			if (Val.isObj(pr)) Heap.markProto(pr);
-			Mem.setI64(Val.asPtr(o), Val.OBJ_PROTO, pr);
-			Heap.bumpEpoch();
-		}
+		Rt.setPrototypeOf(o, pr, false);
 	}
 	@:hxmc.callback @:hxmc.fast static function hCharAt(sVal:I64, idxVal:I64):I64 {
 		var s = Rt.toStrPtr(sVal);

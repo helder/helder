@@ -85,6 +85,7 @@ class Rt {
 	public static var sFunction:Ptr = Ptr.nil();
 	public static var sSymbol:Ptr = Ptr.nil();
 	public static var sDescription:Ptr = Ptr.nil();
+	public static var sProto:Ptr = Ptr.nil();
 	public static var sPush:Ptr = Ptr.nil();
 	public static var sPop:Ptr = Ptr.nil();
 	public static var sCharCodeAt:Ptr = Ptr.nil();
@@ -271,6 +272,7 @@ class Rt {
 	public static inline var B_OBJ_ISFROZEN   = 153;
 	public static inline var B_OBJ_ISSEALED   = 154;
 	public static inline var B_OBJ_ISEXT      = 155;
+	public static inline var B_OBJ_SETPROTO   = 156;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -674,7 +676,7 @@ class Rt {
 		markPtr(sToString); markPtr(sValueOf); markPtr(sUndefined); markPtr(sNull);
 		markPtr(sTrue); markPtr(sFalse); markPtr(sNaN); markPtr(sInf); markPtr(sNegInf);
 		markPtr(sZero); markPtr(sNumber); markPtr(sString); markPtr(sBoolean);
-		markPtr(sObject); markPtr(sFunction); markPtr(sSymbol); markPtr(sDescription);
+		markPtr(sObject); markPtr(sFunction); markPtr(sSymbol); markPtr(sDescription); markPtr(sProto);
 		markPtr(sPush); markPtr(sPop);
 		markPtr(sCharCodeAt); markPtr(sCharAt); markPtr(sIsArray); markPtr(sSubstring); markPtr(sImul); markPtr(sToJSON);
 		if (!smallIntStrs.isNull()) {
@@ -736,6 +738,7 @@ class Rt {
 		sFunction    = Heap.internHx("function");
 		sSymbol      = Heap.internHx("symbol");
 		sDescription = Heap.internHx("description");
+		sProto       = Heap.internHx("__proto__");
 		sPush        = Heap.internHx("push");
 		sPop         = Heap.internHx("pop");
 		sCharCodeAt  = Heap.internHx("charCodeAt");
@@ -909,6 +912,7 @@ class Rt {
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("create"), makeNativeFn(B_OBJ_CREATE, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("hasOwn"), makeNativeFn(B_OBJ_HASOWN, 2));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getPrototypeOf"), makeNativeFn(B_OBJ_GETPROTO, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("setPrototypeOf"), makeNativeFn(B_OBJ_SETPROTO, 2));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperty"), makeNativeFn(B_OBJ_DEFPROP, 3));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperties"), makeNativeFn(B_OBJ_DEFPROPS, 2));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptor"), makeNativeFn(B_OBJ_GETDESC, 2));
@@ -922,6 +926,13 @@ class Rt {
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isExtensible"), makeNativeFn(B_OBJ_ISEXT, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertySymbols"), makeNativeFn(B_OBJ_GETOWNSYMS, 1));
 		Ir.setGlobal("Object", objCtor);
+
+		// Global Function
+		var fnCtor = makeNativeFn(B_OBJ_CTOR, 1);
+		fnSetProp(Val.asPtr(fnCtor), sPrototype, fnProto);
+		objSetOwn(Val.asPtr(fnProto), sConstructor, fnCtor);
+		markNonEnum(fnProto, sConstructor);
+		Ir.setGlobal("Function", fnCtor);
 
 		// Global Symbol & well-known symbols
 		defM(symProto, "toString", B_SYM_TOSTRING, 0);
@@ -1164,6 +1175,86 @@ class Rt {
 		Heap.bumpEpoch();
 	}
 
+	public static function getPrototypeOf(a:I64):I64 {
+		if (Val.isObj(a)) return Mem.getI64(Val.asPtr(a), Val.OBJ_PROTO);
+		if (Val.isArr(a)) return Mem.getI64(Val.asPtr(a), Val.ARR_PROTO);
+		if (Val.isFn(a)) {
+			var fp = Mem.getI64(Val.asPtr(a), Val.FN_PROTO);
+			return (Val.isObj(fp) || Val.isFn(fp)) ? fp : fnProto;
+		}
+		if (Val.isStr(a)) return strProto;
+		if (Val.isNum(a)) return numProto;
+		if (Val.isSym(a)) return symProto;
+		if (Val.isBool(a)) return objProto;
+		return Val.NULL();
+	}
+
+	static function inheritsObjProto(v:I64):Bool {
+		var cur = v;
+		var lim = 0;
+		while (lim++ < 256) {
+			if (cur == objProto) return true;
+			if (Val.isObj(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
+			else if (Val.isArr(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.ARR_PROTO);
+			else if (Val.isFn(cur)) {
+				var fp = Mem.getI64(Val.asPtr(cur), Val.FN_PROTO);
+				cur = (Val.isObj(fp) || Val.isFn(fp)) ? fp : fnProto;
+			} else return cur != Val.NULL() && cur != Val.UNDEF();
+		}
+		return false;
+	}
+
+	public static function setPrototypeOf(objVal:I64, protoVal:I64, throwOnInvalid:Bool):I64 {
+		if (objVal == Val.UNDEF() || objVal == Val.NULL()) {
+			return throwError("TypeError", "Object.setPrototypeOf called on null or undefined");
+		}
+		if (protoVal != Val.NULL() && !Val.isObj(protoVal) && !Val.isArr(protoVal) && !Val.isFn(protoVal)) {
+			if (throwOnInvalid) return throwError("TypeError", "Object prototype may only be an Object or null");
+			return objVal;
+		}
+		if (!Val.isObj(objVal) && !Val.isArr(objVal) && !Val.isFn(objVal)) return objVal;
+		var curProto = getPrototypeOf(objVal);
+		if (curProto == protoVal) return objVal;
+		// Cycle check
+		var walk = protoVal;
+		var lim = 0;
+		while (walk != Val.NULL() && walk != Val.UNDEF() && lim++ < 512) {
+			if (walk == objVal) return throwError("TypeError", "Cyclic __proto__ value");
+			if (Val.isObj(walk)) walk = Mem.getI64(Val.asPtr(walk), Val.OBJ_PROTO);
+			else if (Val.isArr(walk)) walk = Mem.getI64(Val.asPtr(walk), Val.ARR_PROTO);
+			else if (Val.isFn(walk)) {
+				var fp = Mem.getI64(Val.asPtr(walk), Val.FN_PROTO);
+				walk = (Val.isObj(fp) || Val.isFn(fp)) ? fp : fnProto;
+			} else break;
+		}
+		if (Val.isObj(objVal)) {
+			var o = Val.asPtr(objVal);
+			if ((getObjFlags(o) & 1) != 0) {
+				if (throwOnInvalid) return throwError("TypeError", "Cannot set prototype of non-extensible object");
+				return objVal;
+			}
+			if (Val.isObj(protoVal)) Heap.markProto(protoVal);
+			if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
+			Mem.setI64(o, Val.OBJ_PROTO, protoVal);
+			Heap.writeBarrierVal(o, protoVal);
+			Heap.bumpEpoch();
+		} else if (Val.isArr(objVal)) {
+			var a = Val.asPtr(objVal);
+			if (Val.isObj(protoVal)) Heap.markProto(protoVal);
+			Mem.setI64(a, Val.ARR_PROTO, protoVal);
+			Heap.writeBarrierVal(a, protoVal);
+			Mem.setI32(a, Val.ARR_FLAGS, 1);
+			Heap.bumpEpoch();
+		} else if (Val.isFn(objVal)) {
+			var f = Val.asPtr(objVal);
+			if (Val.isObj(protoVal)) Heap.markProto(protoVal);
+			Mem.setI64(f, Val.FN_PROTO, protoVal);
+			Heap.writeBarrierVal(f, protoVal);
+			Heap.bumpEpoch();
+		}
+		return objVal;
+	}
+
 	public static function getProp(v:I64, key:Ptr):I64 {
 		return getPropWithRecv(v, v, key);
 	}
@@ -1181,6 +1272,7 @@ class Rt {
 				}
 				var r = objGetOwn(cur, key);
 				if (r != Val.HOLE()) return r;
+				if (key == sProto && Val.ofObj(cur) == objProto) return getPrototypeOf(recv);
 				if ((Mem.getU16(cur, -2) & RegExpRt.OBJ_FLAG_REGEXP) != 0) {
 					var rr = RegExpRt.getBuiltinProp(cur, key);
 					if (rr != Val.HOLE()) return rr;
@@ -1244,6 +1336,13 @@ class Rt {
 	}
 
 	public static function setProp(v:I64, key:Ptr, val:I64):I64 {
+		if (key == sProto && (Val.isObj(v) || Val.isArr(v) || Val.isFn(v))) {
+			var hasOwnP = Val.isObj(v) && objGetOwn(Val.asPtr(v), key) != Val.HOLE();
+			if (!hasOwnP && inheritsObjProto(v)) {
+				var r = setPrototypeOf(v, val, false);
+				return r == Val.EXC() ? Val.EXC() : val;
+			}
+		}
 		var t = Val.tagOf(v);
 		if (t == Val.T_OBJ) {
 			var o = Val.asPtr(v);
@@ -1434,6 +1533,7 @@ class Rt {
 	@:noInline
 	public static function getPropICSlow(v:I64, ic:Ptr):I64 {
 		var key = Mem.getPtr(ic, Val.PIC_NAME);
+		if (key == sProto) return getProp(v, key);
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
@@ -1710,6 +1810,7 @@ class Rt {
 	@:noInline
 	public static function setPropICSlow(v:I64, ic:Ptr, val:I64):I64 {
 		var key = Mem.getPtr(ic, Val.PIC_NAME);
+		if (key == sProto) return setProp(v, key, val);
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
@@ -4396,10 +4497,10 @@ class Rt {
 				return Val.ofObj(Heap.newObj(objProto));
 			case B_OBJ_GETPROTO:
 				var a = argAt(args, argc, 0);
-				if (Val.isObj(a)) return Mem.getI64(Val.asPtr(a), Val.OBJ_PROTO);
-				if (Val.isArr(a)) return Mem.getI64(Val.asPtr(a), Val.ARR_PROTO);
-				if (Val.isSym(a)) return symProto;
-				return Val.NULL();
+				if (a == Val.UNDEF() || a == Val.NULL()) return throwError("TypeError", "Cannot convert undefined or null to object");
+				return getPrototypeOf(a);
+			case B_OBJ_SETPROTO:
+				return setPrototypeOf(argAt(args, argc, 0), argAt(args, argc, 1), true);
 			case B_OBJ_DEFPROP:
 				var o = argAt(args, argc, 0);
 				if (!Val.isObj(o) && !Val.isArr(o) && !Val.isFn(o)) return throwError("TypeError", "Object.defineProperty called on non-object");
