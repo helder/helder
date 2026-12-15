@@ -152,6 +152,7 @@ class SsaOp {
 	public static inline var GUARD_FN_PROPS_SHAPE = 119; // a = fn(VAL), imm = propsShapeId, deoptId -> PTR(Obj*)
 	public static inline var LOAD_FN_PROTO        = 120; // a = fn(VAL), deoptId -> VAL(ctorProto)
 	public static inline var STR_ADD_INT          = 121; // a = str(VAL), b = int(I32), imm = 0(str+int)|1(int+str) -> VAL
+	public static inline var STR_ADD_STR          = 122; // a = str(VAL), b = str(VAL) -> VAL (pure, preserves caller regs)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;

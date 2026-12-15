@@ -95,7 +95,7 @@ class SsaOpt {
 		if (loops.length > 0) {
 			unboxLoopPhis(fn, loops);
 		}
-		specializeStrAddInt(fn);
+		specializeStrAdd(fn);
 
 		// 2. LICM (innermost loops first)
 		if (loops.length > 0) {
@@ -138,28 +138,69 @@ class SsaOpt {
 		elideRedundantHoleChecks(fn);
 	}
 
-	static function specializeStrAddInt(fn:SsaFunc) {
-		function isStr(vid:Int):Bool {
-			if (vid < 0) return false;
-			var vi = fn.insts[vid];
-			return (vi.op == SsaOp.CONST_VAL && Val.isStr(vi.imm64))
-				|| vi.op == SsaOp.STR_ADD_INT || vi.op == SsaOp.STR_ADD3 || vi.op == SsaOp.STR_CHARAT || vi.op == SsaOp.STR_FROM_CC
+	static function specializeStrAdd(fn:SsaFunc) {
+		var n = fn.insts.length;
+		var knownStr = [for (_ in 0...n) false];
+		for (i in 0...n) {
+			var vi = fn.insts[i];
+			if (vi.dead) continue;
+			if ((vi.op == SsaOp.CONST_VAL && Val.isStr(vi.imm64))
+				|| vi.op == SsaOp.STR_ADD_INT || vi.op == SsaOp.STR_ADD_STR || vi.op == SsaOp.STR_ADD3
+				|| vi.op == SsaOp.STR_CHARAT || vi.op == SsaOp.STR_FROM_CC
 				|| (vi.op == SsaOp.BIN_VAL_HELPER && vi.imm == JitA64.H_STR_ADD)
-				|| (vi.op == SsaOp.UNARY_VAL_HELPER && vi.imm == JitA64.H_TO_STR);
+				|| (vi.op == SsaOp.UNARY_VAL_HELPER && vi.imm == JitA64.H_TO_STR)) {
+				knownStr[i] = true;
+			}
+		}
+		// Fixed-point propagation through PHIs, SELECTs, and H_ADD with at least one known-string operand
+		var changed = true;
+		while (changed) {
+			changed = false;
+			for (bid in fn.rpo) {
+				var blk = fn.blocks[bid];
+				for (phi in blk.phis) {
+					if (phi.dead || knownStr[phi.id] || phi.args == null || phi.args.length == 0) continue;
+					var allStr = true;
+					for (a in phi.args) {
+						if (a == phi.id) continue;
+						if (a < 0 || !knownStr[a]) { allStr = false; break; }
+					}
+					if (allStr) { knownStr[phi.id] = true; changed = true; }
+				}
+				for (ins in blk.insts) {
+					if (ins.dead || knownStr[ins.id]) continue;
+					if (ins.op == SsaOp.SELECT) {
+						if (ins.b >= 0 && ins.c >= 0 && knownStr[ins.b] && knownStr[ins.c]) {
+							knownStr[ins.id] = true; changed = true;
+						}
+					} else if (ins.op == SsaOp.BIN_VAL_HELPER && (ins.imm == JitA64.H_ADD || ins.imm == JitA64.H_STR_ADD)) {
+						if ((ins.a >= 0 && knownStr[ins.a]) || (ins.b >= 0 && knownStr[ins.b])) {
+							knownStr[ins.id] = true; changed = true;
+						}
+					}
+				}
+			}
 		}
 		for (bid in fn.rpo) {
 			for (ins in fn.blocks[bid].insts) {
-				if (ins.dead || ins.op != SsaOp.BIN_VAL_HELPER || ins.imm != JitA64.H_STR_ADD) continue;
-				if (isStr(ins.a) && ins.b >= 0 && fn.insts[ins.b].op == SsaOp.BOX_I32) {
+				if (ins.dead || ins.op != SsaOp.BIN_VAL_HELPER || (ins.imm != JitA64.H_STR_ADD && ins.imm != JitA64.H_ADD)) continue;
+				var aStr = ins.a >= 0 && knownStr[ins.a];
+				var bStr = ins.b >= 0 && knownStr[ins.b];
+				if (aStr && bStr) {
+					ins.op = SsaOp.STR_ADD_STR;
+					ins.imm = 0;
+				} else if (aStr && ins.b >= 0 && fn.insts[ins.b].op == SsaOp.BOX_I32) {
 					ins.op = SsaOp.STR_ADD_INT;
 					ins.b = fn.insts[ins.b].a;
 					ins.imm = 0;
-				} else if (isStr(ins.b) && ins.a >= 0 && fn.insts[ins.a].op == SsaOp.BOX_I32) {
+				} else if (bStr && ins.a >= 0 && fn.insts[ins.a].op == SsaOp.BOX_I32) {
 					ins.op = SsaOp.STR_ADD_INT;
 					var s = ins.b;
 					ins.b = fn.insts[ins.a].a;
 					ins.a = s;
 					ins.imm = 1;
+				} else if (aStr || bStr) {
+					ins.imm = JitA64.H_STR_ADD;
 				}
 			}
 		}
@@ -1242,6 +1283,8 @@ class SsaOpt {
 						key = "fcc:" + ins.a;
 					case SsaOp.STR_ADD_INT:
 						key = "sai:" + ins.imm + ":" + ins.a + ":" + ins.b;
+					case SsaOp.STR_ADD_STR:
+						key = "sas:" + ins.a + ":" + ins.b;
 					case SsaOp.ADD_I32_OVF | SsaOp.MUL_I32_OVF | SsaOp.ADD_I32 | SsaOp.MUL_I32
 						| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
 						var x = ins.a <= ins.b ? ins.a : ins.b;

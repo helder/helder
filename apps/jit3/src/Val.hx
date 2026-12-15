@@ -1179,12 +1179,22 @@ class Heap {
 			var dst = s.add(Val.STR_DATA);
 			var pa = a.add(Val.STR_DATA);
 			var pb = b.add(Val.STR_DATA);
-			var i = 0;
-			while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(pa, i)); i += 8; }
-			while (i < la) { Mem.setI8(dst, i, Mem.getU8(pa, i)); i++; }
-			var j = 0;
-			while (j + 8 <= lb) { Mem.setI64(dst, la + j, Mem.getI64(pb, j)); j += 8; }
-			while (j < lb) { Mem.setI8(dst, la + j, Mem.getU8(pb, j)); j++; }
+			if (la >= 32) {
+				LibC.memcpy(dst, pa, (la : I64));
+			} else {
+				var i = 0;
+				while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(pa, i)); i += 8; }
+				while (i < la) { Mem.setI8(dst, i, Mem.getU8(pa, i)); i++; }
+			}
+			if (lb == 1) {
+				Mem.setI8(dst, la, Mem.getU8(pb, 0));
+			} else if (lb >= 32) {
+				LibC.memcpy(dst.add(la), pb, (lb : I64));
+			} else {
+				var j = 0;
+				while (j + 8 <= lb) { Mem.setI64(dst, la + j, Mem.getI64(pb, j)); j += 8; }
+				while (j < lb) { Mem.setI8(dst, la + j, Mem.getU8(pb, j)); j++; }
+			}
 			return s;
 		}
 		var s = allocStrU16(n);

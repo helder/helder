@@ -182,7 +182,8 @@ class JitA64 {
 	public static inline var H_STR_MATCH           = 81;
 	public static inline var H_ARR_GROW            = 82;
 	public static inline var H_STR_ADD_INT         = 83;
-	public static inline var H_TOTAL               = 84;
+	public static inline var H_STR_ADD_STR         = 84;
+	public static inline var H_TOTAL               = 85;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -290,6 +291,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_STR_MATCH * 8, Callback.addr(hStrMatch));
 		Mem.setPtr(helpersTable, H_ARR_GROW * 8, Callback.addr(hArrGrow));
 		Mem.setPtr(helpersTable, H_STR_ADD_INT * 8, Callback.addr(hStrAddInt));
+		Mem.setPtr(helpersTable, H_STR_ADD_STR * 8, Callback.addr(hStrAddStr));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -683,6 +685,9 @@ class JitA64 {
 	}
 	@:hxmc.callback @:hxmc.fast static function hStrAddInt(s:I64, n:Int, rev:Int):I64 {
 		return Val.ofStr(rev == 0 ? Heap.concatStrInt(Val.asPtr(s), n) : Heap.concatIntStr(n, Val.asPtr(s)));
+	}
+	@:hxmc.callback @:hxmc.fast static function hStrAddStr(a:I64, b:I64):I64 {
+		return Val.ofStr(Heap.concatStr(Val.asPtr(a), Val.asPtr(b)));
 	}
 	@:hxmc.callback @:hxmc.fast static function hToStr(v:I64):I64 {
 		if (Val.isStr(v)) return v;

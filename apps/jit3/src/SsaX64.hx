@@ -2202,6 +2202,21 @@ class SsaX64 {
 				restoreCallerRegs(saved);
 				putGpr(ins.id, Asm.RAX);
 
+			case SsaOp.STR_ADD_STR:
+				var saved = saveCallerRegs();
+				getGprIn(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				if (win) {
+					a.movRR(8, Asm.RDX, Asm.RCX);
+					a.movRR(8, Asm.RCX, Asm.RAX);
+				} else {
+					a.movRR(8, Asm.RDI, Asm.RAX);
+					a.movRR(8, Asm.RSI, Asm.RCX);
+				}
+				callHelper(JitA64.H_STR_ADD_STR);
+				restoreCallerRegs(saved);
+				putGpr(ins.id, Asm.RAX);
+
 			case SsaOp.BIN_VAL_HELPER:
 				getGprIn(ins.a, Asm.RAX);
 				getGprIn(ins.b, Asm.RCX);

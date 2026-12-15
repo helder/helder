@@ -1009,6 +1009,8 @@ class Gc {
 		var liveExt:I64 = (0 : I64);
 		var promoted:I64 = (0 : I64);
 		var reclaimed:I64 = (0 : I64);
+		var limFree = (Heap.slabs.length * 3) >>> 2;
+		var maxFreeSlabs = limFree > 24 ? (limFree < 192 ? limFree : 192) : 24;
 
 		for (slab in Heap.slabs) {
 			if (minor && !slab.dirty) {
@@ -1026,7 +1028,7 @@ class Gc {
 				}
 				if (!slab.hasOld) {
 					reclaimed += (slab.used.toI64() - slab.base.toI64());
-					if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
+					if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
 						slab.used = slab.base;
 						slab.dirty = true;
 						slab.bmValid = false;
@@ -1165,7 +1167,7 @@ class Gc {
 					}
 				}
 				reclaimed += (slab.used.toI64() - slab.base.toI64());
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
+				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
 					slab.used = slab.base;
 					slab.dirty = true;
 					slab.bmValid = false;
@@ -1209,6 +1211,7 @@ class Gc {
 			var oldHasExt = slab.hasExt;
 			var slabLive = isPartial ? 1 : 0;
 			var slabHasExt = false;
+			var slabHadDead = false;
 
 			// Single linear pass: finalize dead objects, clear their bitmap bits in-place,
 			// promote surviving young objects to OLD (2), and coalesce contiguous free runs!
@@ -1275,9 +1278,13 @@ class Gc {
 					slabLive++;
 				} else {
 					if (kind != Val.GC_FREE) {
-						if (bmValid) {
-							var off = (cur.toI64() - baseI).toInt();
-							clearBit(bm, off >>> 3);
+						if (minor) {
+							if (bmValid) {
+								var off = (cur.toI64() - baseI).toInt();
+								clearBit(bm, off >>> 3);
+							}
+						} else {
+							slabHadDead = true;
 						}
 						if (oldHasExt) {
 							if (kind == Val.GC_OBJ) {
@@ -1300,7 +1307,7 @@ class Gc {
 
 			if (slabLive == 0) {
 				// Entire slab is dead! Reclaim immediately!
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
+				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
 					slab.used = slab.base;
 					slab.dirty = true;
 					slab.bmValid = false;
@@ -1344,7 +1351,10 @@ class Gc {
 				slab.youngExtObjs.resize(0);
 				slab.youngExtOverflow = false;
 				slab.hasOld = true;
-				if (!minor) slab.hasExt = slabHasExt;
+				if (!minor) {
+					slab.hasExt = slabHasExt;
+					if (slabHadDead) slab.bmValid = false;
+				}
 				keepSlabs.push(slab);
 				for (k in 0...sweepSpanStarts.length) {
 					Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
