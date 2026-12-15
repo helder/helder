@@ -970,10 +970,13 @@ class Gc {
 					Heap.onSweepDeadObj(p);
 				}
 			case Val.GC_ARR:
+				if (ProxyRt.hasWeak && (Mem.getU16(hdr, 6) & 1) != 0) ProxyRt.onSweepDeadKey(p);
 				if ((Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
 					var d = Mem.getPtr(p, Val.ARR_DATA);
 					if (!d.isNull() && d != p.add(Val.ARR_INLINE)) Heap.rawFree(d);
 				}
+			case Val.GC_FN:
+				if (ProxyRt.hasWeak && (Mem.getU16(hdr, 6) & 1) != 0) ProxyRt.onSweepDeadKey(p);
 			case Val.GC_DICT:
 				var e = Mem.getPtr(p, Val.DICT_ENTRIES);
 				if (!e.isNull()) Heap.rawFree(e);
@@ -1506,6 +1509,11 @@ class Gc {
 		traceExactRoots();
 		scanCStack(curSp);
 		drainMarkStack();
+		if (ProxyRt.hasWeak) {
+			while (ProxyRt.markWeakValues(markVal, isMinor)) {
+				drainMarkStack();
+			}
+		}
 		var t1 = haxe.Timer.stamp();
 		Heap.sweepInternTab(isMinor);
 		var t2 = haxe.Timer.stamp();

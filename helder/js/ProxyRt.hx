@@ -12,6 +12,15 @@ class ProxyRt {
 	public static var hasAnyProxy:Bool = false;
 	public static var symProxyState:Ptr = Ptr.nil();
 
+	// WeakMap & WeakSet (ephemeron-safe, O(1) lookup, O(1) sweep cleanup, zero overhead when unused)
+	public static var hasWeak:Bool = false;
+	public static var wmProto:I64 = (0 : I64);
+	public static var wsProto:I64 = (0 : I64);
+	public static var symWmId:Ptr = Ptr.nil();
+	static var nextWmId:Int = 1;
+	// keyAddr -> { ptr:Ptr, entries:Map<Int, I64> }
+	static var weakTable:Map<String, {ptr:Ptr, entries:Map<Int, I64>}> = new Map();
+
 	static var sGet:Ptr = Ptr.nil();
 	static var sSet:Ptr = Ptr.nil();
 	static var sHas:Ptr = Ptr.nil();
@@ -43,10 +52,23 @@ class ProxyRt {
 	public static inline var B_REF_PREVEXT    = 245;
 	public static inline var B_REF_APPLY      = 246;
 	public static inline var B_REF_CONSTRUCT  = 247;
+	public static inline var B_WM_CTOR        = 248;
+	public static inline var B_WM_GET         = 249;
+	public static inline var B_WM_SET         = 250;
+	public static inline var B_WM_HAS         = 251;
+	public static inline var B_WM_DEL         = 252;
+	public static inline var B_WS_CTOR        = 253;
+	public static inline var B_WS_ADD         = 254;
+	public static inline var B_WS_HAS         = 255;
+	public static inline var B_WS_DEL         = 256;
 
 	public static function init() {
 		hasAnyProxy = false;
+		hasWeak = false;
+		nextWmId = 1;
+		weakTable = new Map();
 		symProxyState = Heap.newSym(Heap.internHx("#proxy"), Ptr.nil());
+		symWmId = Heap.newSym(Heap.internHx("#wm"), Ptr.nil());
 		sGet       = Heap.internHx("get");
 		sSet       = Heap.internHx("set");
 		sHas       = Heap.internHx("has");
@@ -88,10 +110,70 @@ class ProxyRt {
 		defR("construct", B_REF_CONSTRUCT, 2);
 		Rt.objSetOwn(refl, Rt.symToStringTag, Val.ofStr(Heap.internHx("Reflect")));
 		Ir.setGlobal("Reflect", Val.ofObj(refl));
+
+		// Global WeakMap & WeakSet
+		wmProto = Val.ofObj(Heap.newObj(Rt.objProto));
+		wsProto = Val.ofObj(Heap.newObj(Rt.objProto));
+		inline function defW(proto:I64, name:String, bid:Int, arity:Int) {
+			var k = Heap.internHx(name);
+			Rt.objSetOwn(Val.asPtr(proto), k, Rt.makeNativeFn(bid, arity));
+			Rt.markNonEnum(proto, k);
+		}
+		defW(wmProto, "get", B_WM_GET, 1);
+		defW(wmProto, "set", B_WM_SET, 2);
+		defW(wmProto, "has", B_WM_HAS, 1);
+		defW(wmProto, "delete", B_WM_DEL, 1);
+		Rt.objSetOwn(Val.asPtr(wmProto), Rt.symToStringTag, Val.ofStr(Heap.internHx("WeakMap")));
+		Heap.markProto(wmProto);
+		var wmCtor = Rt.makeNativeFn(B_WM_CTOR, 0);
+		Rt.fnSetProp(Val.asPtr(wmCtor), Rt.sPrototype, wmProto);
+		Ir.setGlobal("WeakMap", wmCtor);
+
+		defW(wsProto, "add", B_WS_ADD, 1);
+		defW(wsProto, "has", B_WS_HAS, 1);
+		defW(wsProto, "delete", B_WS_DEL, 1);
+		Rt.objSetOwn(Val.asPtr(wsProto), Rt.symToStringTag, Val.ofStr(Heap.internHx("WeakSet")));
+		Heap.markProto(wsProto);
+		var wsCtor = Rt.makeNativeFn(B_WS_CTOR, 0);
+		Rt.fnSetProp(Val.asPtr(wsCtor), Rt.sPrototype, wsProto);
+		Ir.setGlobal("WeakSet", wsCtor);
+	}
+
+	public static function onSweepDeadKey(p:Ptr) {
+		if (!hasWeak) return;
+		weakTable.remove(Std.string(p.toI64()));
+	}
+
+	// Ephemeron marking: for every live key in weakTable, mark its associated values.
+	// Returns true if any new value was marked (requiring another mark-stack drain).
+	public static function markWeakValues(markVal:I64->Void, isMinor:Bool):Bool {
+		if (!hasWeak) return false;
+		var markedAny = false;
+		for (rec in weakTable) {
+			var m = Mem.getU8(rec.ptr, -3);
+			var keyAlive = isMinor ? (m != 0) : ((m & 1) != 0);
+			if (keyAlive) {
+				for (v in rec.entries) {
+					if (Val.isPtr(v)) {
+						var vp = Val.asPtr(v);
+						var vm = Mem.getU8(vp, -3);
+						var need = isMinor ? (vm == 0) : ((vm & 1) == 0);
+						if (need) {
+							markVal(v);
+							markedAny = true;
+						}
+					}
+				}
+			}
+		}
+		return markedAny;
 	}
 
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		markVal(wmProto);
+		markVal(wsProto);
 		markPtr(symProxyState);
+		markPtr(symWmId);
 		markPtr(sGet); markPtr(sSet); markPtr(sHas); markPtr(sDelProp);
 		markPtr(sOwnKeys); markPtr(sGetProto); markPtr(sSetProto);
 		markPtr(sDefProp); markPtr(sGetDesc); markPtr(sApply);
@@ -472,8 +554,122 @@ class ProxyRt {
 				if (len > 16) LibC.free(buf);
 				return r;
 
+			// ---- WeakMap & WeakSet ----
+			case B_WM_CTOR:
+				var o = Heap.newObj(wmProto);
+				var id = nextWmId++;
+				Rt.objSetOwn(o, symWmId, Val.ofInt(id));
+				var mv = Val.ofObj(o);
+				if (argc > 0) {
+					var init = Mem.getI64(args, 0);
+					if (init != Val.UNDEF() && init != Val.NULL()) {
+						var itVal = Rt.forOfStart(init);
+						if (itVal == Val.EXC() || Rt.hasExc) return Val.EXC();
+						while (true) {
+							var pair = Rt.forOfNext(itVal);
+							if (pair == Val.EXC() || Rt.hasExc) return Val.EXC();
+							if (pair == Val.HOLE()) break;
+							var k = Rt.getElemIC(pair, Val.ofInt(0), Ptr.nil()); if (Rt.hasExc) return Val.EXC();
+							var v = Rt.getElemIC(pair, Val.ofInt(1), Ptr.nil()); if (Rt.hasExc) return Val.EXC();
+							if (!isObjLike(k)) return Rt.throwError("TypeError", "Invalid value used as weak map key");
+							weakSet(id, Val.asPtr(k), v);
+						}
+					}
+				}
+				return mv;
+			case B_WM_GET:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakMap.prototype.get called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Val.UNDEF();
+				var rec = weakTable.get(Std.string(Val.asPtr(k).toI64()));
+				if (rec == null || !rec.entries.exists(id)) return Val.UNDEF();
+				return rec.entries.get(id);
+			case B_WM_SET:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakMap.prototype.set called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Rt.throwError("TypeError", "Invalid value used as weak map key");
+				weakSet(id, Val.asPtr(k), argAt(1));
+				return self;
+			case B_WM_HAS:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakMap.prototype.has called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Val.FALSE();
+				var rec = weakTable.get(Std.string(Val.asPtr(k).toI64()));
+				return Val.ofBool(rec != null && rec.entries.exists(id));
+			case B_WM_DEL:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakMap.prototype.delete called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Val.FALSE();
+				var rec = weakTable.get(Std.string(Val.asPtr(k).toI64()));
+				return Val.ofBool(rec != null && rec.entries.remove(id));
+
+			case B_WS_CTOR:
+				var o = Heap.newObj(wsProto);
+				var id = nextWmId++;
+				Rt.objSetOwn(o, symWmId, Val.ofInt(id));
+				var sv = Val.ofObj(o);
+				if (argc > 0) {
+					var init = Mem.getI64(args, 0);
+					if (init != Val.UNDEF() && init != Val.NULL()) {
+						var itVal = Rt.forOfStart(init);
+						if (itVal == Val.EXC() || Rt.hasExc) return Val.EXC();
+						while (true) {
+							var k = Rt.forOfNext(itVal);
+							if (k == Val.EXC() || Rt.hasExc) return Val.EXC();
+							if (k == Val.HOLE()) break;
+							if (!isObjLike(k)) return Rt.throwError("TypeError", "Invalid value used in weak set");
+							weakSet(id, Val.asPtr(k), Val.TRUE());
+						}
+					}
+				}
+				return sv;
+			case B_WS_ADD:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakSet.prototype.add called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Rt.throwError("TypeError", "Invalid value used in weak set");
+				weakSet(id, Val.asPtr(k), Val.TRUE());
+				return self;
+			case B_WS_HAS:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakSet.prototype.has called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Val.FALSE();
+				var rec = weakTable.get(Std.string(Val.asPtr(k).toI64()));
+				return Val.ofBool(rec != null && rec.entries.exists(id));
+			case B_WS_DEL:
+				var id = getWmId(self);
+				if (id < 0) return Rt.throwError("TypeError", "Method WeakSet.prototype.delete called on incompatible receiver");
+				var k = argAt(0);
+				if (!isObjLike(k)) return Val.FALSE();
+				var rec = weakTable.get(Std.string(Val.asPtr(k).toI64()));
+				return Val.ofBool(rec != null && rec.entries.remove(id));
+
 			case _:
 				return Val.UNDEF();
 		}
+	}
+
+	static inline function getWmId(v:I64):Int {
+		if (!Val.isObj(v)) return -1;
+		var idv = Rt.objGetOwn(Val.asPtr(v), symWmId);
+		return Val.isInt(idv) ? Val.asInt(idv) : -1;
+	}
+
+	static function weakSet(id:Int, keyPtr:Ptr, val:I64) {
+		hasWeak = true;
+		Mem.setI16(keyPtr, -2, Mem.getU16(keyPtr, -2) | 1);
+		Heap.markSlabHasExt(keyPtr);
+		var addr = Std.string(keyPtr.toI64());
+		var rec = weakTable.get(addr);
+		if (rec == null) {
+			rec = { ptr: keyPtr, entries: new Map() };
+			weakTable.set(addr, rec);
+		}
+		rec.entries.set(id, val);
 	}
 }

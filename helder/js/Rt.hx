@@ -672,6 +672,7 @@ class Rt {
 			nonEnumMap.remove(addr);
 			propDescMap.remove(addr);
 			objFlagsMap.remove(addr);
+			if (ProxyRt.hasWeak) ProxyRt.onSweepDeadKey(objPtr);
 			RegExpRt.onSweepDeadObj(objPtr);
 		}
 		if ((fl & RegExpRt.OBJ_FLAG_DATE) != 0) {
@@ -3893,7 +3894,7 @@ class Rt {
 
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
-		if (bid >= 231 && bid <= 250) return ProxyRt.callBuiltin(bid, self, args, argc);
+		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:
 				var out = new StringBuf();
