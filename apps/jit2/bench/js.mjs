@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {build, NODE} from '../build.mjs'
 
-const HERE = import.meta.dirname, SRC = path.join(HERE, '../../vlam/bench')
+const HERE = import.meta.dirname, SRC = path.join(HERE, '../../edge/bench')
 const args = process.argv.slice(2)
 const opt = (k, d) => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d
 const only = opt('only')?.split(',')

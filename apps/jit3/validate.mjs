@@ -19,7 +19,7 @@ const archArg = cliArgs.find(a => a.startsWith('--arch='))?.slice(7)
 const JIT3 = binArg ? path.resolve(binArg) : path.join(ROOT, 'bin/helder-jit3')
 const jitCmd = (...args) => archArg ? ['arch', `-${archArg}`, JIT3, ...args] : [JIT3, ...args]
 const PROGS_DIR = path.join(ROOT, 'apps/jit2/bench/programs')
-const JS_BENCH_DIR = path.join(ROOT, 'apps/vlam/bench')
+const JS_BENCH_DIR = path.join(ROOT, 'apps/edge/bench')
 const TESTS_DIR = path.join(ROOT, 'apps/jit2/test')
 
 const MEASURE_PY = `

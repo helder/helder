@@ -5,7 +5,7 @@
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import {hxmcSource, ROOT} from '../vlam/build.mjs'
+import {hxmcSource, ROOT} from '../edge/build.mjs'
 
 const HERE = import.meta.dirname
 

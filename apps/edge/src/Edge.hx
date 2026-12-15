@@ -12,13 +12,13 @@ import helder.js.jit.SsaIr;
 
 using StringTools;
 
-// vlam: fast, lightweight WinterCG JavaScript runtime powered by Helder's VM + Tier-1/Tier-2 JIT.
-class Vlam {
+// helder-edge: fast, lightweight WinterCG JavaScript runtime powered by Helder's VM + Tier-1/Tier-2 JIT.
+class Edge {
 	static final VERSION = "0.1.0";
-	static final USAGE = "vlam " + VERSION + " — WinterCG JavaScript runtime (Helder VM + JIT)
+	static final USAGE = "helder-edge " + VERSION + " — WinterCG JavaScript runtime (Helder VM + JIT)
 
-usage: vlam [options] <script.js | module.mjs> [args...]
-       vlam -e <expression>
+usage: helder-edge [options] <script.js | module.mjs> [args...]
+       helder-edge -e <expression>
 
 Options:
   -e, --eval <code...>  evaluate JavaScript source directly
@@ -57,12 +57,12 @@ Options:
 					Sys.print(USAGE);
 					Sys.exit(0);
 				case "-v" | "--version":
-					Sys.println("vlam " + VERSION);
+					Sys.println("helder-edge " + VERSION);
 					Sys.exit(0);
 				case "-e" | "--eval":
 					if (value != null) evalSrc = value
 					else if (i < args.length) evalSrc = args[i++]
-					else fail("vlam: --eval requires code");
+					else fail("helder-edge: --eval requires code");
 					break;
 				case "--max-tier" | "--max-opt":
 					var n = Std.parseInt(value ?? "");
@@ -83,7 +83,7 @@ Options:
 				case "--script":
 					kind = "script";
 				case _:
-					fail("vlam: unknown option " + a + "\n" + USAGE);
+					fail("helder-edge: unknown option " + a + "\n" + USAGE);
 			}
 		}
 		if (file == null && evalSrc == null) fail(USAGE);
@@ -106,7 +106,7 @@ Options:
 			if (kind == "") kind = Sniff.isModule(src) ? "module" : "script";
 		} else {
 			path = sys.FileSystem.absolutePath(file);
-			if (!sys.FileSystem.exists(path) || sys.FileSystem.isDirectory(path)) fail("vlam: cannot read " + file, 1);
+			if (!sys.FileSystem.exists(path) || sys.FileSystem.isDirectory(path)) fail("helder-edge: cannot read " + file, 1);
 			src = sys.io.File.getContent(path);
 			if (src.startsWith("#!")) src = "//" + src.substr(2);
 			if (kind == "") kind = path.endsWith(".mjs") ? "module" : path.endsWith(".cjs") ? "script" : Sniff.isModule(src) ? "module" : "script";

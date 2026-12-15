@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import {build, NODE, nodeVersion} from './build.mjs'
-import {ROOT} from '../vlam/build.mjs'
+import {ROOT} from '../edge/build.mjs'
 
 const args = process.argv.slice(2)
 const reps = +(args.find(a => a.startsWith('--reps='))?.slice(7) ?? 3)

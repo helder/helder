@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Builds bin/vlam with hxmc for this machine (or --target=<os-arch>).
+// Builds bin/helder-edge with hxmc for this machine (or --target=<os-arch>).
 // Skipped when the binary is newer than every source it reads.
 //
-//   node apps/vlam/build.mjs [--force] [--symbols] [--target=<os-arch>] [--out=<path>]
+//   node apps/edge/build.mjs [--force] [--symbols] [--target=<os-arch>] [--out=<path>]
 //
 // --define=NAME: -D NAME
 // --symbols (or HXMC_SYMBOLS=1): a symbolicated build for macOS `sample` and
-// Instruments, as bin/vlam-sym.
+// Instruments, as bin/helder-edge-sym.
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -53,11 +53,11 @@ export function build({
   const suffix = target ? `-${target}` : ''
   const base = out
     ? path.resolve(out)
-    : path.join(ROOT, symbols ? `bin/vlam-sym${suffix}` : `bin/vlam${suffix}`)
+    : path.join(ROOT, symbols ? `bin/helder-edge-sym${suffix}` : `bin/helder-edge${suffix}`)
   const exe = os == 'windows' ? `${base}.exe` : base
   const hxmc = hxmcSource()
   const mir = fs.existsSync(path.join(hxmc, 'hxmc/src/hxmc/Mir.hx'))
-  const sources = ['apps/vlam/src', 'helder/js', 'helder/web', 'helder/core']
+  const sources = ['apps/edge/src', 'helder/js', 'helder/web', 'helder/core']
     .map(p => path.join(ROOT, p))
   if (mir && !hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources))
@@ -69,7 +69,7 @@ export function build({
     '-cp', ROOT,
     '-cp', path.join(HERE, 'src'),
     ...(mir ? ['-cp', path.join(hxmc, 'hxmc/src'), '-cp', path.join(hxmc, 'haxe/src')] : []),
-    '-main', 'Vlam',
+    '-main', 'Edge',
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
@@ -82,7 +82,7 @@ export function build({
     '--custom-target', `hxmc=${base}`
   ]
   const t0 = Date.now()
-  if (!quiet) process.stderr.write(`vlam: building ${path.relative(ROOT, exe)}\n`)
+  if (!quiet) process.stderr.write(`helder-edge: building ${path.relative(ROOT, exe)}\n`)
   const env = {...process.env, ...(symbols ? {HXMC_SYMBOLS: '1'} : {})}
   const haxe = path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')
   const res = spawnSync(process.execPath, [haxe, ...args], {
@@ -90,9 +90,9 @@ export function build({
   })
   if (res.status !== 0) {
     process.stderr.write((res.stdout || '') + (res.stderr || ''))
-    throw new Error('vlam: build failed')
+    throw new Error('helder-edge: build failed')
   }
-  if (!quiet) process.stderr.write(`vlam: built in ${((Date.now() - t0) / 1000).toFixed(1)}s\n`)
+  if (!quiet) process.stderr.write(`helder-edge: built in ${((Date.now() - t0) / 1000).toFixed(1)}s\n`)
   return exe
 }
 
