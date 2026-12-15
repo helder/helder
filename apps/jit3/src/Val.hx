@@ -1002,7 +1002,14 @@ class Heap {
 
 	public static function strSlice(s:Ptr, start:Int, len:Int):Ptr {
 		if (len <= 0) return emptyStr;
-		if (!strIsU16(s)) return makeStrBytes(s.add(Val.STR_DATA + start), len);
+		if (start == 0 && len == strLen(s)) return s;
+		if (!strIsU16(s)) {
+			if (len == 1) {
+				var ch = Mem.getU8(s, Val.STR_DATA + start);
+				if (ch < 128 && !ascii1.isNull()) return Mem.getPtr(ascii1, ch * 8);
+			}
+			return makeStrBytes(s.add(Val.STR_DATA + start), len);
+		}
 		return makeStrU16(s.add(Val.STR_DATA + start * 2), len);
 	}
 

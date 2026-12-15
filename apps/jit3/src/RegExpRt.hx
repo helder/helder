@@ -32,6 +32,7 @@ typedef RxEntry = {
 	reqLitLen:Int,
 	litOnlyPtr:Ptr,
 	litOnlyLen:Int,
+	litOnlyAnchor:Bool,
 	jitEntry:Ptr,
 	jitState:Int,
 	jitHits:Int,
@@ -116,7 +117,7 @@ class RegExpRt {
 		// Pre-built 1-slot shape for RegExp instances (slot 0 = lastIndex)
 		rxShape = Heap.shapeAdd(Heap.rootShape, sLastIndex);
 		// Pre-built 2-slot shape for match array extra props (slot 0 = index, slot 1 = input)
-		matchPropsShape = Heap.shapeAdd(Heap.shapeAdd(Heap.rootShape, sIndex), sInput);
+		matchPropsShape = Heap.shapeAdd(Heap.shapeAdd(Heap.rootShape2, sIndex), sInput);
 		matchPropsShapeId = Mem.getI32(matchPropsShape, Val.SH_ID);
 		strCachePtrs = [for (_ in 0...STR_CACHE_SIZE) Ptr.nil()];
 		strCacheVals = [for (_ in 0...STR_CACHE_SIZE) null];
@@ -220,7 +221,7 @@ class RegExpRt {
 		var prefixMax = 0;
 
 		inline function flushRun() {
-			if (cur.length >= 2 && (bestLit == null || cur.length > bestLit.length)) {
+			if (cur.length >= 1 && (bestLit == null || cur.length > bestLit.length)) {
 				bestLit = cur.toString();
 				bestBefore = curBefore;
 			}
@@ -248,6 +249,24 @@ class RegExpRt {
 		walk(n);
 		flushRun();
 		return {lit: bestLit, maxBefore: bestBefore};
+	}
+
+	static function isAnchorStartLitOnly(n:helder.js.RegexParser.RxNode):Bool {
+		return switch n {
+			case RSeq(items) if (items.length >= 2):
+				switch items[0] {
+					case RStart(false):
+						for (i in 1...items.length) {
+							switch items[i] {
+								case RChar(c) if (c < 256):
+								case _: return false;
+							}
+						}
+						true;
+					case _: false;
+				}
+			case _: false;
+		};
 	}
 
 	static function compilePattern(source:String, flags:String):Int {
@@ -297,7 +316,7 @@ class RegExpRt {
 		}
 		var reqLitPtr = Ptr.nil();
 		var reqLitLen = 0;
-		if (reqLit != null && reqLit.length >= 2) {
+		if (reqLit != null && reqLit.length >= 1) {
 			var allL1 = true;
 			for (i in 0...reqLit.length) if (StringTools.fastCodeAt(reqLit, i) >= 256) { allL1 = false; break; }
 			if (allL1) {
@@ -308,6 +327,7 @@ class RegExpRt {
 		}
 		var litOnlyPtr = Ptr.nil();
 		var litOnlyLen = 0;
+		var litOnlyAnchor = false;
 		if (comp.literalOnly && comp.prefix != null && comp.prefix.length >= 1) {
 			var allL1 = true;
 			for (i in 0...comp.prefix.length) if (StringTools.fastCodeAt(comp.prefix, i) >= 256) { allL1 = false; break; }
@@ -315,6 +335,20 @@ class RegExpRt {
 				litOnlyLen = comp.prefix.length;
 				litOnlyPtr = Heap.rawCalloc(litOnlyLen);
 				for (i in 0...litOnlyLen) Mem.setI8(litOnlyPtr, i, StringTools.fastCodeAt(comp.prefix, i));
+			}
+		} else if (comp.anchor == 1 && comp.groups == 0 && (bits & BIT_UNICODE) == 0
+			&& canonFlags.indexOf("i") < 0 && canonFlags.indexOf("m") < 0
+			&& comp.prefix != null && comp.prefix.length >= 1) {
+			var parsed = RegexParser.parse(source, canonFlags);
+			if (isAnchorStartLitOnly(parsed.program)) {
+				var allL1 = true;
+				for (i in 0...comp.prefix.length) if (StringTools.fastCodeAt(comp.prefix, i) >= 256) { allL1 = false; break; }
+				if (allL1) {
+					litOnlyLen = comp.prefix.length;
+					litOnlyPtr = Heap.rawCalloc(litOnlyLen);
+					for (i in 0...litOnlyLen) Mem.setI8(litOnlyPtr, i, StringTools.fastCodeAt(comp.prefix, i));
+					litOnlyAnchor = true;
+				}
 			}
 		}
 		var firstByte = -1;
@@ -351,6 +385,7 @@ class RegExpRt {
 			reqLitLen: reqLitLen,
 			litOnlyPtr: litOnlyPtr,
 			litOnlyLen: litOnlyLen,
+			litOnlyAnchor: litOnlyAnchor,
 			jitEntry: Ptr.nil(),
 			jitState: 0,
 			jitHits: 0,
@@ -573,9 +608,7 @@ class RegExpRt {
 				Mem.setI64(data, i * 8, Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
 			}
 		}
-		var pr = Heap.newObj(Val.NULL());
-		Mem.setPtr(pr, Val.OBJ_SHAPE, matchPropsShape);
-		Mem.setI32(pr, Val.OBJ_SHAPE_ID, matchPropsShapeId);
+		var pr = Heap.newObjWithShape(Val.NULL(), matchPropsShape, matchPropsShapeId);
 		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(matcher.capStart()));
 		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
 		Mem.setPtr(arr, Val.ARR_PROPS, pr);
@@ -600,9 +633,7 @@ class RegExpRt {
 				}
 			}
 		}
-		var pr = Heap.newObj(Val.NULL());
-		Mem.setPtr(pr, Val.OBJ_SHAPE, matchPropsShape);
-		Mem.setI32(pr, Val.OBJ_SHAPE_ID, matchPropsShapeId);
+		var pr = Heap.newObjWithShape(Val.NULL(), matchPropsShape, matchPropsShapeId);
 		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(start));
 		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
 		Mem.setPtr(arr, Val.ARR_PROPS, pr);
@@ -664,18 +695,27 @@ class RegExpRt {
 		// 1) Pure literal regex fast path using hardware SIMD memchr + memcmp (zero JIT call overhead!)
 		if (e.litOnlyLen > 0) {
 			var ll = e.litOnlyLen;
+			if (e.litOnlyAnchor) {
+				if (from > 0 || ll > n) return 0;
+				if (Mem.getU8(data, 0) != Mem.getU8(e.litOnlyPtr, 0)) return 0;
+				if (ll > 1 && hxmc.unsafe.LibC.memcmp(data.add(1), e.litOnlyPtr.add(1), ((ll - 1) : I64)) != 0) return 0;
+				if (RegexJit.capsBuf.isNull()) RegexJit.ensureBufs();
+				Mem.setI32(RegexJit.capsBuf, 0, 0);
+				Mem.setI32(RegexJit.capsBuf, 4, ll);
+				return 1;
+			}
 			if (sticky) {
 				if (from + ll > n) return 0;
 				if (Mem.getU8(data, from) != Mem.getU8(e.litOnlyPtr, 0)) return 0;
 				if (ll > 1 && hxmc.unsafe.LibC.memcmp(data.add(from + 1), e.litOnlyPtr.add(1), ((ll - 1) : I64)) != 0) return 0;
-				RegexJit.ensureBufs();
+				if (RegexJit.capsBuf.isNull()) RegexJit.ensureBufs();
 				Mem.setI32(RegexJit.capsBuf, 0, from);
 				Mem.setI32(RegexJit.capsBuf, 4, from + ll);
 				return 1;
 			}
 			var pos = findLitLatin1(data, n, e.litOnlyPtr, ll, from);
 			if (pos < 0) return 0;
-			RegexJit.ensureBufs();
+			if (RegexJit.capsBuf.isNull()) RegexJit.ensureBufs();
 			Mem.setI32(RegexJit.capsBuf, 0, pos);
 			Mem.setI32(RegexJit.capsBuf, 4, pos + ll);
 			return 1;
@@ -698,7 +738,7 @@ class RegExpRt {
 		var startK = from;
 		if (!sticky) {
 			// 3) Mandatory literal prefilter (SIMD memchr!) — skips huge non-matching chunks in ns!
-			if (e.reqLitLen >= 2) {
+			if (e.reqLitLen >= 1) {
 				var lp = findLitLatin1(data, n, e.reqLitPtr, e.reqLitLen, from);
 				if (lp < 0) return 0;
 				if (e.reqMaxBefore >= 0 && lp - e.reqMaxBefore > startK) startK = lp - e.reqMaxBefore;
@@ -724,9 +764,7 @@ class RegExpRt {
 				Mem.setI64(data, i * 8, Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
 			}
 		}
-		var pr = Heap.newObj(Val.NULL());
-		Mem.setPtr(pr, Val.OBJ_SHAPE, matchPropsShape);
-		Mem.setI32(pr, Val.OBJ_SHAPE_ID, matchPropsShapeId);
+		var pr = Heap.newObjWithShape(Val.NULL(), matchPropsShape, matchPropsShapeId);
 		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(RegexJit.capAt(0)));
 		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
 		Mem.setPtr(arr, Val.ARR_PROPS, pr);
@@ -894,6 +932,79 @@ class RegExpRt {
 		return sb.toString();
 	}
 
+	static function appendRepTemplateLatin1(sData:Ptr, n:Int, repData:Ptr, repLen:Int, st:Int, end:Int, groups:Int, outPos:Int):Int {
+		var i = 0;
+		while (i < repLen) {
+			var ch = Mem.getU8(repData, i);
+			if (ch == 36 && i + 1 < repLen) {
+				var c2 = Mem.getU8(repData, i + 1);
+				if (c2 == 36) { // $$
+					var buf = ensureRepScratch(outPos + 1);
+					Mem.setI8(buf, outPos++, 36);
+					i += 2;
+					continue;
+				} else if (c2 == 38) { // $&
+					var ml = end - st;
+					if (ml > 0) {
+						var buf = ensureRepScratch(outPos + ml);
+						hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData.add(st), (ml : I64));
+						outPos += ml;
+					}
+					i += 2;
+					continue;
+				} else if (c2 == 96) { // $`
+					if (st > 0) {
+						var buf = ensureRepScratch(outPos + st);
+						hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData, (st : I64));
+						outPos += st;
+					}
+					i += 2;
+					continue;
+				} else if (c2 == 39) { // $'
+					var tl = n - end;
+					if (tl > 0) {
+						var buf = ensureRepScratch(outPos + tl);
+						hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData.add(end), (tl : I64));
+						outPos += tl;
+					}
+					i += 2;
+					continue;
+				} else if (c2 >= 48 && c2 <= 57 && groups > 0) { // $1..$99
+					var d1 = c2 - 48;
+					var idx = d1;
+					var consumed = 2;
+					if (i + 2 < repLen) {
+						var c3 = Mem.getU8(repData, i + 2);
+						if (c3 >= 48 && c3 <= 57) {
+							var two = d1 * 10 + (c3 - 48);
+							if (two >= 1 && two <= groups) { idx = two; consumed = 3; }
+						}
+					}
+					if (idx >= 1 && idx <= groups) {
+						var cs = RegexJit.capAt(idx * 2);
+						var ce = RegexJit.capAt(idx * 2 + 1);
+						if (cs >= 0 && ce > cs) {
+							var gl = ce - cs;
+							var buf = ensureRepScratch(outPos + gl);
+							hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData.add(cs), (gl : I64));
+							outPos += gl;
+						}
+						i += consumed;
+						continue;
+					}
+				}
+			}
+			var runStart = i;
+			i++;
+			while (i < repLen && Mem.getU8(repData, i) != 36) i++;
+			var rl = i - runStart;
+			var buf = ensureRepScratch(outPos + rl);
+			if (rl == 1) Mem.setI8(buf, outPos++, ch)
+			else { hxmc.unsafe.LibC.memcpy(buf.add(outPos), repData.add(runStart), (rl : I64)); outPos += rl; }
+		}
+		return outPos;
+	}
+
 	public static function strReplace(sPtr:Ptr, rxVal:I64, repArg:I64):I64 {
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
@@ -932,10 +1043,35 @@ class RegExpRt {
 						}
 					}
 				}
-				if (repLen == 0 || !hasByte(repData, repLen, 36)) { // no '$'
+				var hasDollar = repLen > 0 && hasByte(repData, repLen, 36);
+				if (!hasDollar) {
 					var n = Heap.strLen(sPtr);
 					var sData = sPtr.add(Val.STR_DATA);
 					if (e.global) setLastIndex(o, 0);
+					// Ultra-fast direct literal global replace (bypasses findJitLatin1 / capsBuf per match!)
+					if (e.global && e.litOnlyLen > 0 && !e.litOnlyAnchor && !e.sticky) {
+						var ll = e.litOnlyLen;
+						var pos = findLitLatin1(sData, n, e.litOnlyPtr, ll, 0);
+						if (pos < 0) return Val.ofStr(sPtr);
+						var buf = ensureRepScratch(n + repLen + 64);
+						var outPos = 0;
+						var lastPos = 0;
+						while (pos >= 0) {
+							var gap = pos - lastPos;
+							var need = outPos + gap + repLen;
+							if (need > repScratchCap) buf = ensureRepScratch(need);
+							if (gap > 0) { hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData.add(lastPos), (gap : I64)); outPos += gap; }
+							if (repLen > 0) { hxmc.unsafe.LibC.memcpy(buf.add(outPos), repData, (repLen : I64)); outPos += repLen; }
+							lastPos = pos + ll;
+							pos = findLitLatin1(sData, n, e.litOnlyPtr, ll, lastPos);
+						}
+						var tail = n - lastPos;
+						var outStr = Heap.allocStr(outPos + tail);
+						var dst = outStr.add(Val.STR_DATA);
+						if (outPos > 0) hxmc.unsafe.LibC.memcpy(dst, buf, (outPos : I64));
+						if (tail > 0) hxmc.unsafe.LibC.memcpy(dst.add(outPos), sData.add(lastPos), (tail : I64));
+						return Val.ofStr(outStr);
+					}
 					var jr = findJitLatin1(e, sPtr, 0, e.sticky);
 					if (jr == 0) {
 						if (e.sticky) setLastIndex(o, 0);
@@ -983,6 +1119,68 @@ class RegExpRt {
 							if (outPos > 0) hxmc.unsafe.LibC.memcpy(dst, buf, (outPos : I64));
 							if (tail > 0) hxmc.unsafe.LibC.memcpy(dst.add(outPos), sData.add(lastPos), (tail : I64));
 							return Val.ofStr(outStr);
+						}
+					}
+				} else {
+					// Fast Latin-1 `$`-template replacement (rejects non-matching strings in 1 SIMD memchr!)
+					var hasNamed = false;
+					var k = 0;
+					while (k + 1 < repLen) {
+						if (Mem.getU8(repData, k) == 36 && Mem.getU8(repData, k + 1) == 60) { hasNamed = true; break; }
+						k++;
+					}
+					if (!hasNamed) {
+						var n = Heap.strLen(sPtr);
+						var sData = sPtr.add(Val.STR_DATA);
+						if (e.global) setLastIndex(o, 0);
+						var jr = findJitLatin1(e, sPtr, 0, e.sticky);
+						if (jr == 0) {
+							if (e.sticky) setLastIndex(o, 0);
+							return Val.ofStr(sPtr);
+						}
+						if (jr == 1) {
+							var st = RegexJit.capAt(0);
+							var end = RegexJit.capAt(1);
+							ensureRepScratch(n + repLen + 64);
+							var outPos = 0;
+							var lastPos = 0;
+							var fellBack = false;
+							if (!e.global) {
+								if (e.sticky) setLastIndex(o, end);
+								if (st > 0) {
+									var buf = ensureRepScratch(st);
+									hxmc.unsafe.LibC.memcpy(buf, sData, (st : I64));
+									outPos = st;
+								}
+								outPos = appendRepTemplateLatin1(sData, n, repData, repLen, st, end, comp.groups, outPos);
+								lastPos = end;
+							} else {
+								while (true) {
+									var gap = st - lastPos;
+									if (gap > 0) {
+										var buf = ensureRepScratch(outPos + gap);
+										hxmc.unsafe.LibC.memcpy(buf.add(outPos), sData.add(lastPos), (gap : I64));
+										outPos += gap;
+									}
+									outPos = appendRepTemplateLatin1(sData, n, repData, repLen, st, end, comp.groups, outPos);
+									lastPos = end;
+									var searchPos = (end == st) ? (end + 1) : end;
+									if (searchPos > n) break;
+									var jr2 = findJitLatin1(e, sPtr, searchPos, e.sticky);
+									if (jr2 == 0) break;
+									if (jr2 < 0) { fellBack = true; break; }
+									st = RegexJit.capAt(0);
+									end = RegexJit.capAt(1);
+								}
+							}
+							if (!fellBack) {
+								var tail = n - lastPos;
+								var outStr = Heap.allocStr(outPos + tail);
+								var dst = outStr.add(Val.STR_DATA);
+								if (outPos > 0) hxmc.unsafe.LibC.memcpy(dst, repScratch, (outPos : I64));
+								if (tail > 0) hxmc.unsafe.LibC.memcpy(dst.add(outPos), sData.add(lastPos), (tail : I64));
+								return Val.ofStr(outStr);
+							}
 						}
 					}
 				}
