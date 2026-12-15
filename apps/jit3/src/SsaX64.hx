@@ -81,12 +81,13 @@ class SsaX64 {
 	// Boxed value in d -> its i32 in d, as UNBOX_I32 does: ints inline, integral doubles (not -0) in
 	// cold code that jumps back to `got`, anything else to `deopt`. Falls through on the int path.
 	// With src (the boxed value's own register) the value is checked there and copied to d once.
-	function unboxI32(d:Int, deopt:Int, got:Int, src:Int = -1) {
+	// zx false: the int path may leave the tag in d's upper half (when src is d).
+	function unboxI32(d:Int, deopt:Int, got:Int, src:Int = -1, zx:Bool = true) {
 		if (src < 0) src = d;
 		var tryDbl = a.newLabel();
 		cmpTint(src);
 		a.jcc(CC.B, tryDbl);
-		a.movRR(4, d, src);
+		if (src != d || zx) a.movRR(4, d, src);
 		cold.push(() -> {
 			a.bind(tryDbl);
 			if (src != d) a.movRR(8, d, src);
@@ -822,14 +823,33 @@ class SsaX64 {
 	function computeZext() {
 		var n = fn.insts.length;
 		zext = [for (_ in 0...n) false];
+		// Uses that read an I32 operand's upper half as zero (they test zext[] or index memory).
+		var demand = [for (_ in 0...n) false];
+		for (ins in fn.insts) {
+			if (ins.dead) continue;
+			if (ins.args != null) for (x in ins.args) if (x >= 0) demand[x] = true;
+			switch ins.op {
+				case SsaOp.BOX_I32:
+					demand[ins.a] = true;
+				case SsaOp.LOAD_ARR_F64 | SsaOp.LOAD_ARR_HOLEY | SsaOp.LOAD_ARR_HOLEY_DBL | SsaOp.LOAD_ARR_I32
+					| SsaOp.LOAD_ARR_INT_HOLEY | SsaOp.LOAD_ARR_INT_HOLEY_I32 | SsaOp.LOAD_ARR_VAL
+					| SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_INT_HOLEY | SsaOp.STORE_ARR_VAL:
+					if (ins.b >= 0) demand[ins.b] = true;
+				default:
+			}
+		}
 		var phis:Array<SsaInst> = [];
 		for (ins in fn.insts) {
 			if (ins.dead || ins.rep != SsaRep.I32) continue;
 			zext[ins.id] = switch ins.op {
 				case SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF | SsaOp.MUL_I32 | SsaOp.MUL_I32_OVF
 					| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.NEG_I32_OVF | SsaOp.BNOT_I32
-					| SsaOp.MIN_I32 | SsaOp.MAX_I32 | SsaOp.UNBOX_I32 | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_I32 | SsaOp.CONST_I32:
+					| SsaOp.MIN_I32 | SsaOp.MAX_I32 | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_I32 | SsaOp.CONST_I32:
 					true;
+				case SsaOp.UNBOX_I32:
+					// the int path keeps the tag in the upper half unless a use needs it zero or the
+					// value moves to another register anyway (see the UNBOX_I32 case)
+					demand[ins.id] || (fn.loc[ins.a] >= 0 && fn.loc[ins.a] != fn.loc[ins.id]);
 				case SsaOp.SHL_I32 | SsaOp.SAR_I32:
 					// a constant count of 0 (mod 32) emits nothing
 					var bi = fn.insts[ins.b];
@@ -918,7 +938,7 @@ class SsaX64 {
 				var d = gdst(ins.id);
 				var rs = getGpr(ins.a, d);
 				var got = a.newLabel();
-				unboxI32(d, deoptLabels[ins.deoptId], got, rs);
+				unboxI32(d, deoptLabels[ins.deoptId], got, rs, zext[ins.id]);
 				a.bind(got);
 				putGpr(ins.id, d);
 
