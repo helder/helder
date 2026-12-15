@@ -2932,12 +2932,14 @@ class SsaRegAlloc {
 		// The operand of v's instruction whose register v may take (-1: none): one whose last
 		// use is that instruction, of an op the x64 emitter computes in place (it reads every
 		// other operand first, or b from its own register). An op that can deopt after writing
-		// its result only takes an operand its deopt snapshot does not read. Commutative ops
-		// may take b's register instead.
+		// its result only takes an operand its deopt snapshot does not read, except an int add or
+		// subtract of two different values: the emitter undoes it before deopting on overflow.
+		// Commutative ops may take b's register instead.
 		function coalesceSrc(v:Int, active:Array<Int>):Int {
 			var ins = fn.insts[v];
 			var s = start[v];
 			var commutative = false, deoptsAfter = false;
+			var undoable = (ins.op == SsaOp.ADD_I32_OVF || ins.op == SsaOp.SUB_I32_OVF) && ins.a != ins.b;
 			switch ins.op {
 				case SsaOp.ADD_I32 | SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.MUL_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
 					commutative = true;
@@ -2954,7 +2956,7 @@ class SsaRegAlloc {
 			}
 			function ok(x:Int):Bool {
 				return x >= 0 && end[x] == s && fn.loc[x] >= 0 && (fn.insts[x].rep == SsaRep.F64) == isFprPool
-					&& active.indexOf(x) >= 0 && !(deoptsAfter && inSnapshot(ins, x));
+					&& active.indexOf(x) >= 0 && !(deoptsAfter && !undoable && inSnapshot(ins, x));
 			}
 			if (ok(ins.a)) return ins.a;
 			if (commutative && ins.b != ins.a && ok(ins.b)) return ins.b;

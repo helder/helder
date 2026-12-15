@@ -896,9 +896,16 @@ class SsaX64 {
 		var bi = fn.insts[ins.b];
 		var lb = fn.loc[ins.b];
 		if (lb == d && ins.a != ins.b) {
-			// commutative op whose result took b's register (SsaRegAlloc.coalesceSrc): d = b <op> a
-			var ra = getGpr(ins.a, Asm.RCX);
-			if (op >= 0) a.aluRR(op, 4, d, ra) else a.imulRR(4, d, ra);
+			// commutative op whose result took b's register (SsaRegAlloc.coalesceSrc): d = b <op> a,
+			// a spilled a read as a memory operand
+			var la = fn.loc[ins.a];
+			if (la < 0 && la != SsaRegAlloc.LOC_REMAT) {
+				var m = new M(Asm.RBP, spillOff(la));
+				if (op >= 0) a.aluRM(op, 4, d, m) else a.imulRM(4, d, m);
+			} else {
+				var ra = getGpr(ins.a, Asm.RCX);
+				if (op >= 0) a.aluRR(op, 4, d, ra) else a.imulRR(4, d, ra);
+			}
 		} else if (bi.op == SsaOp.CONST_I32 && op >= 0) {
 			getGprIn(ins.a, d);
 			a.aluRI(op, 4, d, bi.imm);
@@ -1261,9 +1268,27 @@ class SsaX64 {
 
 			// ---- I32 Arithmetic ----
 			case SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF:
-				emitAlu32(ins, ins.op == SsaOp.ADD_I32_OVF ? Asm.ADD : Asm.SUB);
-				a.jcc(CC.O, deoptLabels[ins.deoptId]);
-				putGpr(ins.id, gdst(ins.id));
+				var isAdd = ins.op == SsaOp.ADD_I32_OVF;
+				emitAlu32(ins, isAdd ? Asm.ADD : Asm.SUB);
+				var d = gdst(ins.id);
+				var deopt = deoptLabels[ins.deoptId];
+				// The result in an operand's register (SsaRegAlloc.coalesceSrc), which the snapshot may
+				// read: on overflow, undo the wrapped 32-bit op (exact mod 2^32) before deopting.
+				var inA = fn.loc[ins.a] == d, inB = !inA && fn.loc[ins.b] == d && ins.a != ins.b;
+				if (inA || inB) {
+					var ovf = a.newLabel();
+					a.jcc(CC.O, ovf);
+					var other = inA ? ins.b : ins.a, undoOp = inA && !isAdd ? Asm.ADD : Asm.SUB;
+					cold.push(() -> {
+						a.bind(ovf);
+						var oi = fn.insts[other], lo = fn.loc[other];
+						if (oi.op == SsaOp.CONST_I32) a.aluRI(undoOp, 4, d, oi.imm)
+						else if (lo >= 0 || lo == SsaRegAlloc.LOC_REMAT) a.aluRR(undoOp, 4, d, getGpr(other, Asm.RCX))
+						else a.aluRM(undoOp, 4, d, new M(Asm.RBP, spillOff(lo)));
+						a.jmp(deopt);
+					});
+				} else a.jcc(CC.O, deopt);
+				putGpr(ins.id, d);
 
 			case SsaOp.MUL_I32_OVF:
 				var d = gdst(ins.id);
