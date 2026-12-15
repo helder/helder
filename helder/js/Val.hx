@@ -108,6 +108,7 @@ class Val {
 	public static inline var STR_FLAG_INTERN = 1;
 	public static inline var STR_FLAG_UTF16  = 2;
 	public static inline var STR_FLAG_SYMBOL = 4;
+	public static inline var STR_FLAG_PRIVATE = 8;
 
 	// Sym (32 bytes, header layout [4]=hash, [8]=flags matches Str for Shape/Dict key compatibility):
 	// [0]=id(i32), [4]=hash(i32), [8]=flags(i32: STR_FLAG_SYMBOL | STR_FLAG_INTERN), [12]=pad(i32),
@@ -891,13 +892,13 @@ class Heap {
 	public static inline function strIsU16(s:Ptr):Bool return (Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 	public static inline function isSymPtr(p:Ptr):Bool return !p.isNull() && (Mem.getI32(p, Val.STR_FLAGS) & Val.STR_FLAG_SYMBOL) != 0;
 
-	public static function newSym(desc:Ptr, gkey:Ptr):Ptr {
+	public static function newSym(desc:Ptr, gkey:Ptr, isPrivate:Bool = false):Ptr {
 		var id = nextSymId++;
 		var h = (id * 0x9E3779B9) | 1;
 		var p = allocGcZero(Val.SYM_SIZE, Val.GC_SYM);
 		Mem.setI32(p, Val.SYM_ID, id);
 		Mem.setI32(p, Val.SYM_HASH, h);
-		Mem.setI32(p, Val.SYM_FLAGS, Val.STR_FLAG_SYMBOL | Val.STR_FLAG_INTERN);
+		Mem.setI32(p, Val.SYM_FLAGS, Val.STR_FLAG_SYMBOL | Val.STR_FLAG_INTERN | (isPrivate ? Val.STR_FLAG_PRIVATE : 0));
 		Mem.setPtr(p, Val.SYM_DESC, desc);
 		Mem.setPtr(p, Val.SYM_GKEY, gkey);
 		return p;

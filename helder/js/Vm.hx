@@ -1420,6 +1420,75 @@ class Vm {
 					if (done) Mem.setI64(regs, c * 8, Val.UNDEF());
 					Mem.setI64(regs, b * 8, Val.ofBool(done));
 
+				case IrOp.PRIV_SYM:
+					var desc = Val.asPtr(Mem.getI64(consts, c * 8));
+					Mem.setI64(regs, a * 8, Val.ofSym(Heap.newSym(desc, Ptr.nil(), true)));
+
+				case IrOp.PRIV_DEF:
+					var ov = Mem.getI64(regs, a * 8), kv = Mem.getI64(regs, b * 8), vv = Mem.getI64(regs, c * 8);
+					if (!Val.isObj(ov) && !Val.isArr(ov) && !Val.isFn(ov)) {
+						Rt.throwError("TypeError", "Cannot define private field on non-object");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					var kp = Val.asPtr(kv);
+					var o = Val.isObj(ov) ? Val.asPtr(ov) : (Val.isFn(ov) ? Rt.fnEnsureProps(Val.asPtr(ov)) : Mem.getPtr(Val.asPtr(ov), Val.ARR_PROPS));
+					if (o.isNull() && Val.isArr(ov)) {
+						o = Heap.newObj(Val.NULL());
+						Mem.setPtr(Val.asPtr(ov), Val.ARR_PROPS, o);
+						Heap.writeBarrier(Val.asPtr(ov));
+					}
+					if (Rt.objGetOwn(o, kp) != Val.HOLE()) {
+						Rt.throwError("TypeError", "Cannot initialize private field twice on the same object");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Rt.objSetOwn(o, kp, vv);
+
+				case IrOp.PRIV_GET:
+					var ov = Mem.getI64(regs, b * 8), kv = Mem.getI64(regs, c * 8);
+					var o = Val.isObj(ov) ? Val.asPtr(ov) : (Val.isFn(ov) ? Mem.getPtr(Val.asPtr(ov), Val.FN_PROPS) : (Val.isArr(ov) ? Mem.getPtr(Val.asPtr(ov), Val.ARR_PROPS) : Ptr.nil()));
+					var res = !o.isNull() && Val.isSym(kv) ? Rt.objGetOwn(o, Val.asPtr(kv)) : Val.HOLE();
+					if (res == Val.HOLE()) {
+						Rt.throwError("TypeError", "Cannot read private member from an object whose class did not declare it");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, res);
+
+				case IrOp.PRIV_PUT:
+					var ov = Mem.getI64(regs, a * 8), vv = Mem.getI64(regs, b * 8), kv = Mem.getI64(regs, c * 8);
+					var o = Val.isObj(ov) ? Val.asPtr(ov) : (Val.isFn(ov) ? Mem.getPtr(Val.asPtr(ov), Val.FN_PROPS) : (Val.isArr(ov) ? Mem.getPtr(Val.asPtr(ov), Val.ARR_PROPS) : Ptr.nil()));
+					if (o.isNull() || !Val.isSym(kv) || Rt.objGetOwn(o, Val.asPtr(kv)) == Val.HOLE()) {
+						Rt.throwError("TypeError", "Cannot write private member to an object whose class did not declare it");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Rt.objSetOwn(o, Val.asPtr(kv), vv);
+
+				case IrOp.PRIV_IN:
+					var ov = Mem.getI64(regs, b * 8), kv = Mem.getI64(regs, c * 8);
+					if (!Val.isObj(ov) && !Val.isArr(ov) && !Val.isFn(ov)) {
+						Rt.throwError("TypeError", "Cannot use 'in' operator to search for a private member in non-object");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					var o = Val.isObj(ov) ? Val.asPtr(ov) : (Val.isFn(ov) ? Mem.getPtr(Val.asPtr(ov), Val.FN_PROPS) : Mem.getPtr(Val.asPtr(ov), Val.ARR_PROPS));
+					var has = !o.isNull() && Val.isSym(kv) && Rt.objGetOwn(o, Val.asPtr(kv)) != Val.HOLE();
+					Mem.setI64(regs, a * 8, Val.ofBool(has));
+
+				case IrOp.ADD_BRAND:
+					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
+					if (Val.isObj(ov) && Val.isSym(bv)) Rt.objSetOwn(Val.asPtr(ov), Val.asPtr(bv), Val.TRUE());
+
+				case IrOp.CHECK_BRAND:
+					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
+					if (!Val.isObj(ov) || !Val.isSym(bv) || Rt.objGetOwn(Val.asPtr(ov), Val.asPtr(bv)) == Val.HOLE()) {
+						Rt.throwError("TypeError", "Receiver must be an instance of the class that declares the private member");
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+
 				case _:
 					return Rt.throwError("Error", "Unhandled IR op " + op);
 			}

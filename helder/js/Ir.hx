@@ -170,6 +170,13 @@ class IrOp {
 	public static inline var ITER_CHECK_OBJ = 148; // throw TypeError if !isObj(r[a])
 	public static inline var ITER_CALL      = 149; // iter=r[b], val=r[a], outBool=r[c&0xFFFF], flags=c>>>16
 	public static inline var ITER_VAL_DONE  = 150; // res=r[a]->val, done=r[b], iter=r[c]
+	public static inline var PRIV_SYM       = 151; // r[a] = new private Symbol(consts[c])
+	public static inline var PRIV_DEF       = 152; // obj=r[a], key=r[b], val=r[c]
+	public static inline var PRIV_GET       = 153; // r[a] = obj(r[b]).priv(r[c])
+	public static inline var PRIV_PUT       = 154; // obj=r[a], val=r[b], key=r[c]
+	public static inline var PRIV_IN        = 155; // r[a] = priv(r[c]) in obj(r[b])
+	public static inline var ADD_BRAND      = 156; // addBrand(obj=r[a], brand=r[b])
+	public static inline var CHECK_BRAND    = 157; // checkBrand(obj=r[a], brand=r[b])
 
 	public static function isJumpOp(op:Int):Bool {
 		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
@@ -217,6 +224,7 @@ class Proto {
 	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
 	public var funcKind:Int = 0; // 0=normal, 1=generator, 2=async, 3=async_generator
+	public var hasPriv:Bool = false;
 	public var ctorInlineN:Int = 4;
 
 	// Flat off-heap instruction buffer: 8 bytes/ins (word0, word1)
@@ -1154,6 +1162,28 @@ class Ir {
 					emit(IrOp.ITER_CALL, S(sp - 1), S(sp - 4), (S(sp) & 0xFFFF) | (flags << 16));
 				case Op.iterator_get_value_done:
 					emit(IrOp.ITER_VAL_DONE, S(sp - 1), S(sp), S(sp - 4));
+				case Op.private_symbol:
+					p.hasPriv = true;
+					var ki = addConst(Val.ofStr(Heap.internHx(constName(qcode[pc + 1]))));
+					emit(IrOp.PRIV_SYM, S(sp), 0, ki);
+				case Op.define_private_field:
+					p.hasPriv = true;
+					emit(IrOp.PRIV_DEF, S(sp - 3), S(sp - 2), S(sp - 1));
+				case Op.get_private_field:
+					p.hasPriv = true;
+					emit(IrOp.PRIV_GET, S(sp - 2), S(sp - 2), S(sp - 1));
+				case Op.put_private_field:
+					p.hasPriv = true;
+					emit(IrOp.PRIV_PUT, S(sp - 3), S(sp - 2), S(sp - 1));
+				case Op.private_in:
+					p.hasPriv = true;
+					emit(IrOp.PRIV_IN, S(sp - 2), S(sp - 2), S(sp - 1));
+				case Op.add_brand:
+					p.hasPriv = true;
+					emit(IrOp.ADD_BRAND, S(sp - 2), S(sp - 1), 0);
+				case Op.check_brand:
+					p.hasPriv = true;
+					emit(IrOp.CHECK_BRAND, S(sp - 2), S(sp - 1), 0);
 				case Op.to_object:
 					emit(IrOp.TO_OBJ, S(sp - 1), S(sp - 1), 0);
 				case Op.to_string:
@@ -1481,7 +1511,7 @@ class Ir {
 		Mem.setI32(p.meta, Val.FM_ARG_COUNT, p.argCount);
 		Mem.setI32(p.meta, Val.FM_HOT, 0);
 		Mem.setI32(p.meta, Val.FM_PROTO_ID, p.id);
-		Mem.setI32(p.meta, Val.FM_JIT_STATE, p.funcKind != 0 ? -1 : 0);
+		Mem.setI32(p.meta, Val.FM_JIT_STATE, (p.funcKind != 0 || p.hasPriv) ? -1 : 0);
 		Mem.setI32(p.meta, Val.FM_LOCAL_CNT, p.localCount);
 		Mem.setI32(p.meta, Val.FM_THIS_REG, p.thisReg);
 		Mem.setI32(p.meta, Val.FM_FRAME_BYTES, (p.numRegs * 8 + 15) & ~15);

@@ -322,6 +322,7 @@ class Rt {
 	public static inline var B_DV_SET_F64     = 191;
 	public static inline var B_TA_U8C         = 192;
 	public static inline var B_TA_SLICE       = 193;
+	public static inline var B_FN_CTOR        = 194;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -1054,7 +1055,7 @@ class Rt {
 		Ir.setGlobal("Object", objCtor);
 
 		// Global Function
-		var fnCtor = makeNativeFn(B_OBJ_CTOR, 1);
+		var fnCtor = makeNativeFn(B_FN_CTOR, 1);
 		fnSetProp(Val.asPtr(fnCtor), sPrototype, fnProto);
 		objSetOwn(Val.asPtr(fnProto), sConstructor, fnCtor);
 		markNonEnum(fnProto, sConstructor);
@@ -2997,14 +2998,14 @@ class Rt {
 					if (!k.isNull()) raw[pos--] = k;
 					cur = Mem.getPtr(cur, Val.SH_PARENT);
 				}
-				for (k in raw) if (!k.isNull() && Heap.isSymPtr(k)) syms.push(k);
+				for (k in raw) if (!k.isNull() && Heap.isSymPtr(k) && (Mem.getI32(k, Val.STR_FLAGS) & Val.STR_FLAG_PRIVATE) == 0) syms.push(k);
 			} else {
 				var d = Mem.getPtr(o, Val.OBJ_SHAPE);
 				var oc = Mem.getI32(d, Val.DICT_OCOUNT);
 				var ord = Mem.getPtr(d, Val.DICT_ORDER);
 				for (i in 0...oc) {
 					var k = Mem.getPtr(ord, i * 8);
-					if (Heap.isSymPtr(k) && Heap.dictGet(d, k) != Val.HOLE()) syms.push(k);
+					if (Heap.isSymPtr(k) && (Mem.getI32(k, Val.STR_FLAGS) & Val.STR_FLAG_PRIVATE) == 0 && Heap.dictGet(d, k) != Val.HOLE()) syms.push(k);
 				}
 			}
 		}
@@ -5857,6 +5858,17 @@ class Rt {
 				var ms = getDateMs(self);
 				if (ms != ms || !Math.isFinite(ms)) return Val.ofStr(Heap.fromHx("Invalid Date"));
 				return Val.ofStr(Heap.fromHx(Date.fromTime(ms).toString()));
+
+			case B_FN_CTOR:
+				var body = argc > 0 ? { var s = toStrPtr(Mem.getI64(args, (argc - 1) * 8)); if (hasExc) return Val.EXC(); Heap.toHx(s); } : "";
+				var params:Array<String> = [];
+				for (i in 0...(argc > 1 ? argc - 1 : 0)) {
+					var ps = toStrPtr(Mem.getI64(args, i * 8));
+					if (hasExc) return Val.EXC();
+					params.push(Heap.toHx(ps));
+				}
+				var src = "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})";
+				return evalJsCode != null ? evalJsCode(Val.ofStr(Heap.fromHx(src))) : Val.UNDEF();
 
 			case B_EVAL:
 				var a0 = argAt(args, argc, 0);
