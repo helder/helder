@@ -1100,7 +1100,8 @@ class SsaOpt {
 								needsGuardDeopt = true;
 
 							case SsaOp.GET_PROP_POLY:
-								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & (KILL_SHAPE | KILL_ANY_SLOT)) == 0;
+								// imm2 2: valid only below the shape dispatch that proved ins.sids
+								eligible = ins.imm2 != 2 && (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & (KILL_SHAPE | KILL_ANY_SLOT)) == 0;
 								if (eligible) {
 									var ip = ins.icProto != null ? ins.icProto : fn.p;
 									var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
@@ -1580,6 +1581,60 @@ class SsaOpt {
 										}
 									}
 									if (folded) break;
+								} else {
+									// several known shapes: fold when the IC gives every one the same slot (or constant)
+									var sl = -2, cv:I64 = (0 : I64), same = true;
+									for (ksid in g.sids) {
+										var found = false;
+										for (w in 0...cnt) {
+											var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+											if (Mem.getI32(ic, off) != ksid) continue;
+											found = true;
+											var wsl = Mem.getI32(ic, off + 4);
+											var pv = wsl >= 0 ? (0 : I64) : Mem.getI64(ic, off + 8);
+											if (sl == -2) { sl = wsl; cv = pv; }
+											else if (wsl != sl || (wsl < 0 && pv != cv)) same = false;
+											break;
+										}
+										if (!found || !same) { same = false; break; }
+									}
+									if (same && sl >= 0) {
+										ins.op = SsaOp.LOAD_SLOT;
+										ins.a = g.id;
+										ins.imm = sl;
+										ins.deoptId = -1;
+										op = SsaOp.LOAD_SLOT;
+										key = "ls:" + getSlotEp(sl, baseSlotEp) + ":" + g.id + ":" + sl;
+										folded = true;
+									} else if (same && sl != -2) {
+										ins.op = SsaOp.CONST_VAL;
+										ins.a = -1;
+										ins.imm64 = cv;
+										ins.deoptId = -1;
+										op = SsaOp.CONST_VAL;
+										key = "cv:" + cv.toInt() + ":" + (cv >>> 32).toInt();
+										folded = true;
+									}
+									if (folded) break;
+								}
+							}
+							if (!folded) {
+								// Every known shape has a way: dispatch on the guard's pointer over those shapes only,
+								// with no tag check and no deopt (imm2 2, the shapes in sids).
+								for (g in domList) {
+									if (g.sids.length < 2 || g.sids.length > cnt) continue;
+									var all = true;
+									for (ksid in g.sids) {
+										var found = false;
+										for (w in 0...cnt) if (Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE) == ksid) { found = true; break; }
+										if (!found) { all = false; break; }
+									}
+									if (!all) continue;
+									ins.a = g.id;
+									ins.imm2 = 2;
+									ins.sids = g.sids.copy();
+									ins.deoptId = -1;
+									break;
 								}
 							}
 						}

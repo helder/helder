@@ -251,6 +251,7 @@ class Proto {
 	public var osrEntries:Map<Int, Ptr> = new Map(); // loopPc -> native OSR entry Ptr
 	public var jitCodeBytes:Int = 0;
 	public var recompileCount:Int = 0;
+	public var tierUpTries:Int = 0;
 	public var icChecksum:Int = 0;
 	public var sawDbl:Array<Bool> = null;
 	public var deoptedPcs:Array<Int> = null;

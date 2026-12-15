@@ -246,6 +246,7 @@ class Val {
 	public static inline var FM_THIS_REG   = 64;
 	public static inline var FM_FRAME_BYTES = 68;
 	public static inline var FM_FLAGS      = 72; // bit 0: isClassCtor/hasCheckCtor/needsNewTarget, bit 1: isDerivedCtor
+	public static inline var FM_JIT_CALLS  = 76; // Tier-1 entries counted by its prologue (JitX64 tier-up)
 	public static inline var FM_FAST_ENTRY = 80; // Tier-2 register-arg direct entry (0 if Tier-1 or ineligible)
 	public static inline var FM_SIZE       = 88;
 
