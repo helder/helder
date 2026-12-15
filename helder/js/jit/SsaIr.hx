@@ -587,6 +587,62 @@ class SsaBuilder {
 		return true;
 	}
 
+	// Whether the sign of a zero in each register can still be observed from each pc on: zeroObs[pc][v].
+	// A read observes it unless the op converts to int32 or compares (bitwise ops, comparisons, branches,
+	// `!`, typeof); +, -, *, negation and moves pass it on to their result, which observes it if read so
+	// later. Deopt snapshots use this: a register no later code can tell -0 in may hold +0 instead.
+	// Null when it cannot tell (an `arguments` object may read any register).
+	public static function zeroSignObs(p:Proto):Array<Array<Bool>> {
+		var n = p.insLen, nreg = p.numRegs, ins = p.ins;
+		for (pc in 0...n) if (Mem.getI32(ins, pc * 8) & 0xFF == IrOp.GET_ARGUMENTS) return null;
+		var obs:Array<Array<Bool>> = [for (_ in 0...(n + 1)) [for (_ in 0...nreg) false]];
+		var rBuf:Array<Int> = [], wBuf:Array<Int> = [];
+		var changed = true, iter = 0;
+		while (changed && iter < 40) {
+			changed = false;
+			iter++;
+			var pc = n - 1;
+			while (pc >= 0) {
+				var w0 = Mem.getI32(ins, pc * 8);
+				var op = w0 & 0xFF;
+				var ra = (w0 >>> 8) & 0xFFF;
+				var rb = (w0 >>> 20) & 0xFFF;
+				var c = Mem.getI32(ins, pc * 8 + 4);
+				opRW(op, ra, rb, c, p.thisReg, rBuf, wBuf);
+				var succ1 = -1, succ2 = -1;
+				if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
+				} else if (op == IrOp.JMP) succ1 = c
+				else if (IrOp.isJumpOp(op)) { succ1 = pc + 1; succ2 = c; }
+				else succ1 = pc + 1;
+				var kind = switch op {
+					case IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.BNOT
+						| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ
+						| IrOp.JMP_T | IrOp.JMP_F | IrOp.LNOT | IrOp.IS_NULLISH | IrOp.IS_UNDEF | IrOp.IS_NULL | IrOp.TYPEOF
+						| IrOp.LT_JMP | IrOp.LTE_JMP | IrOp.GT_JMP | IrOp.GTE_JMP | IrOp.SEQ_JMP | IrOp.SNEQ_JMP
+						| IrOp.NLT_JMP | IrOp.NLTE_JMP | IrOp.NGT_JMP | IrOp.NGTE_JMP
+						| IrOp.LT_K_JMP | IrOp.LTE_K_JMP | IrOp.GT_K_JMP | IrOp.GTE_K_JMP | IrOp.SEQ_K_JMP | IrOp.SNEQ_K_JMP
+						| IrOp.NLT_K_JMP | IrOp.NLTE_K_JMP | IrOp.NGT_K_JMP | IrOp.NGTE_K_JMP: 0;
+					case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.ADD_I32 | IrOp.SUB_I32 | IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K
+						| IrOp.ADD_INT | IrOp.MOV | IrOp.POS | IrOp.TO_NUM | IrOp.NEG | IrOp.INC | IrOp.DEC: 1;
+					case _: 2;
+				};
+				var li = obs[pc];
+				for (v in 0...nreg) {
+					var o = (succ1 >= 0 && succ1 <= n && obs[succ1][v]) || (succ2 >= 0 && succ2 <= n && obs[succ2][v]);
+					if (o) for (w in wBuf) if (w == v) { o = false; break; }
+					if (!o) for (r in rBuf) if (r == v) {
+						if (kind == 2) o = true
+						else if (kind == 1) o = (succ1 >= 0 && succ1 <= n && obs[succ1][ra]) || (succ2 >= 0 && succ2 <= n && obs[succ2][ra]);
+						if (o) break;
+					}
+					if (o && !li[v]) { li[v] = true; changed = true; }
+				}
+				pc--;
+			}
+		}
+		return obs;
+	}
+
 	// Collect read/written bytecode vregs for backward liveness
 	static function opRW(op:Int, ra:Int, rb:Int, c:Int, thisReg:Int, r:Array<Int>, w:Array<Int>) {
 		r.resize(0); w.resize(0);

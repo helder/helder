@@ -1069,38 +1069,78 @@ class SsaOpt {
 
 	static function runRangeNarrow(fn:SsaFunc) {
 		var nv = fn.insts.length;
-		// Track which SSA values have any -0-observable use (deopts, PHIs, SUB/MUL/DIV/BOX/RET/etc.)
-		var negZeroObs = [for (_ in 0...nv) false];
-		for (d in fn.deopts) {
-			for (dv in d.vals) if (dv >= 0 && dv < nv) negZeroObs[dv] = true;
-			if (d.fnValId >= 0 && d.fnValId < nv) negZeroObs[d.fnValId] = true;
-			if (d.ctorThisValId >= 0 && d.ctorThisValId < nv) negZeroObs[d.ctorThisValId] = true;
-			if (d.virtObjs != null) for (vo in d.virtObjs) {
-				if (vo.ntValId >= 0 && vo.ntValId < nv) negZeroObs[vo.ntValId] = true;
-				for (fv in vo.fieldVals) if (fv >= 0 && fv < nv) negZeroObs[fv] = true;
-			}
-		}
-		for (bid in fn.rpo) {
-			var b = fn.blocks[bid];
-			for (phi in b.phis) if (!phi.dead && phi.args != null) for (a in phi.args) if (a >= 0) negZeroObs[a] = true;
-			for (ins in b.insts) {
-				if (ins.dead) continue;
-				var safeOp = ins.op == SsaOp.BAND_I32 || ins.op == SsaOp.BOR_I32 || ins.op == SsaOp.BXOR_I32
-					|| ins.op == SsaOp.SHL_I32 || ins.op == SsaOp.SAR_I32 || ins.op == SsaOp.CMP_I32
-					|| ins.op == SsaOp.ADD_I32 || ins.op == SsaOp.ADD_I32_OVF;
-				if (!safeOp) {
-					if (ins.a >= 0) negZeroObs[ins.a] = true;
-					if (ins.b >= 0) negZeroObs[ins.b] = true;
-					if (ins.c >= 0) negZeroObs[ins.c] = true;
-					if (ins.args != null) for (a in ins.args) if (a >= 0) negZeroObs[a] = true;
+		// Computed only for a multiply whose range fits and that could still give -0
+		var negZeroObs:Array<Bool> = null;
+		function computeNegZeroObs() {
+			negZeroObs = [for (_ in 0...nv) false];
+			// Which I32 values may have to tell -0 from +0 (an int32 0 stands for both): a use that is not a
+			// bitwise op, comparison or int branch; a phi; a deopt snapshot whose register later code can
+			// still read without truncating (SsaBuilder.zeroSignObs); or +, -, * and boxing whose result does.
+			var zeroObsCache = new Map<Int, Array<Array<Bool>>>();
+			for (d in fn.deopts) {
+				var dp = d.protoId >= 0 && d.protoId < Ir.protos.length ? Ir.protos[d.protoId] : (d.protoId < 0 ? fn.p : null);
+				var zo:Array<Array<Bool>> = null;
+				if (dp != null && (dp == fn.p || dp.id == d.protoId) && d.vregs != null && d.vregs.length == d.vals.length
+					&& d.pc >= 0 && d.pc <= dp.insLen) {
+					if (!zeroObsCache.exists(dp.id)) zeroObsCache.set(dp.id, SsaBuilder.zeroSignObs(dp));
+					zo = zeroObsCache.get(dp.id);
+				}
+				for (i in 0...d.vals.length) {
+					var dv = d.vals[i];
+					if (dv < 0 || dv >= nv) continue;
+					var vr = zo != null ? d.vregs[i] : -1;
+					if (vr >= 0 && vr < zo[d.pc].length && !zo[d.pc][vr]) continue;
+					negZeroObs[dv] = true;
+				}
+				if (d.fnValId >= 0 && d.fnValId < nv) negZeroObs[d.fnValId] = true;
+				if (d.ctorThisValId >= 0 && d.ctorThisValId < nv) negZeroObs[d.ctorThisValId] = true;
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					if (vo.ntValId >= 0 && vo.ntValId < nv) negZeroObs[vo.ntValId] = true;
+					for (fv in vo.fieldVals) if (fv >= 0 && fv < nv) negZeroObs[fv] = true;
 				}
 			}
-			if (b.term != SsaTerm.BRANCH_I32) {
-				if (b.termA >= 0) negZeroObs[b.termA] = true;
-				if (b.termB >= 0) negZeroObs[b.termB] = true;
+			inline function passesSign(op:Int):Bool {
+				return op == SsaOp.ADD_I32 || op == SsaOp.ADD_I32_OVF || op == SsaOp.SUB_I32 || op == SsaOp.SUB_I32_OVF
+					|| op == SsaOp.MUL_I32 || op == SsaOp.MUL_I32_OVF || op == SsaOp.BOX_I32 || op == SsaOp.MOV;
+			}
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				for (phi in b.phis) if (!phi.dead && phi.args != null) for (a in phi.args) if (a >= 0) negZeroObs[a] = true;
+				for (ins in b.insts) {
+					if (ins.dead) continue;
+					var safeOp = ins.op == SsaOp.BAND_I32 || ins.op == SsaOp.BOR_I32 || ins.op == SsaOp.BXOR_I32
+						|| ins.op == SsaOp.SHL_I32 || ins.op == SsaOp.SAR_I32 || ins.op == SsaOp.CMP_I32 || passesSign(ins.op);
+					if (!safeOp) {
+						if (ins.a >= 0) negZeroObs[ins.a] = true;
+						if (ins.b >= 0) negZeroObs[ins.b] = true;
+						if (ins.c >= 0) negZeroObs[ins.c] = true;
+						if (ins.args != null) for (a in ins.args) if (a >= 0) negZeroObs[a] = true;
+					}
+				}
+				if (b.term != SsaTerm.BRANCH_I32) {
+					if (b.termA >= 0) negZeroObs[b.termA] = true;
+					if (b.termB >= 0) negZeroObs[b.termB] = true;
+				}
+			}
+			// +, -, * and boxing pass an observed sign on to their operands
+			var spread = true;
+			while (spread) {
+				spread = false;
+				var ri = fn.rpo.length;
+				while (ri-- > 0) {
+					var b = fn.blocks[fn.rpo[ri]];
+					var k = b.insts.length;
+					while (k-- > 0) {
+						var ins = b.insts[k];
+						if (ins.dead || !negZeroObs[ins.id] || !passesSign(ins.op)) continue;
+						if (ins.a >= 0 && !negZeroObs[ins.a]) { negZeroObs[ins.a] = true; spread = true; }
+						if (ins.b >= 0 && !negZeroObs[ins.b]) { negZeroObs[ins.b] = true; spread = true; }
+					}
+				}
 			}
 		}
 
+		var mayNegZero:Array<SsaInst> = [];
 		var minV = [for (_ in 0...nv) -2147483648.0];
 		var maxV = [for (_ in 0...nv) 2147483647.0];
 		for (bid in fn.rpo) {
@@ -1164,7 +1204,8 @@ class SsaOpt {
 						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
 							var noNegZero = (mnA >= 0.0 && mnB >= 0.0) || (mnA > 0.0 && mxB < 0.0)
 								|| (mxA < 0.0 && mnB > 0.0) || (mxA < 0.0 && mxB < 0.0);
-							if (ins.op == SsaOp.MUL_I32_OVF && (noNegZero || !negZeroObs[id])) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
+							if (ins.op == SsaOp.MUL_I32_OVF && noNegZero) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
+							else if (ins.op == SsaOp.MUL_I32_OVF) mayNegZero.push(ins);
 							minV[id] = lo; maxV[id] = hi;
 						}
 					case SsaOp.MIN_I32:
@@ -1177,6 +1218,9 @@ class SsaOpt {
 				}
 			}
 		}
+		if (mayNegZero.length == 0) return;
+		computeNegZeroObs();
+		for (ins in mayNegZero) if (!negZeroObs[ins.id]) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
 	}
 
 	// ---- LICM: hoist loop-invariant ops & guards into dedicated preheader ----
