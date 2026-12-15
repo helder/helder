@@ -69,11 +69,15 @@ class SsaInline {
 					}
 				}
 			}
-			var workBlks = fn.rpo.copy();
-			workBlks.sort((a, b) -> {
-				var d = loopDepth[b] - loopDepth[a];
-				return d != 0 ? d : fn.blocks[a].rpoIdx - fn.blocks[b].rpoIdx;
-			});
+			// deepest loops first, in RPO order within a depth
+			var maxDepth = 0;
+			for (bid in fn.rpo) if (loopDepth[bid] > maxDepth) maxDepth = loopDepth[bid];
+			var workBlks:Array<Int> = [];
+			var d = maxDepth;
+			while (d >= 0) {
+				for (bid in fn.rpo) if (loopDepth[bid] == d) workBlks.push(bid);
+				d--;
+			}
 			for (bid in workBlks) {
 				if (liveCount >= MAX_LOOP_LEAF_SSA) break;
 				var inLoop = loopDepth[bid] > 0;
