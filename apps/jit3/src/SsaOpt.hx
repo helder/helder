@@ -752,6 +752,22 @@ class SsaOpt {
 			var slotMark = undoSlotK.length;
 			var guardMark = undoGuardK.length;
 
+			// On single-pred entry from a shape dispatch arm (BRANCH_OBJ_SHAPE or proved JUMP),
+			// register the already-unboxed GUARD_OBJ_SHAPES PTR as the dominating exact GUARD_OBJ_SHAPE!
+			if (b.preds.length == 1) {
+				var pb = fn.blocks[b.preds[0]];
+				if ((pb.term == SsaTerm.BRANCH_OBJ_SHAPE && pb.termT0 == bid)
+					|| (pb.term == SsaTerm.JUMP && pb.termA >= 0 && pb.termCmp > 0)) {
+					var gId = resolve(pb.termA);
+					var pSid = pb.termCmp;
+					if (gId >= 0 && fn.insts[gId].op == SsaOp.GUARD_OBJ_SHAPES) {
+						var recv = resolve(fn.insts[gId].a);
+						putScoped("gs:" + shapeEp + ":" + recv + ":" + pSid, gId);
+						pushObjGuard(shapeEp + ":" + recv, gId, [pSid]);
+					}
+				}
+			}
+
 			// On CFG merges, invalidate only memory/shape categories actually written on incoming paths!
 			if (b.preds.length > 1) {
 				var L = loopByHdr.get(bid);
@@ -1068,19 +1084,28 @@ class SsaOpt {
 
 		for (L in loops) {
 			var hb = fn.blocks[L.header];
-			if (hb.term != SsaTerm.BRANCH_I32 || hb.preds.length != 2 || L.preheader < 0) continue;
+			if (hb.preds.length != 2 || L.preheader < 0) continue;
+			var condBlk = hb;
+			var hops = 0;
+			while (condBlk.term == SsaTerm.JUMP && hops < 8) {
+				var nxt = fn.blocks[condBlk.termT0];
+				if (!L.body.exists(nxt.id) || nxt.preds.length != 1) break;
+				condBlk = nxt;
+				hops++;
+			}
+			if (condBlk.term != SsaTerm.BRANCH_I32) continue;
 			var preIdx = hb.preds.indexOf(L.preheader);
 			if (preIdx < 0) continue;
 			var backIdx = 1 - preIdx;
-			var s0In = L.body.exists(hb.termT0);
-			var s1In = L.body.exists(hb.termT1);
+			var s0In = L.body.exists(condBlk.termT0);
+			var s1In = L.body.exists(condBlk.termT1);
 			if (s0In == s1In) continue;
-			var bodyBlk = s0In ? hb.termT0 : hb.termT1;
-			var cmp = hb.termCmp;
+			var bodyBlk = s0In ? condBlk.termT0 : condBlk.termT1;
+			var cmp = condBlk.termCmp;
 			// Normalize condition that enters `bodyBlk`
 			var enterCmp = s0In ? cmp : invertCmp(cmp);
-			var lhs = hb.termA;
-			var rhs = hb.termB;
+			var lhs = condBlk.termA;
+			var rhs = condBlk.termB;
 
 			// Case A: Forward loop: enter when `iv < bound` or `iv <= bound` (or reversed),
 			// iv = PHI(init, ADD_I32[_OVF](iv, k > 0))
@@ -1309,7 +1334,7 @@ class SsaOpt {
 		return false;
 	}
 
-	static inline function invertCmp(cmp:Int):Int {
+	public static inline function invertCmp(cmp:Int):Int {
 		return switch cmp {
 			case SsaCmp.LT:   SsaCmp.GTE;
 			case SsaCmp.LTE:  SsaCmp.GT;

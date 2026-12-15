@@ -454,12 +454,10 @@ class SsaInline {
 
 		var calleeVal = ins.b;
 		var selfVal = ins.imm2 != 0 ? ins.a : -1;
-		var post = splitBlock(fn, b, idx);
 
-		var sps = [for (k in 0...n) spliceCallee(fn, cfns[k], calleeVal, selfVal, ins.args, post, ins, false, -1)];
-
-		// Try fusing GET_PROP_POLY(recv, ic) + BRANCH_FN_PID into direct BRANCH_OBJ_SHAPE(recv, sid)!
+		// Try fusing GET_PROP_POLY(recv, ic) + BRANCH_FN_PID into direct GUARD_OBJ_SHAPES + BRANCH_OBJ_SHAPE!
 		var shapeWays:Array<{sid:Int, armIdx:Int}> = null;
+		var armFnVals:Array<haxe.Int64> = null;
 		if (calleeVal >= 0 && ins.a >= 0) {
 			var cIns = fn.insts[calleeVal];
 			if (cIns != null && !cIns.dead && cIns.op == SsaOp.GET_PROP_POLY && cIns.a == ins.a) {
@@ -468,6 +466,8 @@ class SsaInline {
 				var gcnt = Mem.getI32(gic, Val.PIC_COUNT);
 				if (gcnt >= 2 && gcnt <= Val.PIC_MAX_WAYS) {
 					var sw:Array<{sid:Int, armIdx:Int}> = [];
+					var fvs:Array<haxe.Int64> = [for (_ in 0...n) Val.UNDEF()];
+					var hasFv:Array<Bool> = [for (_ in 0...n) false];
 					var allOk = true;
 					for (w in 0...gcnt) {
 						var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
@@ -479,22 +479,96 @@ class SsaInline {
 						var aIdx = -1;
 						for (k in 0...n) if (cps[k].id == wpid) { aIdx = k; break; }
 						if (aIdx < 0) { allOk = false; break; }
+						if (hasFv[aIdx] && fvs[aIdx] != wpv) { allOk = false; break; }
+						fvs[aIdx] = wpv;
+						hasFv[aIdx] = true;
 						sw.push({sid: wsid, armIdx: aIdx});
 					}
-					if (allOk) shapeWays = sw;
+					if (allOk) { shapeWays = sw; armFnVals = fvs; }
 				}
 			}
 		}
 
-		// Wire 2..4-way dispatch cascade: either direct BRANCH_OBJ_SHAPE or BRANCH_FN_PID!
+		var post = splitBlock(fn, b, idx);
+
+		// When shape-fused, pass a rematerializable CONST_VAL(wpv) per arm so cloned callee deopts don't keep GET_PROP_POLY alive!
+		var armCalleeVals:Array<Int> = null;
+		if (shapeWays != null) {
+			armCalleeVals = [];
+			for (k in 0...n) {
+				var fc = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+				fc.imm64 = armFnVals[k];
+				armCalleeVals.push(fc.id);
+			}
+		}
+		var sps = [for (k in 0...n) spliceCallee(fn, cfns[k], armCalleeVals != null ? armCalleeVals[k] : calleeVal, selfVal, ins.args, post, ins, false, -1)];
+
+		// Wire 2..4-way dispatch cascade: either direct GUARD_OBJ_SHAPES + BRANCH_OBJ_SHAPE or BRANCH_FN_PID!
 		var curBlk = b;
 		if (shapeWays != null) {
+			var cIns = fn.insts[calleeVal];
+			var sids:Array<Int> = [];
+			for (sw in shapeWays) if (sids.indexOf(sw.sid) < 0) sids.push(sw.sid);
+			sids.sort((a, b) -> a - b);
+			// Emit ONE GUARD_OBJ_SHAPES(recv, sids) returning unboxed Obj* PTR (uses cIns.deoptId if in same block so cIns dies!)
+			var canKillPoly = cIns.blk == b.id && cIns.deoptId >= 0;
+			if (canKillPoly) {
+				var ciIdx = b.insts.indexOf(cIns);
+				if (ciIdx < 0) canKillPoly = false;
+				else {
+					for (k in (ciIdx + 1)...b.insts.length) {
+						var mid = b.insts[k];
+						if (!mid.dead && SsaOp.hasSideEffect(mid.op) && mid.op != SsaOp.GUARD_EPOCH) { canKillPoly = false; break; }
+					}
+				}
+			}
+			var gsAll = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPES, SsaRep.PTR);
+			gsAll.a = ins.a;
+			gsAll.sids = sids;
+			gsAll.deoptId = canKillPoly ? cIns.deoptId : ins.callPreDeopt;
+
+			// Count remaining uses of calleeVal across fn (including post & deopts) — if none, kill GET_PROP_POLY!
+			if (canKillPoly) {
+				var otherUse = false;
+				var liveDeopts:Array<Int> = [];
+				for (ub in fn.blocks) {
+					for (phi in ub.phis) if (!phi.dead && phi.args != null && phi.args.indexOf(calleeVal) >= 0) { otherUse = true; break; }
+					if (otherUse) break;
+					for (ui in ub.insts) {
+						if (ui.dead || ui.id == ins.id) continue;
+						if (ui.a == calleeVal || ui.b == calleeVal || ui.c == calleeVal || (ui.args != null && ui.args.indexOf(calleeVal) >= 0)) {
+							otherUse = true; break;
+						}
+						if (ui.deoptId >= 0) liveDeopts.push(ui.deoptId);
+						if (ui.callPreDeopt >= 0) liveDeopts.push(ui.callPreDeopt);
+						if (ui.callPostDeopt >= 0) liveDeopts.push(ui.callPostDeopt);
+					}
+					if (otherUse || ub.termA == calleeVal || ub.termB == calleeVal) { otherUse = true; break; }
+					if (ub.termDeopt >= 0) liveDeopts.push(ub.termDeopt);
+					if (ub.entryDeoptId >= 0) liveDeopts.push(ub.entryDeoptId);
+				}
+				if (!otherUse) {
+					for (did in liveDeopts) {
+						var curD = did;
+						while (curD >= 0 && curD < fn.deopts.length) {
+							var d = fn.deopts[curD];
+							if (d.fnValId == calleeVal || d.ctorThisValId == calleeVal || d.vals.indexOf(calleeVal) >= 0) {
+								otherUse = true; break;
+							}
+							curD = d.parentDeoptId;
+						}
+						if (otherUse) break;
+					}
+				}
+				if (!otherUse) cIns.dead = true;
+			}
+
 			var nw = shapeWays.length;
 			for (w in 0...(nw - 1)) {
 				var nextChk = new SsaBlock(fn.blocks.length, b.startPc, b.startPc);
 				fn.blocks.push(nextChk);
 				curBlk.term = SsaTerm.BRANCH_OBJ_SHAPE;
-				curBlk.termA = ins.a;
+				curBlk.termA = gsAll.id;
 				curBlk.termCmp = shapeWays[w].sid;
 				var tgt = sps[shapeWays[w].armIdx].entryBid;
 				curBlk.termT0 = tgt;
@@ -504,14 +578,13 @@ class SsaInline {
 				nextChk.preds.push(curBlk.id);
 				curBlk = nextChk;
 			}
+			// Last arm falls straight through with ZERO extra shape check (gsAll already proved shape ∈ sids!)
 			var lastW = shapeWays[nw - 1];
-			var gsLast = fn.addInst(curBlk, SsaOp.GUARD_OBJ_SHAPE, SsaRep.PTR);
-			gsLast.a = ins.a;
-			gsLast.imm = lastW.sid;
-			gsLast.deoptId = ins.callPreDeopt;
 			var lastTgt = sps[lastW.armIdx].entryBid;
 			curBlk.term = SsaTerm.JUMP;
 			curBlk.termT0 = lastTgt;
+			curBlk.termA = gsAll.id; // compile-time proof for SsaOpt.runGvn!
+			curBlk.termCmp = lastW.sid;
 			curBlk.succs = [lastTgt];
 			fn.blocks[lastTgt].preds.push(curBlk.id);
 		} else {

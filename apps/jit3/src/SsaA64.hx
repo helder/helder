@@ -3005,6 +3005,37 @@ class SsaA64 {
 				var t0 = b.termT0;
 				var t1 = b.termT1;
 				var needT0Copy = fn.blocks[t0].phis.length > 0;
+				var needT1Copy = fn.blocks[t1].phis.length > 0;
+
+				// Fallthrough inversion: when true target `t0` is immediately next with no phi copies,
+				// branch on the inverted condition to `t1` and fall straight through into `t0`!
+				var isShapePtr = b.term == SsaTerm.BRANCH_OBJ_SHAPE && fn.insts[b.termA].rep == SsaRep.PTR;
+				if (t0 == nextBid && !needT0Copy && (b.term == SsaTerm.BRANCH_BOOL || b.term == SsaTerm.BRANCH_I32 || isShapePtr)) {
+					var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
+					if (b.term == SsaTerm.BRANCH_BOOL) {
+						var r = getGpr(b.termA, 0);
+						a.cbz(false, r, falseTarget, false); // cbz -> falseTarget
+					} else if (isShapePtr) {
+						var r = getGpr(b.termA, 0);
+						a.ldst(true, 4, false, false, 17, r, Val.OBJ_SHAPE_ID);
+						if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
+						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
+						a.bcond(Asm.NE, falseTarget);
+					} else {
+						var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
+						a.cmpR(false, r1, r2);
+						a.bcond(intCond(SsaOpt.invertCmp(b.termCmp)), falseTarget);
+					}
+					if (needT1Copy) {
+						cold.push(() -> {
+							a.bind(falseTarget);
+							emitPhiCopies(b.id, t1);
+							a.bLabel(blkLabels[t1]);
+						});
+					}
+					return;
+				}
+
 				var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
 
 				if (b.term == SsaTerm.BRANCH_BOOL) {
@@ -3023,15 +3054,22 @@ class SsaA64 {
 					a.bind(miss);
 				} else if (b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
 					var r = getGpr(b.termA, 0);
-					var miss = a.newLabel();
-					checkTag(r, 4); // T_OBJ (-4)
-					a.bcond(Asm.NE, miss);
-					a.logicI(0, true, 16, r, -1, 0xFFFF);
-					a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-					if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
-					else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
-					a.bcond(Asm.EQ, trueTarget);
-					a.bind(miss);
+					if (isShapePtr) {
+						a.ldst(true, 4, false, false, 17, r, Val.OBJ_SHAPE_ID);
+						if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
+						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
+						a.bcond(Asm.EQ, trueTarget);
+					} else {
+						var miss = a.newLabel();
+						checkTag(r, 4); // T_OBJ (-4)
+						a.bcond(Asm.NE, miss);
+						a.logicI(0, true, 16, r, -1, 0xFFFF);
+						a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+						if (b.termCmp >= 0 && b.termCmp < 4096) a.cmpI(false, 17, b.termCmp);
+						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
+						a.bcond(Asm.EQ, trueTarget);
+						a.bind(miss);
+					}
 				} else if (b.term == SsaTerm.BRANCH_I32) {
 					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
 					a.cmpR(false, r1, r2);
