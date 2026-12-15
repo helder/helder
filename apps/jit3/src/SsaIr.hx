@@ -2422,6 +2422,7 @@ class SsaRegAlloc {
 		var end   = [for (_ in 0...nv) -1];
 		var weight = [for (_ in 0...nv) 0];
 		var maxDepth = [for (_ in 0...nv) 0];
+		var hotDepth = [for (_ in 0...nv) -1];
 		var callPositions:Array<Int> = [];
 		var callDepths:Array<Int> = [];
 		var callInsts:Array<SsaInst> = [];
@@ -2452,6 +2453,7 @@ class SsaRegAlloc {
 					start[phi.id] = pos;
 					if (end[phi.id] < pos) end[phi.id] = pos;
 					if (maxDepth[phi.id] < d) maxDepth[phi.id] = d;
+					if (hotDepth[phi.id] < d) hotDepth[phi.id] = d;
 					weight[phi.id] += bw;
 				}
 				pos += 2;
@@ -2468,6 +2470,7 @@ class SsaRegAlloc {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
 						if (maxDepth[vid] < d) maxDepth[vid] = d;
+						if (hotDepth[vid] < d) hotDepth[vid] = d;
 						weight[vid] += bw;
 					}
 				}
@@ -2505,8 +2508,8 @@ class SsaRegAlloc {
 			}
 			// Terminator uses
 			var tp = pos;
-			if (b.termA >= 0) { if (end[b.termA] < tp) end[b.termA] = tp; if (maxDepth[b.termA] < d) maxDepth[b.termA] = d; weight[b.termA] += bw; }
-			if (b.termB >= 0) { if (end[b.termB] < tp) end[b.termB] = tp; if (maxDepth[b.termB] < d) maxDepth[b.termB] = d; weight[b.termB] += bw; }
+			if (b.termA >= 0) { if (end[b.termA] < tp) end[b.termA] = tp; if (maxDepth[b.termA] < d) maxDepth[b.termA] = d; if (hotDepth[b.termA] < d) hotDepth[b.termA] = d; weight[b.termA] += bw; }
+			if (b.termB >= 0) { if (end[b.termB] < tp) end[b.termB] = tp; if (maxDepth[b.termB] < d) maxDepth[b.termB] = d; if (hotDepth[b.termB] < d) hotDepth[b.termB] = d; weight[b.termB] += bw; }
 			inline function useDeoptEnd(vid:Int) {
 				if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op) && end[vid] < tp) end[vid] = tp;
 			}
@@ -2532,7 +2535,7 @@ class SsaRegAlloc {
 					var off = (s == 0 && sb.phis.length > 0 && sb.phis[0].args.length == sb.preds.length + 1) ? 1 : 0;
 					for (phi in sb.phis) {
 						var src = phi.args[off + pi];
-						if (src >= 0) { if (end[src] < tp) end[src] = tp; if (maxDepth[src] < d) maxDepth[src] = d; weight[src] += bw; }
+						if (src >= 0) { if (end[src] < tp) end[src] = tp; if (maxDepth[src] < d) maxDepth[src] = d; if (hotDepth[src] < d) hotDepth[src] = d; weight[src] += bw; }
 					}
 				}
 			}
@@ -2616,7 +2619,7 @@ class SsaRegAlloc {
 				active = nextActive;
 
 				var chosen = -1;
-				var canUseCallerAroundOuterCall = crossesCall[v] && maxDepth[v] > maxCallDepth[v];
+				var canUseCallerAroundOuterCall = crossesCall[v] && hotDepth[v] > maxCallDepth[v];
 				if (!crossesCall[v] && freeCaller.length > 0) {
 					chosen = freeCaller.pop();
 				} else if (freeCallee.length > 0) {
@@ -2630,15 +2633,15 @@ class SsaRegAlloc {
 					fn.loc[v] = chosen;
 					active.push(v);
 				} else {
-					// Spill strictly shallower loop-depth active interval, else furthest-ending eligible active interval
+					// Spill strictly shallower hotDepth active interval (deopt-only = -1!), else furthest-ending eligible active interval
 					var bestIdx = -1;
-					var bestD = maxDepth[v];
+					var bestD = hotDepth[v];
 					var bestEnd = end[v];
 					for (i in 0...active.length) {
 						var av = active[i];
 						var r = fn.loc[av];
 						if (crossesCall[v] && !canUseCallerAroundOuterCall && callee.indexOf(r) < 0) continue;
-						var ad = maxDepth[av];
+						var ad = hotDepth[av];
 						if (ad < bestD || (ad == bestD && end[av] > bestEnd)) {
 							bestD = ad;
 							bestEnd = end[av];

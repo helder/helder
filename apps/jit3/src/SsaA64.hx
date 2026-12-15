@@ -126,6 +126,21 @@ class SsaA64 {
 	inline function fjcvtzs(wd:Int, dn:Int) a.b.u32(0x1E7E0000 | ((dn & 31) << 5) | (wd & 31));
 	// Single-instruction ARM64 logical-immediate OR: ORR Xd, Xn, #0xFFFF000000000000 (N=1, immr=16, imms=15)
 	inline function boxIntTag(xd:Int, xn:Int) a.b.u32(0xB2400000 | (1 << 22) | (16 << 16) | (15 << 10) | ((xn & 31) << 5) | (xd & 31));
+	// 3-ins ARM64 T_OBJ tag check + untag: EOR dst, s, #0xFFFC000000000000; TST dst, #0xFFFF000000000000; B.NE deopt
+	inline function checkUntagObj(d:Int, s:Int, deopt:Int) {
+		var dst = (d == s) ? 16 : d;
+		a.b.u32(0xD2400000 | (1 << 22) | (14 << 16) | (13 << 10) | ((s & 31) << 5) | (dst & 31));
+		a.b.u32(0xF240001F | (1 << 22) | (16 << 16) | (15 << 10) | ((dst & 31) << 5));
+		a.bcond(Asm.NE, deopt);
+		if (dst != d) a.movR(true, d, dst);
+	}
+	inline function lowMaskBits(v:Int):Int {
+		if (v <= 0 || (v & (v + 1)) != 0) return 0;
+		var n = 0;
+		var t = v;
+		while (t != 0) { n++; t = t >>> 1; }
+		return n <= 31 ? n : 0;
+	}
 	inline function cmpTint(r:Int) {
 		var sc = r == 17 ? 16 : 17;
 		a.movI(true, sc, 0, 0xFFFF0000);
@@ -840,10 +855,8 @@ class SsaA64 {
 			case SsaOp.GUARD_OBJ_SHAPE:
 				var s = getGpr(ins.a, 0);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 4); // T_OBJ (-4)
-				a.bcond(Asm.NE, deopt);
 				var d = dstGpr(ins.id, 0);
-				a.logicI(0, true, d, s, -1, 0xFFFF); // Obj*
+				checkUntagObj(d, s, deopt);
 				a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
 				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
 				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
@@ -865,10 +878,8 @@ class SsaA64 {
 			case SsaOp.GUARD_OBJ_SHAPES:
 				var s = getGpr(ins.a, 0);
 				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 4); // T_OBJ (-4)
-				a.bcond(Asm.NE, deopt);
 				var d = dstGpr(ins.id, 0);
-				a.logicI(0, true, d, s, -1, 0xFFFF); // Obj*
+				checkUntagObj(d, s, deopt);
 				a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
 				var ok = a.newLabel();
 				var last = ins.sids.length - 1;
@@ -1169,16 +1180,37 @@ class SsaA64 {
 				});
 
 			case SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
 				var lop = ins.op == SsaOp.BAND_I32 ? 0 : (ins.op == SsaOp.BOR_I32 ? 1 : 2);
-				a.logicR(lop, false, d, r1, r2);
+				var bi = fn.insts[ins.b];
+				var nb = bi.op == SsaOp.CONST_I32 ? lowMaskBits(bi.imm) : 0;
+				if (nb > 0) {
+					var baseOp = lop == 0 ? 0x12000000 : (lop == 1 ? 0x32000000 : 0x52000000);
+					a.b.u32(baseOp | (((nb - 1) & 31) << 10) | ((r1 & 31) << 5) | (d & 31));
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.logicR(lop, false, d, r1, r2);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.SHL_I32 | SsaOp.SAR_I32:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
-				a.dp2(ins.op == SsaOp.SHL_I32 ? 2 : 4, false, d, r1, r2);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					var k = bi.imm & 31;
+					if (k == 0) {
+						a.movR(false, d, r1);
+					} else if (ins.op == SsaOp.SHL_I32) {
+						a.b.u32(0x53000000 | (((32 - k) & 31) << 16) | (((31 - k) & 31) << 10) | ((r1 & 31) << 5) | (d & 31));
+					} else {
+						a.b.u32(0x13007C00 | ((k & 31) << 16) | ((r1 & 31) << 5) | (d & 31));
+					}
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.dp2(ins.op == SsaOp.SHL_I32 ? 2 : 4, false, d, r1, r2);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.BNOT_I32:
@@ -1194,10 +1226,18 @@ class SsaA64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.USHR_VAL:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
 				var big = a.newLabel(), done = a.newLabel();
-				a.dp2(3, false, 16, r1, r2); // lsrv w16, r1, r2 (zero-extends to x16)
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					var k = bi.imm & 31;
+					if (k == 0) a.movR(false, 16, r1);
+					else a.b.u32(0x53007C00 | ((k & 31) << 16) | ((r1 & 31) << 5) | 16);
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.dp2(3, false, 16, r1, r2); // lsrv w16, r1, r2 (zero-extends to x16)
+				}
 				a.tbz(16, 31, big, true);
 				boxIntTag(d, 16);
 				a.bind(done);
@@ -1281,9 +1321,15 @@ class SsaA64 {
 
 			// ---- Comparisons -> BOOL ----
 			case SsaOp.CMP_I32:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
-				a.cmpR(false, r1, r2);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32 && bi.imm >= 0 && bi.imm <= 4095) {
+					a.cmpI(false, r1, bi.imm);
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.cmpR(false, r1, r2);
+				}
 				a.cset(false, d, intCond(ins.imm));
 				putGpr(ins.id, d);
 
@@ -3108,10 +3154,8 @@ class SsaA64 {
 					var otherSid = gs.sids[0] == b.termCmp ? gs.sids[1] : gs.sids[0];
 					var s = getGpr(gs.a, 0);
 					var deopt = deoptLabels[gs.deoptId];
-					checkTag(s, 4); // T_OBJ (-4)
-					a.bcond(Asm.NE, deopt);
 					var d = dstGpr(gs.id, 0);
-					a.logicI(0, true, d, s, -1, 0xFFFF); // Obj*
+					checkUntagObj(d, s, deopt);
 					putGpr(gs.id, d);
 					a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
 					if (t0 == nextBid && !needT0Copy) {
@@ -3167,8 +3211,14 @@ class SsaA64 {
 						else { a.movI(false, 16, b.termCmp, 0); a.cmpR(false, 17, 16); }
 						a.bcond(Asm.NE, falseTarget);
 					} else {
-						var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
-						a.cmpR(false, r1, r2);
+						var r1 = getGpr(b.termA, 0);
+						var bi = fn.insts[b.termB];
+						if (bi.op == SsaOp.CONST_I32 && bi.imm >= 0 && bi.imm <= 4095) {
+							a.cmpI(false, r1, bi.imm);
+						} else {
+							var r2 = getGpr(b.termB, 1);
+							a.cmpR(false, r1, r2);
+						}
 						a.bcond(intCond(SsaOpt.invertCmp(b.termCmp)), falseTarget);
 					}
 					if (needT1Copy) {
@@ -3219,8 +3269,14 @@ class SsaA64 {
 						a.bind(miss);
 					}
 				} else if (b.term == SsaTerm.BRANCH_I32) {
-					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
-					a.cmpR(false, r1, r2);
+					var r1 = getGpr(b.termA, 0);
+					var bi = fn.insts[b.termB];
+					if (bi.op == SsaOp.CONST_I32 && bi.imm >= 0 && bi.imm <= 4095) {
+						a.cmpI(false, r1, bi.imm);
+					} else {
+						var r2 = getGpr(b.termB, 1);
+						a.cmpR(false, r1, r2);
+					}
 					a.bcond(intCond(b.termCmp), trueTarget);
 				} else if (b.term == SsaTerm.BRANCH_F64) {
 					var f1 = getFpr(b.termA, 0), f2 = getFpr(b.termB, 1);

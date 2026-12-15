@@ -1009,15 +1009,26 @@ class SsaX64 {
 
 			case SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32:
 				getGprIn(ins.a, Asm.RAX);
-				var r2 = getGpr(ins.b, Asm.RCX);
 				var op = ins.op == SsaOp.BAND_I32 ? Asm.AND : (ins.op == SsaOp.BOR_I32 ? Asm.OR : Asm.XOR);
-				a.aluRR(op, 4, Asm.RAX, r2);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					a.aluRI(op, 4, Asm.RAX, bi.imm);
+				} else {
+					var r2 = getGpr(ins.b, Asm.RCX);
+					a.aluRR(op, 4, Asm.RAX, r2);
+				}
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.SHL_I32 | SsaOp.SAR_I32:
 				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.shiftCl(ins.op == SsaOp.SHL_I32 ? Asm.SHL : Asm.SAR, 4, Asm.RAX);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					var k = bi.imm & 31;
+					if (k != 0) a.shiftI(ins.op == SsaOp.SHL_I32 ? Asm.SHL : Asm.SAR, 4, Asm.RAX, k);
+				} else {
+					getGprIn(ins.b, Asm.RCX);
+					a.shiftCl(ins.op == SsaOp.SHL_I32 ? Asm.SHL : Asm.SAR, 4, Asm.RAX);
+				}
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.BNOT_I32:
@@ -1033,8 +1044,14 @@ class SsaX64 {
 
 			case SsaOp.USHR_VAL:
 				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				a.shiftCl(Asm.SHR, 4, Asm.RAX);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					var k = bi.imm & 31;
+					if (k != 0) a.shiftI(Asm.SHR, 4, Asm.RAX, k);
+				} else {
+					getGprIn(ins.b, Asm.RCX);
+					a.shiftCl(Asm.SHR, 4, Asm.RAX);
+				}
 				var big = a.newLabel(), done = a.newLabel();
 				a.testRR(4, Asm.RAX, Asm.RAX);
 				a.jcc(CC.S, big);
@@ -1156,10 +1173,16 @@ class SsaX64 {
 
 			// ---- Comparisons -> BOOL ----
 			case SsaOp.CMP_I32:
-				var r1 = getGpr(ins.a, Asm.RAX), r2 = getGpr(ins.b, Asm.RCX);
+				var r1 = getGpr(ins.a, Asm.RAX);
 				a.movRI(4, Asm.RDX, 0);
 				a.movRI(4, Asm.R11, 1);
-				a.aluRR(Asm.CMP, 4, r1, r2);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					a.aluRI(Asm.CMP, 4, r1, bi.imm);
+				} else {
+					var r2 = getGpr(ins.b, Asm.RCX);
+					a.aluRR(Asm.CMP, 4, r1, r2);
+				}
 				a.cmovRR(intCC(ins.imm), 4, Asm.RDX, Asm.R11);
 				putGpr(ins.id, Asm.RDX);
 
@@ -3141,8 +3164,14 @@ class SsaX64 {
 						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
 						a.jcc(CC.NE, falseTarget);
 					} else {
-						var r1 = getGpr(b.termA, Asm.RAX), r2 = getGpr(b.termB, Asm.RCX);
-						a.aluRR(Asm.CMP, 4, r1, r2);
+						var r1 = getGpr(b.termA, Asm.RAX);
+						var bi = fn.insts[b.termB];
+						if (bi.op == SsaOp.CONST_I32) {
+							a.aluRI(Asm.CMP, 4, r1, bi.imm);
+						} else {
+							var r2 = getGpr(b.termB, Asm.RCX);
+							a.aluRR(Asm.CMP, 4, r1, r2);
+						}
 						a.jcc(intCC(SsaOpt.invertCmp(b.termCmp)), falseTarget);
 					}
 					if (needT1Copy) {
@@ -3191,8 +3220,14 @@ class SsaX64 {
 						a.bind(miss);
 					}
 				} else if (b.term == SsaTerm.BRANCH_I32) {
-					var r1 = getGpr(b.termA, Asm.RAX), r2 = getGpr(b.termB, Asm.RCX);
-					a.aluRR(Asm.CMP, 4, r1, r2);
+					var r1 = getGpr(b.termA, Asm.RAX);
+					var bi = fn.insts[b.termB];
+					if (bi.op == SsaOp.CONST_I32) {
+						a.aluRI(Asm.CMP, 4, r1, bi.imm);
+					} else {
+						var r2 = getGpr(b.termB, Asm.RCX);
+						a.aluRR(Asm.CMP, 4, r1, r2);
+					}
 					a.jcc(intCC(b.termCmp), trueTarget);
 				} else if (b.term == SsaTerm.BRANCH_F64) {
 					var f1 = getFpr(b.termA, Asm.XMM0), f2 = getFpr(b.termB, Asm.XMM0 + 1);

@@ -125,6 +125,11 @@ class SsaOpt {
 		// 4b. Provably-safe interval/range narrowing (MUL/ADD/SUB_I32_OVF -> non-ovf, preserving JS -0)
 		runRangeNarrow(fn);
 
+		// 4c. Sink exit-only loop-header BOX_I32/BOX_F64 into dominating exit blocks
+		if (loops.length > 0) {
+			sinkLoopHeaderBoxes(fn, idom, loops);
+		}
+
 		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
 		elideRedundantHoleChecks(fn);
 	}
@@ -540,8 +545,112 @@ class SsaOpt {
 		}
 	}
 
+	static function sinkLoopHeaderBoxes(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
+		for (L in loops) {
+			var hb = fn.blocks[L.header];
+			var toSink:Array<{ins:SsaInst, dstBlk:Int}> = [];
+			for (ins in hb.insts) {
+				if (ins.dead || (ins.op != SsaOp.BOX_I32 && ins.op != SsaOp.BOX_F64) || ins.a < 0) continue;
+				// Check all real uses (insts, phis, terminators): must have >= 1 use, ALL outside L.body!
+				var useBlks:Array<Int> = [];
+				var inLoopUse = false;
+				for (bid in fn.rpo) {
+					var b = fn.blocks[bid];
+					for (phi in b.phis) {
+						if (phi.dead || phi.args == null) continue;
+						for (pi in 0...phi.args.length) {
+							if (phi.args[pi] == ins.id) {
+								var predBid = b.preds[pi];
+								if (L.body.exists(predBid)) { inLoopUse = true; break; }
+								if (useBlks.indexOf(predBid) < 0) useBlks.push(predBid);
+							}
+						}
+						if (inLoopUse) break;
+					}
+					if (inLoopUse) break;
+					for (ui in b.insts) {
+						if (ui.dead) continue;
+						if (ui.a == ins.id || ui.b == ins.id || ui.c == ins.id || (ui.args != null && ui.args.indexOf(ins.id) >= 0)) {
+							if (L.body.exists(bid)) { inLoopUse = true; break; }
+							if (useBlks.indexOf(bid) < 0) useBlks.push(bid);
+						}
+					}
+					if (inLoopUse) break;
+					if (b.termA == ins.id || b.termB == ins.id) {
+						if (L.body.exists(bid)) { inLoopUse = true; break; }
+						if (useBlks.indexOf(bid) < 0) useBlks.push(bid);
+					}
+				}
+				if (inLoopUse || useBlks.length == 0) continue;
+				// Find a single outside-loop block (in useBlks) that dominates all useBlks and is dominated by L.header
+				var target = useBlks[0];
+				for (ub in useBlks) {
+					if (dominates(idom, ub, target)) target = ub;
+				}
+				var allDom = !L.body.exists(target) && dominates(idom, L.header, target);
+				if (allDom) {
+					for (ub in useBlks) if (!dominates(idom, target, ub)) { allDom = false; break; }
+				}
+				if (allDom) toSink.push({ins: ins, dstBlk: target});
+			}
+			if (toSink.length == 0) continue;
+			var sunkMap:Map<Int, Int> = new Map();
+			for (s in toSink) {
+				sunkMap.set(s.ins.id, s.ins.a);
+				s.ins.blk = s.dstBlk;
+				fn.blocks[s.dstBlk].insts.unshift(s.ins);
+			}
+			// Unwrap sunk BOXes from deopt snapshots (storeDeoptVal natively boxes I32/F64!)
+			for (d in fn.deopts) {
+				for (k in 0...d.vals.length) {
+					if (sunkMap.exists(d.vals[k])) d.vals[k] = sunkMap.get(d.vals[k]);
+				}
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					for (k in 0...vo.fieldVals.length) {
+						if (sunkMap.exists(vo.fieldVals[k])) vo.fieldVals[k] = sunkMap.get(vo.fieldVals[k]);
+					}
+				}
+			}
+			var keep:Array<SsaInst> = [];
+			for (ins in hb.insts) if (!sunkMap.exists(ins.id)) keep.push(ins);
+			hb.insts = keep;
+		}
+	}
+
 	static function runRangeNarrow(fn:SsaFunc) {
 		var nv = fn.insts.length;
+		// Track which SSA values have any -0-observable use (deopts, PHIs, SUB/MUL/DIV/BOX/RET/etc.)
+		var negZeroObs = [for (_ in 0...nv) false];
+		for (d in fn.deopts) {
+			for (dv in d.vals) if (dv >= 0 && dv < nv) negZeroObs[dv] = true;
+			if (d.fnValId >= 0 && d.fnValId < nv) negZeroObs[d.fnValId] = true;
+			if (d.ctorThisValId >= 0 && d.ctorThisValId < nv) negZeroObs[d.ctorThisValId] = true;
+			if (d.virtObjs != null) for (vo in d.virtObjs) {
+				if (vo.ntValId >= 0 && vo.ntValId < nv) negZeroObs[vo.ntValId] = true;
+				for (fv in vo.fieldVals) if (fv >= 0 && fv < nv) negZeroObs[fv] = true;
+			}
+		}
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			for (phi in b.phis) if (!phi.dead && phi.args != null) for (a in phi.args) if (a >= 0) negZeroObs[a] = true;
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				var safeOp = ins.op == SsaOp.BAND_I32 || ins.op == SsaOp.BOR_I32 || ins.op == SsaOp.BXOR_I32
+					|| ins.op == SsaOp.SHL_I32 || ins.op == SsaOp.SAR_I32 || ins.op == SsaOp.CMP_I32
+					|| ins.op == SsaOp.ADD_I32 || ins.op == SsaOp.ADD_I32_OVF;
+				if (!safeOp) {
+					if (ins.a >= 0) negZeroObs[ins.a] = true;
+					if (ins.b >= 0) negZeroObs[ins.b] = true;
+					if (ins.c >= 0) negZeroObs[ins.c] = true;
+					if (ins.args != null) for (a in ins.args) if (a >= 0) negZeroObs[a] = true;
+				}
+			}
+			if (b.term != SsaTerm.BRANCH_I32) {
+				if (b.termA >= 0) negZeroObs[b.termA] = true;
+				if (b.termB >= 0) negZeroObs[b.termB] = true;
+			}
+		}
+
 		var minV = [for (_ in 0...nv) -2147483648.0];
 		var maxV = [for (_ in 0...nv) 2147483647.0];
 		for (bid in fn.rpo) {
@@ -605,7 +714,7 @@ class SsaOpt {
 						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
 							var noNegZero = (mnA >= 0.0 && mnB >= 0.0) || (mnA > 0.0 && mxB < 0.0)
 								|| (mxA < 0.0 && mnB > 0.0) || (mxA < 0.0 && mxB < 0.0);
-							if (ins.op == SsaOp.MUL_I32_OVF && noNegZero) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
+							if (ins.op == SsaOp.MUL_I32_OVF && (noNegZero || !negZeroObs[id])) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
 							minV[id] = lo; maxV[id] = hi;
 						}
 					case SsaOp.MIN_I32:
