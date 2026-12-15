@@ -704,7 +704,15 @@ class Rt {
 				}
 			}
 			Heap.dictSet(Mem.getPtr(o, Val.OBJ_SHAPE), key, val);
-			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
+			if (Heap.isProtoObj(o)) {
+				if (!Val.isFn(val)) {
+					var rsh = Mem.getPtr(o, Val.OBJ_OVERFLOW);
+					if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getI32(rsh, Val.SH_INLINE_N) < 4 && Mem.getPtr(rsh, Val.SH_TKEY).isNull()) {
+						Mem.setPtr(o, Val.OBJ_OVERFLOW, Heap.newRootShape(4));
+					}
+				}
+				Heap.bumpEpoch();
+			}
 			return -1;
 		}
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
@@ -3032,6 +3040,7 @@ class Rt {
 						for (i in 0...n) Mem.setI32(neu, i * 4, iv);
 						if (!old.isNull() && old != a.add(Val.ARR_INLINE)) Heap.rawFree(old);
 						Mem.setPtr(a, Val.ARR_DATA, neu);
+						Heap.markSlabHasExt(a);
 						Mem.setI32(a, Val.ARR_CAP, n);
 						Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
 						return self;

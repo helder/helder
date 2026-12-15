@@ -801,8 +801,28 @@ class Gc {
 				keepSlabs.push(slab);
 				continue;
 			}
-			// O(1) empty nursery slab fast reclaim: no old objects, no survivors, no external mallocs!
-			if (minor && !slab.hasOld && !slab.hasMarked && !slab.hasExt) {
+			// Fast reclaim for 100% dead young slabs (no old objects, no survivors)
+			if (minor && !slab.hasOld && !slab.hasMarked) {
+				if (slab.hasExt) {
+					var cur = slab.base;
+					var end = slab.used;
+					while (Mem.ult(cur.toI64(), end.toI64())) {
+						var sz = Mem.getI32(cur, 0);
+						if (sz <= 0) break;
+						var kind = Mem.getU8(cur, 4);
+						if (kind == Val.GC_OBJ) {
+							if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
+								finalizeDeadObject(cur, kind);
+							}
+						} else if (kind == Val.GC_ARR) {
+							var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
+							if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) finalizeDeadObject(cur, kind);
+						} else if (kind == Val.GC_DICT) {
+							finalizeDeadObject(cur, kind);
+						}
+						cur = cur.add(sz);
+					}
+				}
 				reclaimed += (slab.used.toI64() - slab.base.toI64());
 				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < 24) {
 					slab.used = slab.base;
@@ -897,8 +917,17 @@ class Gc {
 							var off = (cur.toI64() - baseI).toInt();
 							clearBit(bm, off >>> 3);
 						}
-						if (oldHasExt && (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT)) {
-							finalizeDeadObject(cur, kind);
+						if (oldHasExt) {
+							if (kind == Val.GC_OBJ) {
+								if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
+									finalizeDeadObject(cur, kind);
+								}
+							} else if (kind == Val.GC_ARR) {
+								var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
+								if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) finalizeDeadObject(cur, kind);
+							} else if (kind == Val.GC_DICT) {
+								finalizeDeadObject(cur, kind);
+							}
 						}
 						reclaimed += (sz : I64);
 					}
@@ -1003,7 +1032,7 @@ class Gc {
 		Heap.closeActiveSpan();
 		oldBytes += Heap.reusedOldBytes;
 		Heap.reusedOldBytes = (0 : I64);
-		var doMajor = (oldBytes >= majorThreshold) || (Heap.extBytesSinceGC >= Heap.extGcThreshold) || (minorCount >= 64) || (Heap.gcCount == 0);
+		var doMajor = (oldBytes >= majorThreshold) || (Heap.extBytesSinceGC >= Heap.extGcThreshold * (4 : I64)) || (minorCount >= 64) || (Heap.gcCount == 0);
 		isMinor = !doMajor;
 		lastMarkedSlab = null;
 		dirtySlabs.resize(0);

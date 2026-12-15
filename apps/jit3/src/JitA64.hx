@@ -175,7 +175,8 @@ class JitA64 {
 	public static inline var H_STR_ADD             = 76;
 	public static inline var H_NEW_OBJ_N           = 77;
 	public static inline var H_STR_ADD3            = 78;
-	public static inline var H_TOTAL               = 79;
+	public static inline var H_NEW_ARR_LEN         = 79;
+	public static inline var H_TOTAL               = 80;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -278,6 +279,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_STR_ADD * 8, Callback.addr(hStrAdd));
 		Mem.setPtr(helpersTable, H_NEW_OBJ_N * 8, Callback.addr(hNewObjN));
 		Mem.setPtr(helpersTable, H_STR_ADD3 * 8, Callback.addr(hStrAdd3));
+		Mem.setPtr(helpersTable, H_NEW_ARR_LEN * 8, Callback.addr(hNewArrLen));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -415,6 +417,23 @@ class JitA64 {
 	// ---- @:hxmc.callback C-ABI slow-path helpers ----
 
 	@:hxmc.callback @:hxmc.fast static function hAdd(a:I64, b:I64):I64 { prof(0); return Rt.addVals(a, b); }
+	@:hxmc.callback @:hxmc.fast static function hNewArrLen(nVal:I64):I64 {
+		if (Val.isInt(nVal)) {
+			var len = Val.asInt(nVal);
+			if (len > 0) return Val.ofArr(Heap.newArrHoley(len, Rt.arrProto));
+			if (len == 0) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
+			return Rt.throwError("RangeError", "Invalid array length");
+		}
+		if (Val.isDbl(nVal)) {
+			var len = Rt.toInt32(nVal);
+			if (len < 0) return Rt.throwError("RangeError", "Invalid array length");
+			if (len == 0) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
+			return Val.ofArr(Heap.newArrHoley(len, Rt.arrProto));
+		}
+		var a = Heap.newArr(0, 1, Val.ELEM_INT, Rt.arrProto);
+		Heap.arrPush(a, nVal);
+		return Val.ofArr(a);
+	}
 	@:hxmc.callback @:hxmc.fast static function hStrAdd3(a:I64, b:I64, c:I64):I64 {
 		prof(0);
 		var s = Heap.concatStr3(a, b, c);

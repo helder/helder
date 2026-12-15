@@ -1841,8 +1841,21 @@ class SsaA64 {
 					a.ldstR(false, 4, false, false, 2, 4, 1, true, 6);
 					a.bLabel(done);
 					a.bind(notInt);
-					a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.LO, notVal); // ELEM_DBL(1) -> slow (needs int->f64)
-					a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.HI, slow); // accept ELEM_VAL(2) & ELEM_HOLEY(3)
+					var notHoley = a.newLabel();
+					a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.LO, notVal); // ELEM_DBL(1)
+					a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.HI, notHoley); // accept ELEM_VAL(2) & ELEM_HOLEY(3)
+					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
+					emitWb(16, ins.c);
+					a.bLabel(done);
+					a.bind(notHoley);
+					a.cmpI(false, 17, Val.ELEM_HOLEY_DBL); a.bcond(Asm.NE, slow);
+					var hdNonDbl = a.newLabel();
+					cmpTmin(2); a.bcond(Asm.HS, hdNonDbl);
+					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
+					a.bLabel(done);
+					a.bind(hdNonDbl);
+					a.movI(false, 5, Val.ELEM_HOLEY, 0);
+					a.ldst(false, 4, false, false, 5, 16, Val.ARR_KIND);
 					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
 					emitWb(16, ins.c);
 					a.bLabel(done);

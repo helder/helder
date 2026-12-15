@@ -1777,6 +1777,17 @@ class SsaBuilder {
 								var no = fn.addInst(b, SsaOp.NEW_OBJ_H, SsaRep.VAL);
 								cur[ra] = no.id;
 							}
+						} else if (nargs == 1 && bid == Rt.B_ARR_CTOR && !p.hasDeoptedPc(pc)) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							if (ntV != calleeV) {
+								var gf2 = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+								gf2.a = ntV; gf2.imm = tpid; gf2.deoptId = deoptAt(pc);
+							}
+							var na = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							na.a = boxIfNeeded(readVal(rb + 2));
+							na.imm = 79; // JitA64.H_NEW_ARR_LEN
+							cur[ra] = na.id;
 						} else {
 							var cn = fn.addInst(b, SsaOp.CALL_NEW_IC, SsaRep.VAL);
 							cn.a = calleeV;
