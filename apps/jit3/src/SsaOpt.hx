@@ -460,6 +460,17 @@ class SsaOpt {
 			for (bid in fn.rpo) if (body.exists(bid)) bodyList.push(bid);
 			loops.push(new SsaLoop(h, body, bodyList, backs));
 		}
+		// Record a dedicated preheader that already exists (as insertPreheaders recognizes one), so
+		// loops found again after insertPreheaders changed the CFG keep theirs.
+		for (L in loops) {
+			var hb = fn.blocks[L.header];
+			if (L.header == 0 || hb.preds.length == 0) continue;
+			var p = hb.preds[0];
+			if (fn.blocks[p].rpoIdx < 0 || L.body.exists(p) || hdrBack.exists(p) || fn.blocks[p].succs.length != 1) continue;
+			var outside = 0;
+			for (q in hb.preds) if (fn.blocks[q].rpoIdx >= 0 && !L.body.exists(q)) outside++;
+			if (outside == 1) L.preheader = p;
+		}
 		// Sort innermost first (smallest body first)
 		loops.sort((a, b) -> a.bodyList.length - b.bodyList.length);
 		return loops;
