@@ -113,9 +113,24 @@ class SsaX64 {
 		};
 	}
 
+	inline function emitRematGpr(dst:Int, valId:Int) {
+		var ci = fn.insts[valId];
+		if (ci.op == SsaOp.CONST_I32) a.movRI(4, dst, ci.imm)
+		else movI64(dst, ci.imm64);
+	}
+
+	inline function emitRematFpr(dst:Int, valId:Int) {
+		movI64(Asm.R11, fn.insts[valId].imm64);
+		a.movqXR(dst, Asm.R11);
+	}
+
 	inline function getGpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		if (l >= 0) return l;
+		if (l == SsaRegAlloc.LOC_REMAT) {
+			emitRematGpr(scratch, valId);
+			return scratch;
+		}
 		a.load(8, scratch, new M(Asm.RBP, spillOff(l)));
 		return scratch;
 	}
@@ -124,6 +139,8 @@ class SsaX64 {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			if (l != dst) a.movRR(8, dst, l);
+		} else if (l == SsaRegAlloc.LOC_REMAT) {
+			emitRematGpr(dst, valId);
 		} else {
 			a.load(8, dst, new M(Asm.RBP, spillOff(l)));
 		}
@@ -141,6 +158,10 @@ class SsaX64 {
 	inline function getFpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		if (l >= 0) return Asm.XMM0 + l;
+		if (l == SsaRegAlloc.LOC_REMAT) {
+			emitRematFpr(scratch, valId);
+			return scratch;
+		}
 		a.movsdRM(scratch, new M(Asm.RBP, spillOff(l)));
 		return scratch;
 	}
@@ -186,13 +207,19 @@ class SsaX64 {
 
 		var gMoves:Array<{dst:Int, src:Int}> = [];
 		var fMoves:Array<{dst:Int, src:Int}> = [];
+		var rematMoves:Array<{dst:Int, valId:Int, isFpr:Bool}> = [];
 		for (phi in tb.phis) {
 			var srcId = phi.args[pi];
 			var dl = fn.loc[phi.id];
 			var sl = fn.loc[srcId];
 			if (dl == sl) continue;
-			if (phi.rep == SsaRep.F64) fMoves.push({dst: dl, src: sl});
-			else gMoves.push({dst: dl, src: sl});
+			if (sl == SsaRegAlloc.LOC_REMAT) {
+				rematMoves.push({dst: dl, valId: srcId, isFpr: phi.rep == SsaRep.F64});
+			} else if (phi.rep == SsaRep.F64) {
+				fMoves.push({dst: dl, src: sl});
+			} else {
+				gMoves.push({dst: dl, src: sl});
+			}
 		}
 
 		function runMoves(moves:Array<{dst:Int, src:Int}>, isFpr:Bool) {
@@ -231,6 +258,15 @@ class SsaX64 {
 
 		runMoves(gMoves, false);
 		runMoves(fMoves, true);
+		for (rm in rematMoves) {
+			if (rm.isFpr) {
+				if (rm.dst >= 0) emitRematFpr(Asm.XMM0 + rm.dst, rm.valId);
+				else { emitRematFpr(Asm.XMM0, rm.valId); a.movsdMR(new M(Asm.RBP, spillOff(rm.dst)), Asm.XMM0); }
+			} else {
+				if (rm.dst >= 0) emitRematGpr(rm.dst, rm.valId);
+				else { emitRematGpr(Asm.RAX, rm.valId); a.store(8, new M(Asm.RBP, spillOff(rm.dst)), Asm.RAX); }
+			}
+		}
 	}
 
 	function emit():Ptr {
@@ -578,15 +614,18 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.CONST_I32:
+				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
 				a.movRI(4, Asm.RAX, ins.imm);
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.CONST_F64:
+				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
 				movI64(Asm.RAX, ins.imm64);
 				a.movqXR(Asm.XMM0, Asm.RAX);
 				putFpr(ins.id, Asm.XMM0);
 
 			case SsaOp.CONST_VAL:
+				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
 				movI64(Asm.RAX, ins.imm64);
 				putGpr(ins.id, Asm.RAX);
 
@@ -1013,8 +1052,8 @@ class SsaX64 {
 				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
 				a.movzx8(Asm.RCX, new M(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, 128); a.jcc(CC.AE, dl);
-				a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RDX, new M(Asm.R10, JitA64.H_CONST_ASCII1 * 8));
+				a.load(8, Asm.RDX, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RDX, new M(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
 				a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
 				movI64(Asm.RCX, Val.TAG_STR());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);

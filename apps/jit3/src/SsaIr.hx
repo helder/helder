@@ -2335,6 +2335,8 @@ class SsaBuilder {
 // Cold deopt blocks are NOT in RPO so exit spills never stretch hot intervals!
 @:hxmc.unsafe(gc)
 class SsaRegAlloc {
+	public static inline var LOC_REMAT = -0x40000000;
+
 	public static function run(fn:SsaFunc, calleeGprs:Array<Int>, callerGprs:Array<Int>, calleeFprs:Array<Int>, callerFprs:Array<Int>) {
 		var nv = fn.insts.length;
 		var start = [for (_ in 0...nv) 0x3FFFFFFF];
@@ -2507,6 +2509,10 @@ class SsaRegAlloc {
 			var order:Array<Int> = [];
 			for (v in 0...nv) {
 				if (fn.insts[v].dead || end[v] < start[v] || !SsaOp.hasResult(fn.insts[v].op)) continue;
+				if (SsaOp.isRematConst(fn.insts[v].op)) {
+					fn.loc[v] = LOC_REMAT;
+					continue;
+				}
 				var vf = fn.insts[v].rep == SsaRep.F64;
 				if (vf == isFpr) order.push(v);
 			}
