@@ -21,7 +21,7 @@ import hxmc.unsafe.Ptr;
 //   TAG_INT  = 0xFFFF_0000_0000_0000 | uint32(i)
 @:hxmc.unsafe(gc)
 class Val {
-	// Tag prefixes (16-bit top tags)
+	// Tag prefixes (16-bit top tags; 0xFFF8 is reserved for x86-64 hardware negative QNaN)
 	public static inline var T_CELL = 0xFFF9;
 	public static inline var T_FN   = 0xFFFA;
 	public static inline var T_ARR  = 0xFFFB;
@@ -58,11 +58,12 @@ class Val {
 	public static inline function isArr(v:I64):Bool  return tagOf(v) == T_ARR;
 	public static inline function isFn(v:I64):Bool   return tagOf(v) == T_FN;
 	public static inline function isCell(v:I64):Bool return tagOf(v) == T_CELL;
+	public static inline function isSym(v:I64):Bool  return tagOf(v) == T_SPEC && (v & PTR_MASK()) > (5 : I64);
 	public static inline function isBool(v:I64):Bool return v == FALSE() || v == TRUE();
 	public static inline function isNullish(v:I64):Bool return v == UNDEF() || v == NULL();
 	public static inline function isPtr(v:I64):Bool {
 		var t = tagOf(v);
-		return t >= T_CELL && t <= T_STR;
+		return (t >= T_CELL && t <= T_STR) || (t == T_SPEC && (v & PTR_MASK()) > (5 : I64));
 	}
 
 	public static inline function ofInt(i:Int):I64 return TAG_INT() | ((i : I64) & LOW32());
@@ -90,6 +91,7 @@ class Val {
 	public static inline function ofArr(p:Ptr):I64 return ofPtr(TAG_ARR(), p);
 	public static inline function ofFn(p:Ptr):I64  return ofPtr(TAG_FN(), p);
 	public static inline function ofCell(p:Ptr):I64 return ofPtr(TAG_CELL(), p);
+	public static inline function ofSym(p:Ptr):I64  return ofPtr(TAG_SPEC(), p);
 	public static inline function asPtr(v:I64):Ptr return Ptr.ofI64(v & PTR_MASK());
 
 	// ---- Struct Byte Offsets (shared with JitA64) ----
@@ -105,6 +107,17 @@ class Val {
 	public static inline var STR_DATA  = 16;
 	public static inline var STR_FLAG_INTERN = 1;
 	public static inline var STR_FLAG_UTF16  = 2;
+	public static inline var STR_FLAG_SYMBOL = 4;
+
+	// Sym (32 bytes, header layout [4]=hash, [8]=flags matches Str for Shape/Dict key compatibility):
+	// [0]=id(i32), [4]=hash(i32), [8]=flags(i32: STR_FLAG_SYMBOL | STR_FLAG_INTERN), [12]=pad(i32),
+	// [16]=desc(Ptr Str* or null), [24]=gkey(Ptr Str* or null for Symbol.for/keyFor)
+	public static inline var SYM_ID    = 0;
+	public static inline var SYM_HASH  = 4;
+	public static inline var SYM_FLAGS = 8;
+	public static inline var SYM_DESC  = 16;
+	public static inline var SYM_GKEY  = 24;
+	public static inline var SYM_SIZE  = 32;
 
 	// Shape (64 bytes):
 	// [0]=id(i32), [4]=propCount(i32), [8]=parent(Ptr), [16]=key(Ptr),
@@ -323,6 +336,7 @@ class Val {
 	public static inline var GC_DICT      = 6;
 	public static inline var GC_UPVALS    = 7;
 	public static inline var GC_ITER      = 8;
+	public static inline var GC_SYM       = 9;
 	public static inline var GC_OBJ_ALLOC = OBJ_SIZE + GC_HDR; // 88
 	public static inline var GC_ARR_ALLOC = ARR_SIZE + GC_HDR; // 96
 	public static inline var GC_FN_ALLOC  = FN_SIZE + GC_HDR;  // 72
@@ -503,6 +517,7 @@ class Heap {
 	public static var rootShape8:Ptr = Ptr.nil();
 	public static var nullProtoShape:Ptr = Ptr.nil();
 	public static var nextShapeId:Int = 1;
+	public static var nextSymId:Int = 1;
 	public static var protoEpoch:Int = 1;
 	public static var protoEpochPtr:Ptr = Ptr.nil();
 
@@ -869,6 +884,19 @@ class Heap {
 
 	public static inline function strLen(s:Ptr):Int return Mem.getI32(s, Val.STR_LEN);
 	public static inline function strIsU16(s:Ptr):Bool return (Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
+	public static inline function isSymPtr(p:Ptr):Bool return !p.isNull() && (Mem.getI32(p, Val.STR_FLAGS) & Val.STR_FLAG_SYMBOL) != 0;
+
+	public static function newSym(desc:Ptr, gkey:Ptr):Ptr {
+		var id = nextSymId++;
+		var h = (id * 0x9E3779B9) | 1;
+		var p = allocGcZero(Val.SYM_SIZE, Val.GC_SYM);
+		Mem.setI32(p, Val.SYM_ID, id);
+		Mem.setI32(p, Val.SYM_HASH, h);
+		Mem.setI32(p, Val.SYM_FLAGS, Val.STR_FLAG_SYMBOL | Val.STR_FLAG_INTERN);
+		Mem.setPtr(p, Val.SYM_DESC, desc);
+		Mem.setPtr(p, Val.SYM_GKEY, gkey);
+		return p;
+	}
 	public static inline function strCodeAt(s:Ptr, i:Int):Int {
 		return strIsU16(s) ? Mem.getU16(s, Val.STR_DATA + i * 2) : Mem.getU8(s, Val.STR_DATA + i);
 	}
@@ -884,9 +912,10 @@ class Heap {
 
 	public static function strEq(a:Ptr, b:Ptr):Bool {
 		if (a == b) return true;
+		var fa = Mem.getI32(a, Val.STR_FLAGS), fb = Mem.getI32(b, Val.STR_FLAGS);
+		if (((fa | fb) & Val.STR_FLAG_SYMBOL) != 0) return false;
 		var la = strLen(a);
 		if (la != strLen(b)) return false;
-		var fa = Mem.getI32(a, Val.STR_FLAGS), fb = Mem.getI32(b, Val.STR_FLAGS);
 		// Both interned => pointer equality would have matched!
 		if ((fa & fb & Val.STR_FLAG_INTERN) != 0) return false;
 		// Canonicalized: a UTF-16 string always contains >= 0x100, a Latin-1 string never does!
@@ -1588,7 +1617,7 @@ class Heap {
 
 	public static function parseSmallIdx(s:Ptr):Int {
 		var len = strLen(s);
-		if (len == 0 || len > 4 || (Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0) return -1;
+		if (len == 0 || len > 4 || (Mem.getI32(s, Val.STR_FLAGS) & (Val.STR_FLAG_UTF16 | Val.STR_FLAG_SYMBOL)) != 0) return -1;
 		var c0 = Mem.getU8(s, Val.STR_DATA);
 		if (c0 < 48 || c0 > 57) return -1;
 		if (c0 == 48) return len == 1 ? 0 : -1;

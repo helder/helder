@@ -1588,10 +1588,11 @@ class SsaA64 {
 				a.bind(ret0);
 				a.movI(false, d, 0, 0); a.bLabel(done);
 				a.bind(notDbl);
-				// Fast 3: SPEC (tag == -2): true iff code == 3 (TRUE)
+				// Fast 3: SPEC (tag == -2): true iff code == 3 (TRUE) or Symbol (ptr > 5)
 				a.asrI(true, 16, 0, 48);
 				a.cmnI(true, 16, 2); a.bcond(Asm.NE, notSpec);
-				a.cmpI(false, 0, 3); a.cset(false, d, Asm.EQ); a.bLabel(done);
+				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				a.cmpI(true, 16, 3); a.cset(false, d, Asm.HS); a.bLabel(done);
 				a.bind(notSpec);
 				// Fast 4: STR (tag == -3): truthy iff len != 0
 				a.cmnI(true, 16, 3); a.bcond(Asm.NE, notStr);

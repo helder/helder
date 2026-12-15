@@ -1314,7 +1314,7 @@ class SsaBuilder {
 					case IrOp.TO_STR | IrOp.TO_OBJ | IrOp.TYPEOF:
 						var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
 						h.a = boxIfNeeded(readVal(rb));
-						h.imm = op == IrOp.TYPEOF ? 23 : (op == IrOp.TO_STR ? 27 : 28); // H_TYPEOF=23, H_TO_STR=27, H_TO_OBJ=28
+						h.imm = op == IrOp.TYPEOF ? 23 : (op == IrOp.TO_STR ? (c == 1 ? JitA64.H_TO_PROPKEY : 27) : 28); // H_TYPEOF=23, H_TO_STR=27, H_TO_PROPKEY=85, H_TO_OBJ=28
 						cur[ra] = h.id;
 
 					case IrOp.BNOT:

@@ -1591,11 +1591,11 @@ class SsaX64 {
 				// Top 16 bits in RCX
 				a.movRR(8, Asm.RCX, Asm.RAX);
 				a.shiftI(Asm.SHR, 8, Asm.RCX, 48);
-				// Fast 3: SPEC (0xFFFE)
+				// Fast 3: SPEC (0xFFFE): true iff TRUE (3) or Symbol (ptr > 5)
 				a.aluRI(Asm.CMP, 4, Asm.RCX, Val.T_SPEC);
 				a.jcc(CC.NE, notSpec);
-				a.aluRI(Asm.CMP, 4, Asm.RAX, 3);
-				a.jcc(CC.E, ret1);
+				aluRipConst(Asm.CMP, Asm.RAX, Val.TRUE());
+				a.jcc(CC.AE, ret1);
 				a.jmp(ret0);
 				a.bind(notSpec);
 				// Fast 4: STR (0xFFFD)

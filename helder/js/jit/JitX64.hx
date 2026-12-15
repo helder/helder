@@ -1417,7 +1417,7 @@ class JitX64 {
 
 			case IrOp.TO_STR:
 				loadV(argReg(0), rb);
-				callHelper(JitA64.H_TO_STR); checkExc();
+				callHelper(c == 1 ? JitA64.H_TO_PROPKEY : JitA64.H_TO_STR); checkExc();
 				storeV(ra, Asm.RAX);
 
 			case IrOp.TO_OBJ:

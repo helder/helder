@@ -390,6 +390,8 @@ class Gc {
 			} else {
 				markPtr(p);
 			}
+		} else if (t == Val.T_SPEC && (v & Val.PTR_MASK()) > (5 : I64)) {
+			markPtr(Val.asPtr(v));
 		}
 	}
 
@@ -438,6 +440,8 @@ class Gc {
 					pushGray(p);
 				}
 			}
+		} else if (t == Val.T_SPEC && (v & Val.PTR_MASK()) > (5 : I64)) {
+			markPtrMajor(Val.asPtr(v));
 		}
 	}
 
@@ -728,6 +732,11 @@ class Gc {
 			case Val.GC_ITER:
 				markVal(Mem.getI64(p, 0));
 				markVal(Mem.getI64(p, 8));
+			case Val.GC_SYM:
+				var d = Mem.getPtr(p, Val.SYM_DESC);
+				if (!d.isNull()) markPtr(d);
+				var gk = Mem.getPtr(p, Val.SYM_GKEY);
+				if (!gk.isNull()) markPtr(gk);
 			case _: // GC_STR is leaf
 		}
 	}
@@ -848,6 +857,8 @@ class Gc {
 						}
 					}
 				}
+			} else if (t == Val.T_SPEC && (v & Val.PTR_MASK()) > (5 : I64)) {
+				markPtr(Val.asPtr(v));
 			}
 		}
 		while (markTop > 0) {

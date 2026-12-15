@@ -1128,8 +1128,10 @@ class Ir {
 					// pop 3 iterator slots
 				case Op.to_object:
 					emit(IrOp.TO_OBJ, S(sp - 1), S(sp - 1), 0);
-				case Op.to_propkey | Op.to_string:
+				case Op.to_string:
 					emit(IrOp.TO_STR, S(sp - 1), S(sp - 1), 0);
+				case Op.to_propkey:
+					emit(IrOp.TO_STR, S(sp - 1), S(sp - 1), 1);
 
 				// Classes & Methods
 				case Op.define_class | Op.define_class_computed:
@@ -1145,7 +1147,8 @@ class Ir {
 				case Op.define_method_computed:
 					emit(IrOp.DEF_METHOD_COMP, S(sp - 3), S(sp - 2), S(sp - 1));
 				case Op.copy_data_properties:
-					emit(IrOp.COPY_PROPS, S(sp - 2), S(sp - 1), 0);
+					var mask = qcode[pc + 1];
+					emit(IrOp.COPY_PROPS, S(sp - 1 - (mask & 3)), S(sp - 1 - ((mask >> 2) & 7)), 0);
 				case Op.regexp:
 					emit(IrOp.REGEXP, S(sp - 2), S(sp - 2), S(sp - 1));
 				case Op.set_home_object:

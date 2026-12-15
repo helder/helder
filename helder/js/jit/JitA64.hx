@@ -186,7 +186,8 @@ class JitA64 {
 	public static inline var H_ARR_GROW            = 82;
 	public static inline var H_STR_ADD_INT         = 83;
 	public static inline var H_STR_ADD_STR         = 84;
-	public static inline var H_TOTAL               = 85;
+	public static inline var H_TO_PROPKEY          = 85;
+	public static inline var H_TOTAL               = 86;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -295,6 +296,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_ARR_GROW * 8, Callback.addr(hArrGrow));
 		Mem.setPtr(helpersTable, H_STR_ADD_INT * 8, Callback.addr(hStrAddInt));
 		Mem.setPtr(helpersTable, H_STR_ADD_STR * 8, Callback.addr(hStrAddStr));
+		Mem.setPtr(helpersTable, H_TO_PROPKEY * 8, Callback.addr(hToPropKey));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -698,6 +700,12 @@ class JitA64 {
 		var s = Rt.toStrPtr(v);
 		return Rt.hasExc ? Val.EXC() : Val.ofStr(s);
 	}
+	@:hxmc.callback @:hxmc.fast static function hToPropKey(v:I64):I64 {
+		if (Val.isSym(v) || Val.isStr(v)) return v;
+		if (Val.isInt(v)) return Val.ofStr(Rt.intToStrPtr(Val.asInt(v)));
+		var s = Rt.toStrPtr(v);
+		return Rt.hasExc ? Val.EXC() : Val.ofStr(s);
+	}
 	@:hxmc.callback @:hxmc.fast static function hToObj(v:I64):I64 {
 		if (v == Val.UNDEF() || v == Val.NULL()) return Rt.throwError("TypeError", "Cannot convert null/undefined to object");
 		return v;
@@ -761,6 +769,13 @@ class JitA64 {
 			var kd = Mem.getPtr(ks, Val.ARR_DATA);
 			for (i in 0...n) {
 				var kp = Val.asPtr(Mem.getI64(kd, i * 8));
+				Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
+			}
+			var syms = Rt.getOwnSymsArr(src);
+			var sn = Mem.getI32(syms, Val.ARR_LEN);
+			var sd = Mem.getPtr(syms, Val.ARR_DATA);
+			for (i in 0...sn) {
+				var kp = Val.asPtr(Mem.getI64(sd, i * 8));
 				Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
 			}
 		}
@@ -2430,13 +2445,14 @@ class JitA64 {
 			case IrOp.LNOT:
 				var r1 = regOf(rb, 0);
 				var notSpec = a.newLabel(), notInt = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-				// 1) Spec (UNDEF=0, NULL=1, FALSE=2 -> TRUE; TRUE=3 -> FALSE!)
+				// 1) Spec (UNDEF=0, NULL=1, FALSE=2 -> TRUE; TRUE=3 / Symbol -> FALSE!)
 				a.asrI(true, 16, r1, 48);
 				a.cmnI(true, 16, 2); // T_SPEC (-2)
 				a.bcond(Asm.NE, notSpec);
-				a.cmpI(false, r1, 3);
+				a.logicI(0, true, 16, r1, -1, 0xFFFF);
+				a.cmpI(true, 16, 3);
 				movI64(2, Val.FALSE()); movI64(3, Val.TRUE());
-				a.csel(true, 0, 2, 3, Asm.EQ);
+				a.csel(true, 0, 2, 3, Asm.HS);
 				a.bLabel(done);
 				// 2) Int32
 				a.bind(notSpec);
@@ -2672,7 +2688,7 @@ class JitA64 {
 				setKnownInt(ra, false);
 
 			case IrOp.TO_STR:
-				loadV(0, rb); callHelper(H_TO_STR); checkExc(); storeV(ra, 0);
+				loadV(0, rb); callHelper(c == 1 ? H_TO_PROPKEY : H_TO_STR); checkExc(); storeV(ra, 0);
 				setKnownInt(ra, false);
 
 			// ---- Globals, Cells, Upvalues ----
@@ -3776,13 +3792,14 @@ class JitA64 {
 		a.bcond(Asm.LO, notInt);
 		a.cbz(false, r1, falseL);
 		if (jumpIfTrue) a.bLabel(targetL); else a.bLabel(fall);
-		// 2) Spec (UNDEF=0, NULL=1, FALSE=2 -> falsy; TRUE=3 -> truthy!)
+		// 2) Spec (UNDEF=0, NULL=1, FALSE=2 -> falsy; TRUE=3 / Symbol -> truthy!)
 		a.bind(notInt);
 		a.asrI(true, 16, r1, 48);
 		a.cmnI(true, 16, 2); // T_SPEC (-2)
 		a.bcond(Asm.NE, notSpec);
-		a.cmpI(false, r1, 3); // TRUE == 3
-		a.bcond(Asm.EQ, trueL);
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.cmpI(true, 16, 3); // TRUE == 3 or Symbol (> 5)
+		a.bcond(Asm.HS, trueL);
 		a.bLabel(falseL);
 		// 3) String: len > 0 is truthy
 		a.bind(notSpec);

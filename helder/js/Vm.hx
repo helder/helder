@@ -626,12 +626,17 @@ class Vm {
 					Mem.setI64(regs, a * 8, v);
 
 				case IrOp.TO_STR:
-					var s = Rt.toStrPtr(Mem.getI64(regs, b * 8));
-					if (Rt.hasExc) {
-						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
-						return Val.EXC();
+					var v = Mem.getI64(regs, b * 8);
+					if (c == 1 && Val.isSym(v)) {
+						Mem.setI64(regs, a * 8, v);
+					} else {
+						var s = Rt.toStrPtr(v);
+						if (Rt.hasExc) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+						Mem.setI64(regs, a * 8, Val.ofStr(s));
 					}
-					Mem.setI64(regs, a * 8, Val.ofStr(s));
 
 				// ---- Globals, Cells, Upvalues ----
 				case IrOp.GET_GLOB:
@@ -921,6 +926,13 @@ class Vm {
 						var kd = Mem.getPtr(ks, Val.ARR_DATA);
 						for (i in 0...n) {
 							var kp = Val.asPtr(Mem.getI64(kd, i * 8));
+							Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
+						}
+						var syms = Rt.getOwnSymsArr(src);
+						var sn = Mem.getI32(syms, Val.ARR_LEN);
+						var sd = Mem.getPtr(syms, Val.ARR_DATA);
+						for (i in 0...sn) {
+							var kp = Val.asPtr(Mem.getI64(sd, i * 8));
 							Rt.objSetOwn(Val.asPtr(dst), kp, Rt.objGetOwn(Val.asPtr(src), kp));
 						}
 					}
