@@ -61,17 +61,32 @@ class SsaX64 {
 		this.slotBase = win ? -64 : -48;
 		this.cold = [];
 		computeZext();
+		for (ins in fn.insts) if (!ins.dead && (ins.op == SsaOp.UNBOX_F64 || ins.op == SsaOp.LOAD_ARR_HOLEY_DBL)) useTmin = true;
 	}
 
 	inline function slotFn():Int   return slotBase;
 	inline function slotGlob():Int return slotBase - 8;
 	inline function slotHelp():Int return slotBase - 16;
+	// TAG_MIN, stored by the prologue when useTmin (double checks then compare with memory, not a movabs)
+	inline function slotTmin():Int return slotBase - 24;
 	inline function spillOff(loc:Int):Int return slotBase - 24 - ((-loc) * 8); // loc=-1 -> slotBase-32
 
 	function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
 	function boxIntTag(r:Int) {
 		a.aluRR(Asm.OR, 8, r, R_TINT);
 	}
+	var useTmin = false;
+
+	// Flags of r - TAG_MIN (unsigned: AE = not a double). Uses no scratch register when useTmin.
+	function cmpTmin(r:Int, scratch:Int) {
+		if (useTmin) {
+			a.aluRM(Asm.CMP, 8, r, new M(Asm.RBP, slotTmin()));
+		} else {
+			movI64(scratch, Val.TAG_MIN());
+			a.aluRR(Asm.CMP, 8, r, scratch);
+		}
+	}
+
 	function cmpTint(r:Int) {
 		a.aluRR(Asm.CMP, 8, r, R_TINT);
 	}
@@ -413,6 +428,10 @@ class SsaX64 {
 		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 		movI64(R_TINT, Val.TAG_INT());
+		if (useTmin) {
+			movI64(Asm.R11, Val.TAG_MIN());
+			a.store(8, new M(Asm.RBP, slotTmin()), Asm.R11);
+		}
 
 		if (win) {
 			a.movRR(8, R_REGS, Asm.RCX);
@@ -853,8 +872,7 @@ class SsaX64 {
 				var src = getGpr(ins.a, Asm.RAX);
 				var xd = xdst(ins.id);
 				var isInt = a.newLabel(), got = a.newLabel();
-				movI64(Asm.R11, Val.TAG_MIN());
-				a.aluRR(Asm.CMP, 8, src, Asm.R11);
+				cmpTmin(src, Asm.R11);
 				a.jcc(CC.AE, isInt);
 				a.movqXR(xd, src);
 				a.bind(got);
@@ -1694,11 +1712,11 @@ class SsaX64 {
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
-				movI64(Asm.RDX, Val.TAG_MIN());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
+				cmpTmin(Asm.RAX, Asm.RDX);
 				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
-				a.movqXR(Asm.XMM0, Asm.RAX);
-				putFpr(ins.id, Asm.XMM0);
+				var xd = xdst(ins.id);
+				a.movqXR(xd, Asm.RAX);
+				putFpr(ins.id, xd);
 
 			case SsaOp.STORE_ARR_I32:
 				var dp = getGpr(ins.a, Asm.RAX);
