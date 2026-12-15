@@ -6,21 +6,13 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
-// Not @:hxmc.fast: JIT code calls helpers (@:hxmc.callback) that allocate and
-// may collect, so the entry runs in a safe region (hxmc's contract for a C call
-// whose callee calls back into collecting Haxe code).
-@:hxmc.c extern class JitCallNative {
+@:hxmc.c @:hxmc.fast extern class JitCallNative {
 	// Native JIT function entry / OSR entry:
 	// int64_t entry(Val* regs, Fn* fn, Val* globals, Ptr helpers)
 	@:hxmc.indirect static function run(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64;
 	// Outer JIT entry trampoline (pins VM-constant regs once across all JIT-to-JIT calls):
 	// int64_t tramp(Ptr target, Val* regs, Fn* fn, Val* globals, Ptr helpers)
 	@:hxmc.indirect static function runTramp(tramp:Ptr, target:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64;
-}
-
-// RegExp JIT code is a leaf (it never calls back into Haxe), so its entry may stay fast.
-@:hxmc.c @:hxmc.fast extern class JitCallLeaf {
-	@:hxmc.indirect static function run(entry:Ptr, a:Ptr, b:Ptr, c:Ptr, d:Ptr):I64;
 }
 
 // Fast register-VM interpreter with flat off-heap register stack, inline ICs,

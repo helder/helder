@@ -9,8 +9,7 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
-// Not @:hxmc.fast: the stub calls collectFromSp, a callback that may allocate.
-@:hxmc.c extern class GcStubCall {
+@:hxmc.c @:hxmc.fast extern class GcStubCall {
 	@:hxmc.indirect static function call1(stub:Ptr, cb:Ptr):Void;
 }
 
