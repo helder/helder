@@ -554,6 +554,9 @@ class SsaBuilder {
 
 	public static function canCompileForInline(p:Proto):Bool {
 		if (!enabled || p == null || p.isScript || p.hasCatch || p.switches.length > 0) return false;
+		// a generator or async function returns its iterator or promise, which its body does not
+		// make (the functions Tier 1 does not compile either)
+		if (p.funcKind != 0 || p.hasPriv) return false;
 		if (p.virtualArgs || p.closureVars.length > 0 || p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return false;
 		if (p.insLen < 1 || p.insLen > 120 || p.numRegs > 96) return false;
 		return checkSupportedOps(p, false);
