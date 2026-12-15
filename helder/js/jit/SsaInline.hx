@@ -492,9 +492,7 @@ class SsaInline {
 		}
 
 		ins.dead = true;
-		var subst = [for (_ in 0...fn.insts.length) -1];
-		subst[ins.id] = finalRet;
-		SsaBuilder.replaceAll(fn, subst);
+		SsaBuilder.replaceOne(fn, ins.id, finalRet);
 		if (cp.id != fn.p.id) cp.addInlinedInto(fn.p.id);
 		if (SsaBuilder.trace) {
 			Sys.stderr().writeString('[ssa-inline] ${cp.name}#${cp.id} -> ${fn.p.name}#${fn.p.id}${isCtor ? " (ctor)" : ""}\n');
@@ -691,9 +689,7 @@ class SsaInline {
 		}
 
 		ins.dead = true;
-		var subst = [for (_ in 0...fn.insts.length) -1];
-		subst[ins.id] = finalRet;
-		SsaBuilder.replaceAll(fn, subst);
+		SsaBuilder.replaceOne(fn, ins.id, finalRet);
 		for (cp in cps) cp.addInlinedInto(fn.p.id);
 		if (SsaBuilder.trace) {
 			var names = [for (cp in cps) '${cp.name}#${cp.id}'].join(" | ");

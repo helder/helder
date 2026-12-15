@@ -2546,6 +2546,35 @@ class SsaBuilder {
 	}
 
 	// Substitute value id `oldId -> newId` across all instructions, terminators, and deopt states
+	// Every use of value `from` becomes `to` (replaceAll with that one substitution, `to` not itself replaced)
+	public static function replaceOne(fn:SsaFunc, from:Int, to:Int) {
+		for (ins in fn.insts) {
+			if (ins.dead) continue;
+			if (ins.a == from) ins.a = to;
+			if (ins.b == from) ins.b = to;
+			if (ins.c == from) ins.c = to;
+			var args = ins.args;
+			if (args != null) for (i in 0...args.length) if (args[i] == from) args[i] = to;
+		}
+		for (b in fn.blocks) {
+			if (b.termA == from) b.termA = to;
+			if (b.termB == from) b.termB = to;
+		}
+		for (d in fn.deopts) {
+			var vals = d.vals;
+			for (i in 0...vals.length) if (vals[i] == from) vals[i] = to;
+			if (d.fnValId == from) d.fnValId = to;
+			if (d.ctorThisValId == from) d.ctorThisValId = to;
+			if (d.virtObjs != null) {
+				for (vo in d.virtObjs) {
+					if (vo.ntValId == from) vo.ntValId = to;
+					var fv = vo.fieldVals;
+					for (k in 0...fv.length) if (fv[k] == from) fv[k] = to;
+				}
+			}
+		}
+	}
+
 	public static function replaceAll(fn:SsaFunc, subst:Array<Int>) {
 		inline function r(id:Int):Int {
 			if (id < 0) return -1;
@@ -2590,8 +2619,12 @@ class SsaBuilder {
 			changed = false;
 			iter++;
 			var n = fn.insts.length;
-			var subst = [for (_ in 0...n) -1];
+			var subst:Array<Int> = null; // made at the first substitution
 			var anySubst = false;
+			inline function substitute(from:Int, to:Int) {
+				if (subst == null) subst = [for (_ in 0...n) -1];
+				subst[from] = to;
+			}
 
 			// 1) Local peepholes: UNBOX(BOX(x)) -> x, TRUTHY(BOX_BOOL(x)) -> x, trivial PHI(x, x) -> x
 			for (bid in fn.rpo) {
@@ -2605,7 +2638,7 @@ class SsaBuilder {
 						if (uniq < 0) uniq = a else if (uniq != a) { trivial = false; break; }
 					}
 					if (trivial && uniq >= 0) {
-						subst[phi.id] = uniq;
+						substitute(phi.id, uniq);
 						phi.dead = true;
 						anySubst = true;
 						changed = true;
@@ -2616,7 +2649,7 @@ class SsaBuilder {
 					if (ins.op == SsaOp.UNBOX_I32 || ins.op == SsaOp.TO_I32_TRUNC) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_I32) {
-							subst[ins.id] = src.a;
+							substitute(ins.id, src.a);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.BOX_F64) {
 							ins.op = ins.op == SsaOp.TO_I32_TRUNC ? SsaOp.F64_TO_I32_TRUNC : SsaOp.F64_TO_I32_EXACT;
@@ -2626,7 +2659,7 @@ class SsaBuilder {
 					} else if (ins.op == SsaOp.UNBOX_F64) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_F64) {
-							subst[ins.id] = src.a;
+							substitute(ins.id, src.a);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.BOX_I32) {
 							ins.op = SsaOp.I32_TO_F64;
@@ -2637,7 +2670,7 @@ class SsaBuilder {
 					} else if (ins.op == SsaOp.TRUTHY) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_BOOL) {
-							subst[ins.id] = src.a;
+							substitute(ins.id, src.a);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.CONST_VAL && constTruthy(src.imm64) >= 0) {
 							ins.op = SsaOp.CONST_I32;
@@ -2647,7 +2680,7 @@ class SsaBuilder {
 							changed = true;
 						}
 					} else if (ins.op == SsaOp.MOV) {
-						subst[ins.id] = ins.a;
+						substitute(ins.id, ins.a);
 						ins.dead = true; anySubst = true; changed = true;
 					}
 				}
