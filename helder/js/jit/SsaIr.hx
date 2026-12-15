@@ -1962,8 +1962,9 @@ class SsaBuilder {
 						one.imm = 1;
 						var add = fn.addInst(b, SsaOp.ADD_I32_OVF, SsaRep.I32);
 						add.a = iu; add.b = one.id; add.deoptId = deoptAt(pc);
+						var boxed = boxIfNeeded(add.id); // (before the store, which reads it)
 						var su = fn.addInst(b, SsaOp.STORE_UPVAL, SsaRep.VAL);
-						su.a = boxIfNeeded(add.id); su.imm = c;
+						su.a = boxed; su.imm = c;
 
 					case IrOp.CALL | IrOp.CALL_METHOD:
 						var isMeth = op == IrOp.CALL_METHOD;
