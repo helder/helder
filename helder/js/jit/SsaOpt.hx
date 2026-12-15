@@ -85,6 +85,9 @@ class SsaOpt {
 		// 0. Fuse single-use chained string concats: H_STR_ADD(H_STR_ADD(x, y), c) -> STR_ADD3(x, y, c)
 		fuseStrAdd3(fn);
 
+		// 0b. `a && b`, `a || b` and inlined returns in a condition: predecessors branch to the target
+		if (threadTruthyPhis(fn)) recomputeRpo(fn);
+
 		// 1. Insert preheaders for natural loops (enables LICM!)
 		var idom = computeDom(fn);
 		var loops = findLoops(fn, idom);
@@ -252,6 +255,144 @@ class SsaOpt {
 				}
 			}
 		}
+	}
+
+	// A block that only branches on the truthiness of its one phi (what `a && b`, `a || b`, `!x ? y : z`
+	// and an inlined call's return leave in a condition) is skipped: each predecessor whose input is a
+	// constant, or a boolean its own branch just tested, jumps straight to the known target, and one
+	// that jumps there unconditionally branches on its input itself. The phi and the test must have no
+	// other use (none in a deopt snapshot either), and no edge may go back in RPO.
+	static function threadTruthyPhis(fn:SsaFunc):Bool {
+		var any = false;
+		for (round in 0...4) {
+			var uses = countUses(fn);
+			var changed = false;
+			for (bid in fn.rpo) if (threadTruthyBlock(fn, fn.blocks[bid], uses)) changed = true;
+			if (!changed) break;
+			any = true;
+			recomputeRpo(fn);
+		}
+		return any;
+	}
+
+	static function countUses(fn:SsaFunc):Array<Int> {
+		var n = fn.insts.length;
+		var u = [for (_ in 0...n) 0];
+		inline function use(id:Int) if (id >= 0 && id < n) u[id]++;
+		for (ins in fn.insts) {
+			if (ins.dead) continue;
+			use(ins.a); use(ins.b); use(ins.c);
+			if (ins.args != null) for (x in ins.args) use(x);
+		}
+		for (b in fn.blocks) { use(b.termA); use(b.termB); }
+		for (d in fn.deopts) {
+			for (x in d.vals) use(x);
+			use(d.fnValId); use(d.ctorThisValId);
+			if (d.virtObjs != null) for (vo in d.virtObjs) {
+				use(vo.ntValId);
+				for (x in vo.fieldVals) use(x);
+			}
+		}
+		return u;
+	}
+
+	static function threadTruthyBlock(fn:SsaFunc, b:SsaBlock, uses:Array<Int>):Bool {
+		if (b.id == 0 || b.rpoIdx < 0 || b.term != SsaTerm.BRANCH_BOOL) return false;
+		var t0 = b.termT0, t1 = b.termT1;
+		if (t0 < 0 || t1 < 0 || t0 == t1 || t0 == b.id || t1 == b.id) return false;
+		var phi:SsaInst = null;
+		for (p in b.phis) {
+			if (p.dead) continue;
+			if (phi != null) return false;
+			phi = p;
+		}
+		if (phi == null || phi.args == null || phi.args.length != b.preds.length) return false;
+		var test:SsaInst = null;
+		for (ins in b.insts) {
+			if (ins.dead || ins.op == SsaOp.NOP) continue;
+			if (test != null) return false;
+			test = ins;
+		}
+		var boolPhi = phi.rep == SsaRep.BOOL;
+		if (boolPhi) {
+			if (test != null || b.termA != phi.id) return false;
+		} else {
+			if (phi.rep != SsaRep.VAL || test == null || test.op != SsaOp.TRUTHY || test.a != phi.id || b.termA != test.id) return false;
+			if (test.id >= uses.length || uses[test.id] != 1) return false;
+		}
+		if (phi.id >= uses.length || uses[phi.id] != 1) return false;
+		var b0 = fn.blocks[t0], b1 = fn.blocks[t1];
+		if (b0.rpoIdx <= b.rpoIdx || b1.rpoIdx <= b.rpoIdx) return false;
+
+		function addEdge(q:SsaBlock, s:SsaBlock) {
+			var bi = s.preds.indexOf(b.id);
+			s.preds.push(q.id);
+			for (p in s.phis) if (!p.dead && p.args != null) p.args.push(p.args[bi]);
+		}
+		var changed = false;
+		var i = b.preds.length;
+		while (i-- > 0) {
+			var q = fn.blocks[b.preds[i]];
+			var x = phi.args[i];
+			if (x < 0 || x == phi.id || q.rpoIdx < 0 || q.rpoIdx >= b.rpoIdx) continue;
+			var xi = fn.insts[x];
+			// The input's truthiness on this edge, if known: 1, 0 or -1
+			var k = -1;
+			var cond = -1;
+			if (boolPhi) {
+				if (xi.op == SsaOp.CONST_I32) k = xi.imm != 0 ? 1 : 0 else cond = x;
+			} else if (xi.op == SsaOp.CONST_VAL) {
+				if (xi.imm64 == Val.TRUE()) k = 1
+				else if (xi.imm64 == Val.FALSE() || xi.imm64 == Val.UNDEF() || xi.imm64 == Val.NULL()) k = 0;
+			} else if (xi.op == SsaOp.BOX_BOOL && xi.a >= 0) {
+				cond = xi.a;
+			}
+			if (k < 0 && cond >= 0 && q.term == SsaTerm.BRANCH_BOOL && q.termA == cond && q.termT0 != q.termT1) {
+				k = q.termT0 == b.id ? 1 : 0;
+			}
+			if (k >= 0) {
+				var s = k == 1 ? b0 : b1;
+				if (q.succs.indexOf(s.id) >= 0 || s.rpoIdx <= q.rpoIdx) continue;
+				addEdge(q, s);
+				q.succs[q.succs.indexOf(b.id)] = s.id;
+				if (q.termT0 == b.id) q.termT0 = s.id;
+				if (q.termT1 == b.id) q.termT1 = s.id;
+			} else if (q.term == SsaTerm.JUMP && q.succs.length == 1) {
+				if (b0.rpoIdx <= q.rpoIdx || b1.rpoIdx <= q.rpoIdx) continue;
+				if (cond < 0) {
+					var t = fn.addInst(q, SsaOp.TRUTHY, test.rep);
+					t.a = x;
+					t.imm = test.imm;
+					t.imm2 = test.imm2;
+					t.deoptId = test.deoptId;
+					t.inlineDepth = test.inlineDepth;
+					cond = t.id;
+				}
+				addEdge(q, b0);
+				addEdge(q, b1);
+				q.term = SsaTerm.BRANCH_BOOL;
+				q.termA = cond;
+				q.termB = -1;
+				q.termCmp = 0;
+				q.termT0 = t0;
+				q.termT1 = t1;
+				q.succs = [t0, t1];
+			} else continue;
+			b.preds.splice(i, 1);
+			phi.args.splice(i, 1);
+			changed = true;
+		}
+		if (changed && b.preds.length == 0) {
+			for (s in [b0, b1]) {
+				var bi = s.preds.indexOf(b.id);
+				s.preds.splice(bi, 1);
+				for (p in s.phis) if (!p.dead && p.args != null) p.args.splice(bi, 1);
+			}
+			phi.dead = true;
+			if (test != null) test.dead = true;
+			b.phis = []; b.insts = []; b.succs = []; b.term = SsaTerm.NONE; b.termA = -1;
+		}
+		return changed;
 	}
 
 	static function fuseCmpBranches(fn:SsaFunc) {
