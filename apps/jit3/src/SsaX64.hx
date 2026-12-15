@@ -61,31 +61,19 @@ class SsaX64 {
 		this.slotBase = win ? -64 : -48;
 		this.cold = [];
 		computeZext();
-		for (ins in fn.insts) if (!ins.dead && (ins.op == SsaOp.UNBOX_F64 || ins.op == SsaOp.LOAD_ARR_HOLEY_DBL)) useTmin = true;
 	}
 
 	inline function slotFn():Int   return slotBase;
 	inline function slotGlob():Int return slotBase - 8;
 	inline function slotHelp():Int return slotBase - 16;
-	// TAG_MIN, stored by the prologue when useTmin (double checks then compare with memory, not a movabs)
-	inline function slotTmin():Int return slotBase - 24;
 	inline function spillOff(loc:Int):Int return slotBase - 24 - ((-loc) * 8); // loc=-1 -> slotBase-32
 
 	function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
 	function boxIntTag(r:Int) {
 		a.aluRR(Asm.OR, 8, r, R_TINT);
 	}
-	var useTmin = false;
-
-	// Flags of r - TAG_MIN (unsigned: AE = not a double). Uses no scratch register when useTmin.
-	function cmpTmin(r:Int, scratch:Int) {
-		if (useTmin) {
-			a.aluRM(Asm.CMP, 8, r, new M(Asm.RBP, slotTmin()));
-		} else {
-			movI64(scratch, Val.TAG_MIN());
-			a.aluRR(Asm.CMP, 8, r, scratch);
-		}
-	}
+	// Flags of r - TAG_MIN (unsigned: AE = not a double)
+	inline function cmpTmin(r:Int) aluRipConst(Asm.CMP, r, Val.TAG_MIN());
 
 	function cmpTint(r:Int) {
 		a.aluRR(Asm.CMP, 8, r, R_TINT);
@@ -99,8 +87,7 @@ class SsaX64 {
 		a.movRR(4, d, d);
 		cold.push(() -> {
 			a.bind(tryDbl);
-			movI64(Asm.R11, Val.TAG_MIN());
-			a.aluRR(Asm.CMP, 8, d, Asm.R11);
+			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
 			a.jcc(CC.AE, deopt);
 			a.movqXR(Asm.XMM0, d);
 			a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
@@ -126,8 +113,7 @@ class SsaX64 {
 		a.jcc(CC.B, notInt);
 		cold.push(() -> {
 			a.bind(notInt);
-			movI64(Asm.R11, Val.TAG_MIN());
-			a.aluRR(Asm.CMP, 8, d, Asm.R11);
+			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
 			a.jcc(CC.AE, deopt);
 			a.movRR(8, Asm.RCX, d);
 			a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
@@ -380,8 +366,7 @@ class SsaX64 {
 	}
 
 	function checkExc() {
-		movI64(Asm.R11, Val.EXC());
-		a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
+		aluRipConst(Asm.CMP, Asm.RAX, Val.EXC());
 		a.jcc(CC.E, excLabel);
 	}
 
@@ -483,10 +468,6 @@ class SsaX64 {
 		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 		movI64(R_TINT, Val.TAG_INT());
-		if (useTmin) {
-			movI64(Asm.R11, Val.TAG_MIN());
-			a.store(8, new M(Asm.RBP, slotTmin()), Asm.R11);
-		}
 
 		if (win) {
 			a.movRR(8, R_REGS, Asm.RCX);
@@ -935,7 +916,7 @@ class SsaX64 {
 				var src = getGpr(ins.a, Asm.RAX);
 				var xd = xdst(ins.id);
 				var isInt = a.newLabel(), got = a.newLabel();
-				cmpTmin(src, Asm.R11);
+				cmpTmin(src);
 				a.jcc(CC.AE, isInt);
 				a.movqXR(xd, src);
 				a.bind(got);
@@ -1144,8 +1125,7 @@ class SsaX64 {
 					a.jcc(CC.NE, deopt);
 				}
 				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROTO));
-				movI64(Asm.RDX, Val.NULL());
-				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);
+				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL());
 				a.jcc(CC.NE, deopt);
 
 			case SsaOp.GUARD_EPOCH:
@@ -1171,8 +1151,7 @@ class SsaX64 {
 				untagChecked(Asm.RCX, r, 6, deopt);
 				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
 				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				movI64(Asm.RDX, Val.NULL());
-				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX); a.jcc(CC.E, deopt);
+				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL()); a.jcc(CC.E, deopt);
 				putGpr(ins.id, Asm.RCX);
 
 			case SsaOp.GUARD_BOUNDS:
@@ -1570,9 +1549,8 @@ class SsaX64 {
 
 			case SsaOp.IS_UNDEF | SsaOp.IS_NULL:
 				var r1 = getGpr(ins.a, Asm.RAX);
-				movI64(Asm.RCX, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
 				a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
-				a.aluRR(Asm.CMP, 8, r1, Asm.RCX);
+				aluRipConst(Asm.CMP, r1, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
 				a.cmovRR(CC.E, 4, Asm.RDX, Asm.R11);
 				putGpr(ins.id, Asm.RDX);
 
@@ -1594,8 +1572,7 @@ class SsaX64 {
 				a.jmp(ret1);
 				a.bind(notInt);
 				// Fast 2: DOUBLE (< TAG_MIN)
-				movI64(Asm.RCX, Val.TAG_MIN());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
+				aluRipConst(Asm.CMP, Asm.RAX, Val.TAG_MIN());
 				a.jcc(CC.AE, notDbl);
 				a.movqXR(Asm.XMM0, Asm.RAX);
 				a.movRI(8, Asm.RCX, 0);
@@ -1701,8 +1678,7 @@ class SsaX64 {
 				a.jmp(done);
 				a.bind(isHoley);
 				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
-				movI64(Asm.R11, Val.HOLE());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
+				aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
@@ -1756,8 +1732,7 @@ class SsaX64 {
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
-				movI64(Asm.RDX, Val.HOLE());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
+				aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, Asm.RAX);
 
@@ -1765,7 +1740,7 @@ class SsaX64 {
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
-				cmpTmin(Asm.RAX, Asm.RDX);
+				cmpTmin(Asm.RAX);
 				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
 				var xd = xdst(ins.id);
 				a.movqXR(xd, Asm.RAX);
@@ -1797,8 +1772,7 @@ class SsaX64 {
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
 				a.load(8, Asm.RAX, new M(Asm.RCX, ins.imm * 8));
 				if (ins.imm2 == 0) {
-					movI64(Asm.RDX, Val.HOLE());
-					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
+					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
 					a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				}
 				putGpr(ins.id, Asm.RAX);
@@ -1857,8 +1831,7 @@ class SsaX64 {
 					untagPtr(Asm.RCX, Asm.RAX);
 					a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
 					a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
-					movI64(Asm.R11, Val.NULL());
-					a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.E, slow);
+					aluRipConst(Asm.CMP, Asm.RDX, Val.NULL()); a.jcc(CC.E, slow);
 					a.movRR(8, Asm.RAX, Asm.RDX);
 					a.bind(done);
 					putGpr(ins.id, Asm.RAX);
@@ -1991,8 +1964,7 @@ class SsaX64 {
 									var nextW = a.newLabel();
 									a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.NE, nextW);
 									a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_PROTO));
-									movI64(Asm.RAX, Val.NULL());
-									a.aluRR(Asm.CMP, 8, Asm.R11, Asm.RAX); a.jcc(CC.NE, nextW);
+									aluRipConst(Asm.CMP, Asm.R11, Val.NULL()); a.jcc(CC.NE, nextW);
 									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
 									a.load(4, Asm.R11, new M(Asm.R11, 0));
@@ -2009,8 +1981,7 @@ class SsaX64 {
 									a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
 									a.aluRI(Asm.CMP, 4, Asm.R11, psid); a.jcc(CC.NE, nextW);
 									a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_PROTO));
-									movI64(Asm.RAX, Val.NULL());
-									a.aluRR(Asm.CMP, 8, Asm.R11, Asm.RAX); a.jcc(CC.NE, nextW);
+									aluRipConst(Asm.CMP, Asm.R11, Val.NULL()); a.jcc(CC.NE, nextW);
 									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
 									a.load(4, Asm.R11, new M(Asm.R11, 0));
@@ -2139,8 +2110,7 @@ class SsaX64 {
 					checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow); // T_ARR (-5)
 					var idxOk = a.newLabel();
 					cmpTint(Asm.RCX); a.jcc(CC.AE, idxOk);
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
+					aluRipConst(Asm.CMP, Asm.RCX, Val.TAG_MIN()); a.jcc(CC.AE, slow);
 					a.movqXR(Asm.XMM0, Asm.RCX);
 					a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
 					a.cvtsi2sd(4, 1, Asm.RCX);
@@ -2164,8 +2134,7 @@ class SsaX64 {
 					a.bind(notVal);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.A, slow); // ELEM_HOLEY(3) or ELEM_HOLEY_DBL(4)
 					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
-					movI64(Asm.R11, Val.HOLE());
-					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.E, slow);
+					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE()); a.jcc(CC.E, slow);
 					a.bind(done);
 					putGpr(ins.id, Asm.RAX);
 					cold.push(() -> {
@@ -2199,8 +2168,7 @@ class SsaX64 {
 					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
 					a.load(8, Asm.RDX, new M(Asm.RDX, Val.OBJ_OVERFLOW));
 					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
-					movI64(Asm.R11, Val.HOLE());
-					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.E, slow);
+					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE()); a.jcc(CC.E, slow);
 					a.bind(done);
 					putGpr(ins.id, Asm.RAX);
 					cold.push(() -> {
@@ -2247,8 +2215,7 @@ class SsaX64 {
 					checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow); // T_ARR (-5)
 					var idxOk = a.newLabel();
 					cmpTint(Asm.RCX); a.jcc(CC.AE, idxOk);
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
+					aluRipConst(Asm.CMP, Asm.RCX, Val.TAG_MIN()); a.jcc(CC.AE, slow);
 					a.movqXR(Asm.XMM0, Asm.RCX);
 					a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
 					a.cvtsi2sd(4, 1, Asm.RCX);
@@ -2293,8 +2260,7 @@ class SsaX64 {
 					a.bind(notInt);
 					var notDbl = a.newLabel(), dblInt = a.newLabel();
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_DBL); a.jcc(CC.NE, notDbl);
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.AE, dblInt);
+					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, dblInt);
 					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
 					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					a.jmp(done);
@@ -2315,8 +2281,7 @@ class SsaX64 {
 					a.bind(notHoley);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.NE, slow);
 					var hdNonDbl = a.newLabel();
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.AE, hdNonDbl);
+					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, hdNonDbl);
 					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
 					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					a.jmp(done);
@@ -2682,8 +2647,7 @@ class SsaX64 {
 						a.bind(notInt);
 						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
 						a.store(8, new M(Asm.RAX, Val.ARR_INLINE), r);
-						movI64(Asm.RCX, Val.TAG_MIN());
-						a.aluRR(Asm.CMP, 8, r, Asm.RCX); a.jcc(CC.AE, isVal);
+						aluRipConst(Asm.CMP, r, Val.TAG_MIN()); a.jcc(CC.AE, isVal);
 						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
 						a.jmp(elemDone);
 						a.bind(isVal);
@@ -2913,8 +2877,7 @@ class SsaX64 {
 				a.bind(notVal);
 				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_DBL); a.jcc(CC.NE, slow);
 				getGprIn(ins.b, Asm.RDX);
-				movI64(Asm.R11, Val.TAG_MIN());
-				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.AE, slow);
+				aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, slow);
 				a.load(8, Asm.R11, new M(Asm.RCX, Val.ARR_DATA));
 				a.movRR(4, Asm.RAX, Asm.RAX);
 				a.store(8, new M(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
@@ -3494,11 +3457,9 @@ class SsaX64 {
 			if (ins.op == SsaOp.IS_NULLISH) {
 				a.movRR(8, Asm.RCX, r1);
 				a.aluRI(Asm.OR, 8, Asm.RCX, 1);
-				movI64(Asm.RDX, Val.NULL());
-				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);
+				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL());
 			} else {
-				movI64(Asm.RCX, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
-				a.aluRR(Asm.CMP, 8, r1, Asm.RCX);
+				aluRipConst(Asm.CMP, r1, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
 			}
 			a.jcc(ifTrue ? CC.E : CC.NE, target);
 			return;
