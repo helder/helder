@@ -144,6 +144,7 @@ class SsaOp {
 	public static inline var POW_F64             = 111; // a = F64, b = F64 -> F64 (leaf H_POW_F64)
 	public static inline var MOD_F64             = 112; // a = F64, b = F64 -> F64 (leaf H_MOD_F64)
 	public static inline var STR_ADD3            = 113; // a = VAL, b = VAL, c = VAL -> VAL (H_STR_ADD3)
+	public static inline var GUARD_OBJ_SHAPES    = 114; // a = VAL, sids = sorted shapeIds -> PTR(Obj*) (deoptId)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -160,7 +161,7 @@ class SsaOp {
 
 	public static inline function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
-			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_ARR
+			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
@@ -201,6 +202,7 @@ class SsaInst {
 	public var imm64:I64 = (0 : I64);
 	public var deoptId:Int = -1;
 	public var args:Array<Int> = null; // for PHI and CALL_IC
+	public var sids:Array<Int> = null; // for GUARD_OBJ_SHAPES (sorted ascending shapeIds)
 	public var dead:Bool = false;
 	// Inlining metadata (Slice 3)
 	public var callDstVreg:Int = -1;
@@ -1383,6 +1385,47 @@ class SsaBuilder {
 								gp.a = objV; gp.imm = c;
 								cur[ra] = gp.id;
 							}
+						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && !p.hasDeoptedPc(pc)) {
+							var sids:Array<Int> = [];
+							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
+							var firstVal = Mem.getI64(ic, Val.PIC_WAYS + 8);
+							var sameOwnSlot = firstSl >= 0;
+							var sameProtoVal = firstSl == -1;
+							var allPosSid = true;
+							for (k in 0...cnt) {
+								var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+								var wsid = Mem.getI32(ic, off);
+								var wsl = Mem.getI32(ic, off + 4);
+								if (wsid <= 0) { allPosSid = false; break; }
+								sids.push(wsid);
+								if (wsl != firstSl) { sameOwnSlot = false; sameProtoVal = false; }
+								if (sameProtoVal && Mem.getI64(ic, off + 8) != firstVal) sameProtoVal = false;
+							}
+							if (allPosSid && (sameOwnSlot || sameProtoVal)) {
+								sids.sort((a, b) -> a - b);
+								var g = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPES, SsaRep.PTR);
+								g.a = objV; g.sids = sids; g.deoptId = deoptAt(pc);
+								if (sameOwnSlot) {
+									var ld = fn.addInst(b, SsaOp.LOAD_SLOT, SsaRep.VAL);
+									ld.a = g.id; ld.imm = firstSl;
+									cur[ra] = ld.id;
+								} else {
+									var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+									ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+									Gc.jitPinnedVals.push(firstVal);
+									var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+									cv.imm64 = firstVal;
+									cur[ra] = cv.id;
+								}
+							} else if (nameKey == Rt.sLength) {
+								var gl = fn.addInst(b, SsaOp.GET_LEN_IC, SsaRep.VAL);
+								gl.a = objV;
+								cur[ra] = gl.id;
+							} else {
+								var gp = fn.addInst(b, SsaOp.GET_PROP_IC, SsaRep.VAL);
+								gp.a = objV; gp.imm = c;
+								cur[ra] = gp.id;
+							}
 						} else if (nameKey == Rt.sLength) {
 							var gl = fn.addInst(b, SsaOp.GET_LEN_IC, SsaRep.VAL);
 							gl.a = objV;
@@ -1427,6 +1470,28 @@ class SsaBuilder {
 								st.a = g.id; st.b = valV; st.imm = sl;
 								st.imm2 = Mem.getI32(dstSh, Val.SH_ID);
 								st.imm64 = dstSh.toI64();
+								specialized = true;
+							}
+						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && !p.hasDeoptedPc(pc)) {
+							var sids:Array<Int> = [];
+							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
+							var ok = firstSl >= 0;
+							if (ok) {
+								for (k in 0...cnt) {
+									var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+									var wsid = Mem.getI32(ic, off);
+									var wsl = Mem.getI32(ic, off + 4);
+									var wdst = Mem.getPtr(ic, off + 8);
+									if (wsid <= 0 || wsl != firstSl || !wdst.isNull()) { ok = false; break; }
+									sids.push(wsid);
+								}
+							}
+							if (ok) {
+								sids.sort((a, b) -> a - b);
+								var g = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPES, SsaRep.PTR);
+								g.a = objV; g.sids = sids; g.deoptId = deoptAt(pc);
+								var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
+								st.a = g.id; st.b = valV; st.imm = firstSl;
 								specialized = true;
 							}
 						}

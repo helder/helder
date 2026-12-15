@@ -223,6 +223,7 @@ class SsaInline {
 				ni.imm = ci.imm;
 				ni.imm2 = ci.imm2;
 				ni.imm64 = ci.imm64;
+				if (ci.sids != null) ni.sids = ci.sids.copy();
 				ni.callDstVreg = ci.callDstVreg;
 				ni.icProto = ci.icProto != null ? ci.icProto : cp;
 				ni.inlineDepth = nextDepth;

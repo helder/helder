@@ -524,7 +524,7 @@ class SsaOpt {
 								eligible = canHoistGuard;
 								needsGuardDeopt = true;
 
-							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_FN_PID | SsaOp.GUARD_CTOR_SHAPE:
+							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_OBJ_SHAPES | SsaOp.GUARD_FN_PID | SsaOp.GUARD_CTOR_SHAPE:
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
@@ -646,10 +646,37 @@ class SsaOpt {
 			}
 		}
 
+		var objGuards:Map<String, Array<{id:Int, sids:Array<Int>}>> = new Map();
+		var undoGuardK:Array<String> = [];
+		inline function pushObjGuard(gk:String, id:Int, sids:Array<Int>) {
+			var arr = objGuards.get(gk);
+			if (arr == null) { arr = []; objGuards.set(gk, arr); }
+			arr.push({id: id, sids: sids});
+			undoGuardK.push(gk);
+		}
+		inline function restoreGuardTo(mark:Int) {
+			while (undoGuardK.length > mark) {
+				var gk = undoGuardK.pop();
+				var arr = objGuards.get(gk);
+				if (arr != null) arr.pop();
+			}
+		}
+		function isSubsetSorted(sub:Array<Int>, sup:Array<Int>):Bool {
+			if (sub.length > sup.length) return false;
+			var i = 0, j = 0;
+			while (i < sub.length && j < sup.length) {
+				if (sub[i] == sup[j]) { i++; j++; }
+				else if (sub[i] > sup[j]) { j++; }
+				else return false;
+			}
+			return i == sub.length;
+		}
+
 		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int) {
 			var b = fn.blocks[bid];
 			var mapMark = undoKeys.length;
 			var slotMark = undoSlotK.length;
+			var guardMark = undoGuardK.length;
 
 			// On CFG merges, invalidate any memory/shape category that could be killed on another incoming path!
 			if (b.preds.length > 1) {
@@ -755,6 +782,23 @@ class SsaOpt {
 						key = "c" + op + ":" + ins.imm + ":" + ins.a + ":" + ins.b;
 					case SsaOp.GUARD_OBJ_SHAPE:
 						key = "gs:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+					case SsaOp.GUARD_OBJ_SHAPES:
+						var gk = shapeEp + ":" + ins.a;
+						var domList = objGuards.get(gk);
+						var hitId = -1;
+						if (domList != null) {
+							for (g in domList) {
+								if (isSubsetSorted(g.sids, ins.sids)) { hitId = g.id; break; }
+							}
+						}
+						if (hitId >= 0) {
+							subst[ins.id] = hitId;
+							anySubst = true;
+							ins.dead = true;
+							anyDead = true;
+							continue;
+						}
+						pushObjGuard(gk, ins.id, ins.sids);
 					case SsaOp.GUARD_FN_PID:
 						key = "gf:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 						noResultGuard = true;
@@ -799,7 +843,9 @@ class SsaOpt {
 						continue;
 					} else {
 						putScoped(key, ins.id);
-						if (op == SsaOp.GUARD_ARR && ins.imm >= 0) {
+						if (op == SsaOp.GUARD_OBJ_SHAPE) {
+							pushObjGuard(shapeEp + ":" + ins.a, ins.id, [ins.imm]);
+						} else if (op == SsaOp.GUARD_ARR && ins.imm >= 0) {
 							putScoped("ga:" + arrEp + ":" + ins.a + ":-1", ins.id);
 						}
 					}
@@ -849,6 +895,7 @@ class SsaOpt {
 
 			restoreTo(mapMark);
 			restoreSlotTo(slotMark);
+			restoreGuardTo(guardMark);
 		}
 
 		dfs(0, 0, 0, 0, 0, 0, 0);

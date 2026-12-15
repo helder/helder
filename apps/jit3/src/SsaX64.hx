@@ -312,7 +312,7 @@ class SsaX64 {
 				emitInst(ins);
 				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H) {
 					wbObj0 = ins.id; wbObj1 = -1;
-				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
+				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
 					wbObj1 = wbObj0; wbObj0 = ins.id;
 				} else if (SsaOp.isCall(ins.op)) {
 					wbObj0 = -1; wbObj1 = -1;
@@ -676,6 +676,22 @@ class SsaX64 {
 				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 				a.jcc(CC.NE, deopt);
+				putGpr(ins.id, Asm.RAX);
+
+			case SsaOp.GUARD_OBJ_SHAPES:
+				getGprIn(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RAX, Asm.RAX);
+				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+				var ok = a.newLabel();
+				var last = ins.sids.length - 1;
+				for (i in 0...ins.sids.length) {
+					a.aluRI(Asm.CMP, 4, Asm.RCX, ins.sids[i]);
+					if (i < last) a.jcc(CC.E, ok);
+					else a.jcc(CC.NE, deopt);
+				}
+				a.bind(ok);
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.GUARD_ARR:
