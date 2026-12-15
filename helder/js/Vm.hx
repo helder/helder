@@ -593,11 +593,12 @@ class Vm {
 				case IrOp.APPEND_ARR:
 					var dst = Mem.getI64(regs, a * 8);
 					var src = Mem.getI64(regs, b * 8);
-					if (Val.isArr(dst) && Val.isArr(src)) {
-						var da = Val.asPtr(dst), sa = Val.asPtr(src);
-						var n = Mem.getI32(sa, Val.ARR_LEN);
-						for (i in 0...n) Heap.arrPush(da, Heap.arrGet(sa, i));
+					var ar = Rt.appendArr(dst, src);
+					if (ar == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
 					}
+					Mem.setI64(regs, c * 8, ar);
 
 				case IrOp.DEL_ELEM:
 					var r = Rt.delElem(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8));
@@ -1083,40 +1084,36 @@ class Vm {
 					}
 
 				case IrOp.FOR_OF_START:
-					// GC_ITER layout: [0]=srcVal, [8]=UNDEF, [16]=idx(i32), [20]=0
 					var src = Mem.getI64(regs, a * 8);
-					var it = Heap.newIter(src, Val.UNDEF(), 0);
-					Mem.setI64(regs, a * 8, Val.ofCell(it));
+					var itVal = Rt.forOfStart(src);
+					if (itVal == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, itVal);
 					Mem.setI64(regs, b * 8, Val.UNDEF());
 					Mem.setI64(regs, c * 8, Val.UNDEF());
 
 				case IrOp.FOR_OF_NEXT:
-					var it = Val.asPtr(Mem.getI64(regs, c * 8));
-					var src = Mem.getI64(it, 0);
-					var idx = Mem.getI32(it, 16);
-					if (Val.isArr(src)) {
-						var arr = Val.asPtr(src);
-						if (idx < Mem.getI32(arr, Val.ARR_LEN)) {
-							Mem.setI32(it, 16, idx + 1);
-							Mem.setI64(regs, a * 8, Heap.arrGet(arr, idx));
-							Mem.setI64(regs, b * 8, Val.FALSE());
-						} else {
-							Mem.setI64(regs, a * 8, Val.UNDEF());
-							Mem.setI64(regs, b * 8, Val.TRUE());
-						}
-					} else if (Val.isStr(src)) {
-						var s = Val.asPtr(src);
-						if (idx < Heap.strLen(s)) {
-							Mem.setI32(it, 16, idx + 1);
-							Mem.setI64(regs, a * 8, Val.ofStr(Heap.strCharStr(s, idx)));
-							Mem.setI64(regs, b * 8, Val.FALSE());
-						} else {
-							Mem.setI64(regs, a * 8, Val.UNDEF());
-							Mem.setI64(regs, b * 8, Val.TRUE());
-						}
-					} else {
+					var itVal = Mem.getI64(regs, c * 8);
+					var v = Rt.forOfNext(itVal);
+					if (v == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					if (v == Val.HOLE()) {
 						Mem.setI64(regs, a * 8, Val.UNDEF());
 						Mem.setI64(regs, b * 8, Val.TRUE());
+					} else {
+						Mem.setI64(regs, a * 8, v);
+						Mem.setI64(regs, b * 8, Val.FALSE());
+					}
+
+				case IrOp.ITER_CLOSE:
+					var cr = Rt.iteratorClose(Mem.getI64(regs, a * 8));
+					if (cr == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
 					}
 
 				case _:

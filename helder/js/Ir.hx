@@ -161,6 +161,7 @@ class IrOp {
 	public static inline var WITH_DEL_VAR   = 139; // if (has(r[a], r[b])) { r[a] = del(r[a], r[b]); goto c; }
 	public static inline var WITH_GET_REF   = 140; // if (has(r[a], r[b])) { r[a+1] = get(r[a], r[b]); goto c; }
 	public static inline var EVAL_CALL      = 141; // r[a] = eval_or_call(r[a], args=r[a+1..a+b])
+	public static inline var ITER_CLOSE     = 142; // iterator_close(r[a])
 
 	public static function isJumpOp(op:Int):Bool {
 		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
@@ -961,7 +962,7 @@ class Ir {
 				case Op.define_array_el:
 					emit(IrOp.DEF_ARR_EL, S(sp - 3), S(sp - 2), S(sp - 1));
 				case Op.append:
-					emit(IrOp.APPEND_ARR, S(sp - 2), S(sp - 1), 0);
+					emit(IrOp.APPEND_ARR, S(sp - 3), S(sp - 1), S(sp - 2));
 				case Op.set_proto:
 					emit(IrOp.SET_PROTO, S(sp - 2), S(sp - 1), 0);
 				case Op.set_name:
@@ -1125,7 +1126,7 @@ class Ir {
 				case Op.for_of_next:
 					emit(IrOp.FOR_OF_NEXT, S(sp), S(sp + 1), S(sp - 3));
 				case Op.iterator_close:
-					// pop 3 iterator slots
+					emit(IrOp.ITER_CLOSE, S(sp - 3), 0, 0);
 				case Op.to_object:
 					emit(IrOp.TO_OBJ, S(sp - 1), S(sp - 1), 0);
 				case Op.to_string:

@@ -1207,7 +1207,8 @@ class JitX64 {
 			case IrOp.APPEND_ARR:
 				loadV(argReg(0), ra);
 				loadV(argReg(1), rb);
-				callHelper(JitA64.H_APPEND_ARR);
+				callHelper(JitA64.H_APPEND_ARR); checkExc();
+				storeV(c, Asm.RAX);
 
 			case IrOp.SET_PROTO:
 				loadV(argReg(0), ra); loadV(argReg(1), rb);
@@ -1448,7 +1449,7 @@ class JitX64 {
 
 			case IrOp.FOR_OF_START:
 				loadV(argReg(0), ra);
-				callHelper(JitA64.H_FOROF_ST);
+				callHelper(JitA64.H_FOROF_ST); checkExc();
 				storeV(ra, Asm.RAX);
 				movI64(Asm.RAX, Val.UNDEF());
 				storeV(rb, Asm.RAX);
@@ -1456,7 +1457,7 @@ class JitX64 {
 
 			case IrOp.FOR_OF_NEXT:
 				loadV(argReg(0), c);
-				callHelper(JitA64.H_FOROF_NX);
+				callHelper(JitA64.H_FOROF_NX); checkExc();
 				movI64(Asm.RCX, Val.HOLE());
 				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
 				var doneL = a.newLabel(), endL = a.newLabel();
@@ -1468,6 +1469,10 @@ class JitX64 {
 				movI64(Asm.RAX, Val.UNDEF()); storeV(ra, Asm.RAX);
 				movI64(Asm.RAX, Val.TRUE()); storeV(rb, Asm.RAX);
 				a.bind(endL);
+
+			case IrOp.ITER_CLOSE:
+				loadV(argReg(0), ra);
+				callHelper(JitA64.H_ITER_CLOSE); checkExc();
 
 			case IrOp.THROW:
 				loadV(argReg(0), ra);

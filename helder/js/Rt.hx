@@ -43,6 +43,7 @@ class Rt {
 	public static var setProto:I64 = (0 : I64);
 	public static var dateProto:I64 = (0 : I64);
 	public static var symProto:I64 = (0 : I64);
+	public static var iterProto:I64 = (0 : I64);
 	public static var isCtorCall:Bool = false;
 
 	// Well-known symbols (Ptr Sym*)
@@ -58,6 +59,7 @@ class Rt {
 	public static var symSearch:Ptr = Ptr.nil();
 	public static var symSplit:Ptr = Ptr.nil();
 	public static var symUnscopables:Ptr = Ptr.nil();
+	static var symIterState:Ptr = Ptr.nil();
 	static var symReg:Map<String, Ptr> = new Map();
 
 	// Frequently used interned strings
@@ -68,6 +70,9 @@ class Rt {
 	public static var sName:Ptr = Ptr.nil();
 	public static var sValue:Ptr = Ptr.nil();
 	public static var sDone:Ptr = Ptr.nil();
+	public static var sNext:Ptr = Ptr.nil();
+	public static var sReturn:Ptr = Ptr.nil();
+	public static var sSize:Ptr = Ptr.nil();
 	public static var sToString:Ptr = Ptr.nil();
 	public static var sValueOf:Ptr = Ptr.nil();
 	public static var sUndefined:Ptr = Ptr.nil();
@@ -273,6 +278,21 @@ class Rt {
 	public static inline var B_OBJ_ISSEALED   = 154;
 	public static inline var B_OBJ_ISEXT      = 155;
 	public static inline var B_OBJ_SETPROTO   = 156;
+	public static inline var B_ITER_NEXT      = 157;
+	public static inline var B_ITER_SELF      = 158;
+	public static inline var B_ARR_VALUES     = 159;
+	public static inline var B_ARR_KEYS       = 160;
+	public static inline var B_ARR_ENTRIES    = 161;
+	public static inline var B_STR_ITER       = 162;
+	public static inline var B_MAP_CLEAR      = 163;
+	public static inline var B_MAP_FOREACH    = 164;
+	public static inline var B_MAP_ENTRIES    = 165;
+	public static inline var B_MAP_KEYS       = 166;
+	public static inline var B_MAP_VALUES     = 167;
+	public static inline var B_SET_CLEAR      = 168;
+	public static inline var B_SET_FOREACH    = 169;
+	public static inline var B_SET_VALUES     = 170;
+	public static inline var B_SET_ENTRIES    = 171;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -653,11 +673,13 @@ class Rt {
 		markVal(setProto);
 		markVal(dateProto);
 		markVal(symProto);
+		markVal(iterProto);
 		markVal(evalFnVal);
 		markPtr(symIterator); markPtr(symAsyncIterator); markPtr(symToStringTag);
 		markPtr(symToPrimitive); markPtr(symHasInstance); markPtr(symSpecies);
 		markPtr(symIsConcatSpreadable); markPtr(symMatch); markPtr(symReplace);
 		markPtr(symSearch); markPtr(symSplit); markPtr(symUnscopables);
+		markPtr(symIterState);
 		for (sp in symReg) markPtr(sp);
 		if (hasAnyAccessor) {
 			for (sub in propDescMap) {
@@ -673,6 +695,7 @@ class Rt {
 		if (hasExc) markVal(excVal);
 		markPtr(sLength); markPtr(sPrototype); markPtr(sConstructor);
 		markPtr(sMessage); markPtr(sName); markPtr(sValue); markPtr(sDone);
+		markPtr(sNext); markPtr(sReturn); markPtr(sSize);
 		markPtr(sToString); markPtr(sValueOf); markPtr(sUndefined); markPtr(sNull);
 		markPtr(sTrue); markPtr(sFalse); markPtr(sNaN); markPtr(sInf); markPtr(sNegInf);
 		markPtr(sZero); markPtr(sNumber); markPtr(sString); markPtr(sBoolean);
@@ -721,6 +744,9 @@ class Rt {
 		sName        = Heap.internHx("name");
 		sValue       = Heap.internHx("value");
 		sDone        = Heap.internHx("done");
+		sNext        = Heap.internHx("next");
+		sReturn      = Heap.internHx("return");
+		sSize        = Heap.internHx("size");
 		sToString    = Heap.internHx("toString");
 		sValueOf     = Heap.internHx("valueOf");
 		sUndefined   = Heap.internHx("undefined");
@@ -770,6 +796,7 @@ class Rt {
 		setProto   = Val.ofObj(Heap.newObj(objProto));
 		dateProto  = Val.ofObj(Heap.newObj(objProto));
 		symProto   = Val.ofObj(Heap.newObj(objProto));
+		iterProto  = Val.ofObj(Heap.newObj(objProto));
 		symReg     = new Map();
 		dateSlots  = [];
 		dateFree   = [];
@@ -862,9 +889,27 @@ class Rt {
 		defM(mapProto, "set", B_MAP_SET, 2);
 		defM(mapProto, "has", B_MAP_HAS, 1);
 		defM(mapProto, "delete", B_MAP_DEL, 1);
+		defM(mapProto, "clear", B_MAP_CLEAR, 0);
+		defM(mapProto, "forEach", B_MAP_FOREACH, 1);
+		defM(mapProto, "entries", B_MAP_ENTRIES, 0);
+		defM(mapProto, "keys", B_MAP_KEYS, 0);
+		defM(mapProto, "values", B_MAP_VALUES, 0);
 		defM(setProto, "add", B_SET_ADD, 1);
 		defM(setProto, "has", B_SET_HAS, 1);
 		defM(setProto, "delete", B_SET_DEL, 1);
+		defM(setProto, "clear", B_SET_CLEAR, 0);
+		defM(setProto, "forEach", B_SET_FOREACH, 1);
+		defM(setProto, "values", B_SET_VALUES, 0);
+		defM(setProto, "keys", B_SET_VALUES, 0);
+		defM(setProto, "entries", B_SET_ENTRIES, 0);
+
+		// Array.prototype iterator helpers
+		defM(arrProto, "values", B_ARR_VALUES, 0);
+		defM(arrProto, "keys", B_ARR_KEYS, 0);
+		defM(arrProto, "entries", B_ARR_ENTRIES, 0);
+		defM(typedProto, "values", B_ARR_VALUES, 0);
+		defM(typedProto, "keys", B_ARR_KEYS, 0);
+		defM(typedProto, "entries", B_ARR_ENTRIES, 0);
 
 		// Global console
 		var cons = Heap.newObj(objProto);
@@ -950,7 +995,20 @@ class Rt {
 		symSearch             = Heap.newSym(Heap.internHx("Symbol.search"), Ptr.nil());
 		symSplit              = Heap.newSym(Heap.internHx("Symbol.split"), Ptr.nil());
 		symUnscopables        = Heap.newSym(Heap.internHx("Symbol.unscopables"), Ptr.nil());
+		symIterState          = Heap.newSym(Heap.internHx("#iter"), Ptr.nil());
 		objSetOwn(Val.asPtr(symProto), symToStringTag, Val.ofStr(Heap.internHx("Symbol")));
+		// Wire [Symbol.iterator] on built-in prototypes & shared IteratorPrototype
+		defM(iterProto, "next", B_ITER_NEXT, 0);
+		objSetOwn(Val.asPtr(iterProto), symIterator, makeNativeFn(B_ITER_SELF, 0));
+		Heap.markProto(iterProto);
+		var arrIterFn = makeNativeFn(B_ARR_VALUES, 0);
+		objSetOwn(Val.asPtr(arrProto), symIterator, arrIterFn);
+		objSetOwn(Val.asPtr(typedProto), symIterator, arrIterFn);
+		objSetOwn(Val.asPtr(strProto), symIterator, makeNativeFn(B_STR_ITER, 0));
+		objSetOwn(Val.asPtr(mapProto), symIterator, makeNativeFn(B_MAP_ENTRIES, 0));
+		objSetOwn(Val.asPtr(setProto), symIterator, makeNativeFn(B_SET_VALUES, 0));
+		objSetOwn(Val.asPtr(mapProto), symToStringTag, Val.ofStr(Heap.internHx("Map")));
+		objSetOwn(Val.asPtr(setProto), symToStringTag, Val.ofStr(Heap.internHx("Set")));
 		var symCtor = makeNativeFn(B_SYM_CTOR, 0);
 		fnSetProp(Val.asPtr(symCtor), sPrototype, symProto);
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("for"), makeNativeFn(B_SYM_FOR, 1));
@@ -1263,6 +1321,16 @@ class Rt {
 		var t = Val.tagOf(v);
 		if (t == Val.T_OBJ) {
 			var cur = Val.asPtr(v);
+			if (key == sSize) {
+				var p0 = Mem.getI64(cur, Val.OBJ_PROTO);
+				if (p0 == mapProto || p0 == setProto) {
+					var st = objGetOwn(cur, symIterState);
+					if (Val.isArr(st)) {
+						var sa = Val.asPtr(st);
+						return Heap.arrGet(sa, 0);
+					}
+				}
+			}
 			while (true) {
 				if (hasAnyAccessor) {
 					var d = getPropDesc(cur, key);
@@ -1533,7 +1601,7 @@ class Rt {
 	@:noInline
 	public static function getPropICSlow(v:I64, ic:Ptr):I64 {
 		var key = Mem.getPtr(ic, Val.PIC_NAME);
-		if (key == sProto) return getProp(v, key);
+		if (key == sProto || (key == sSize && Val.isObj(v) && (Mem.getI64(Val.asPtr(v), Val.OBJ_PROTO) == mapProto || Mem.getI64(Val.asPtr(v), Val.OBJ_PROTO) == setProto))) return getProp(v, key);
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
@@ -2482,6 +2550,187 @@ class Rt {
 			cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
 		}
 		return false;
+	}
+
+	// ---- SameValueZero, Map/Set Storage, & ES6 Iterator Protocol ----
+
+	public static inline function sameValueZero(a:I64, b:I64):Bool {
+		if (strictEq(a, b)) return true;
+		return Val.isDbl(a) && Val.isDbl(b) && Val.asDbl(a) != Val.asDbl(a) && Val.asDbl(b) != Val.asDbl(b);
+	}
+
+	static function mapFindIdx(ka:Ptr, key:I64):Int {
+		var n = Mem.getI32(ka, Val.ARR_LEN);
+		var d = Mem.getPtr(ka, Val.ARR_DATA);
+		var hole = Val.HOLE();
+		for (i in 0...n) {
+			var k = Mem.getI64(d, i * 8);
+			if (k != hole && sameValueZero(k, key)) return i;
+		}
+		return -1;
+	}
+
+	static function makeMapState():Ptr {
+		// [0]=size(int), [1]=keysArr(ELEM_VAL), [2]=valsArr(ELEM_VAL)
+		var st = Heap.newArr(3, 3, Val.ELEM_VAL, arrProto);
+		var sd = Mem.getPtr(st, Val.ARR_DATA);
+		Mem.setI64(sd, 0, Val.ofInt(0));
+		Mem.setI64(sd, 8, Val.ofArr(Heap.newArr(0, 8, Val.ELEM_VAL, arrProto)));
+		Mem.setI64(sd, 16, Val.ofArr(Heap.newArr(0, 8, Val.ELEM_VAL, arrProto)));
+		return st;
+	}
+
+	static function makeIterObj(src:I64, mode:Int):I64 {
+		var o = Heap.newObj(iterProto);
+		var it = Heap.newIter(src, Val.UNDEF(), mode);
+		objSetOwn(o, symIterState, Val.ofCell(it));
+		return Val.ofObj(o);
+	}
+
+	static function strNextCodePoint(s:Ptr, idx:Int, it:Ptr):I64 {
+		var n = Heap.strLen(s);
+		if (idx >= n) return Val.HOLE();
+		var c0 = Heap.strCodeAt(s, idx);
+		if (c0 >= 0xD800 && c0 <= 0xDBFF && idx + 1 < n) {
+			var c1 = Heap.strCodeAt(s, idx + 1);
+			if (c1 >= 0xDC00 && c1 <= 0xDFFF) {
+				Mem.setI32(it, 16, idx + 2);
+				var ns = Heap.allocStrU16(2);
+				Mem.setI16(ns, Val.STR_DATA, c0);
+				Mem.setI16(ns, Val.STR_DATA + 2, c1);
+				return Val.ofStr(ns);
+			}
+		}
+		Mem.setI32(it, 16, idx + 1);
+		return Val.ofStr(Heap.strCharStr(s, idx));
+	}
+
+	static function builtinIterNext(it:Ptr):I64 {
+		var src = Mem.getI64(it, 0);
+		var idx = Mem.getI32(it, 16);
+		var mode = Mem.getI32(it, 20);
+		if (mode <= 2) {
+			if (!Val.isArr(src)) return Val.HOLE();
+			var arr = Val.asPtr(src);
+			if (idx >= Mem.getI32(arr, Val.ARR_LEN)) return Val.HOLE();
+			Mem.setI32(it, 16, idx + 1);
+			if (mode == 0) return Heap.arrGet(arr, idx);
+			if (mode == 1) return Val.ofInt(idx);
+			var pair = Heap.newArr(2, 2, Val.ELEM_VAL, arrProto);
+			var pd = Mem.getPtr(pair, Val.ARR_DATA);
+			Mem.setI64(pd, 0, Val.ofInt(idx));
+			Mem.setI64(pd, 8, Heap.arrGet(arr, idx));
+			return Val.ofArr(pair);
+		}
+		if (mode == 3) {
+			return Val.isStr(src) ? strNextCodePoint(Val.asPtr(src), idx, it) : Val.HOLE();
+		}
+		// Map (4=entries, 5=keys, 6=values) & Set (7=values, 8=entries)
+		if (Val.isObj(src)) {
+			var st = objGetOwn(Val.asPtr(src), symIterState);
+			if (!Val.isArr(st)) return Val.HOLE();
+			var sa = Val.asPtr(st);
+			var ka = Val.asPtr(Heap.arrGet(sa, 1));
+			var len = Mem.getI32(ka, Val.ARR_LEN);
+			var kd = Mem.getPtr(ka, Val.ARR_DATA);
+			var hole = Val.HOLE();
+			while (idx < len && Mem.getI64(kd, idx * 8) == hole) idx++;
+			if (idx >= len) { Mem.setI32(it, 16, len); return Val.HOLE(); }
+			Mem.setI32(it, 16, idx + 1);
+			var k = Mem.getI64(kd, idx * 8);
+			if (mode == 5 || mode == 7) return k;
+			var va = Val.asPtr(Heap.arrGet(sa, 2));
+			var v = mode == 8 ? k : Mem.getI64(Mem.getPtr(va, Val.ARR_DATA), idx * 8);
+			if (mode == 6) return v;
+			var pair = Heap.newArr(2, 2, Val.ELEM_VAL, arrProto);
+			var pd = Mem.getPtr(pair, Val.ARR_DATA);
+			Mem.setI64(pd, 0, k);
+			Mem.setI64(pd, 8, v);
+			return Val.ofArr(pair);
+		}
+		return Val.HOLE();
+	}
+
+	public static function forOfStart(src:I64):I64 {
+		if (Val.isArr(src) && Mem.getI32(Val.asPtr(src), Val.ARR_FLAGS) == 0) {
+			return Val.ofCell(Heap.newIter(src, Val.UNDEF(), 0));
+		}
+		if (Val.isStr(src)) {
+			return Val.ofCell(Heap.newIter(src, Val.UNDEF(), 3));
+		}
+		if (src == Val.UNDEF() || src == Val.NULL()) {
+			return throwError("TypeError", (src == Val.NULL() ? "null" : "undefined") + " is not iterable");
+		}
+		var symFn = getProp(src, symIterator);
+		if (hasExc) return Val.EXC();
+		if (!Val.isFn(symFn)) return throwError("TypeError", "object is not iterable");
+		var iterObj = callJsFn(symFn, src, Ptr.nil(), 0);
+		if (iterObj == Val.EXC() || hasExc) return Val.EXC();
+		if (!Val.isObj(iterObj) && !Val.isArr(iterObj) && !Val.isFn(iterObj)) {
+			return throwError("TypeError", "Iterator result is not an object");
+		}
+		var nextFn = getProp(iterObj, sNext);
+		if (hasExc) return Val.EXC();
+		if (!Val.isFn(nextFn)) return throwError("TypeError", "Iterator .next is not a function");
+		return Val.ofCell(Heap.newIter(iterObj, nextFn, 9));
+	}
+
+	public static function forOfNext(itVal:I64):I64 {
+		var it = Val.asPtr(itVal);
+		var nextFn = Mem.getI64(it, 8);
+		if (Val.isFn(nextFn)) {
+			var iterObj = Mem.getI64(it, 0);
+			var res = callJsFn(nextFn, iterObj, Ptr.nil(), 0);
+			if (res == Val.EXC() || hasExc) return Val.EXC();
+			if (!Val.isObj(res) && !Val.isArr(res) && !Val.isFn(res)) {
+				return throwError("TypeError", "Iterator result is not an object");
+			}
+			var doneVal = getProp(res, sDone);
+			if (hasExc) return Val.EXC();
+			if (truthy(doneVal)) {
+				Mem.setI32(it, 24, 1); // mark exhausted so iteratorClose is a no-op
+				return Val.HOLE();
+			}
+			var v = getProp(res, sValue);
+			return hasExc ? Val.EXC() : v;
+		}
+		return builtinIterNext(it);
+	}
+
+	public static function iteratorClose(itVal:I64):I64 {
+		if (!Val.isCell(itVal)) return Val.UNDEF();
+		var it = Val.asPtr(itVal);
+		if (Mem.getI32(it, 24) != 0) return Val.UNDEF(); // already exhausted
+		var nextFn = Mem.getI64(it, 8);
+		if (!Val.isFn(nextFn)) return Val.UNDEF();
+		Mem.setI32(it, 24, 1);
+		var iterObj = Mem.getI64(it, 0);
+		var retFn = getProp(iterObj, sReturn);
+		if (hasExc) return Val.EXC();
+		if (retFn == Val.UNDEF() || retFn == Val.NULL()) return Val.UNDEF();
+		if (!Val.isFn(retFn)) return throwError("TypeError", "Iterator .return is not a function");
+		var r = callJsFn(retFn, iterObj, Ptr.nil(), 0);
+		return (r == Val.EXC() || hasExc) ? Val.EXC() : Val.UNDEF();
+	}
+
+	public static function appendArr(dst:I64, src:I64):I64 {
+		if (!Val.isArr(dst)) return Val.ofInt(0);
+		var da = Val.asPtr(dst);
+		if (Val.isArr(src) && Mem.getI32(Val.asPtr(src), Val.ARR_FLAGS) == 0) {
+			var sa = Val.asPtr(src);
+			var n = Mem.getI32(sa, Val.ARR_LEN);
+			for (i in 0...n) Heap.arrPush(da, Heap.arrGet(sa, i));
+			return Val.ofInt(Mem.getI32(da, Val.ARR_LEN));
+		}
+		var itVal = forOfStart(src);
+		if (itVal == Val.EXC() || hasExc) return Val.EXC();
+		while (true) {
+			var v = forOfNext(itVal);
+			if (v == Val.EXC() || hasExc) return Val.EXC();
+			if (v == Val.HOLE()) break;
+			Heap.arrPush(da, v);
+		}
+		return Val.ofInt(Mem.getI32(da, Val.ARR_LEN));
 	}
 
 	// ---- for..in with Shape.enumCache ----
@@ -3972,24 +4221,60 @@ class Rt {
 				return Val.ofBool(Val.isArr(a) && Mem.getI32(Val.asPtr(a), Val.ARR_KIND) < Val.ELEM_U8);
 			case B_ARR_FROM:
 				var src = argAt(args, argc, 0);
-				if (Val.isArr(src)) {
+				var mapFn = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+				var thisArg = argc > 2 ? argAt(args, argc, 2) : Val.UNDEF();
+				var hasMap = Val.isFn(mapFn);
+				var out = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
+				if (Val.isArr(src) && Mem.getI32(Val.asPtr(src), Val.ARR_FLAGS) == 0) {
 					var a = Val.asPtr(src);
 					var n = Mem.getI32(a, Val.ARR_LEN);
-					var out = Heap.newArr(0, n, Val.ELEM_INT, arrProto);
-					for (i in 0...n) Heap.arrPush(out, Heap.arrGet(a, i));
-					return Val.ofArr(out);
-				}
-				if (Val.isStr(src)) {
-					var s = Val.asPtr(src);
-					var n = Heap.strLen(s);
-					var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
-					var d = Mem.getPtr(out, Val.ARR_DATA);
+					var ma = hasMap ? Mem.stack(16) : Ptr.nil();
 					for (i in 0...n) {
-						Mem.setI64(d, i * 8, Val.ofStr(Heap.strCharStr(s, i)));
+						var v = Heap.arrGet(a, i);
+						if (hasMap) {
+							Mem.setI64(ma, 0, v); Mem.setI64(ma, 8, Val.ofInt(i));
+							v = callJsFn(mapFn, thisArg, ma, 2);
+							if (v == Val.EXC() || hasExc) return Val.EXC();
+						}
+						Heap.arrPush(out, v);
 					}
 					return Val.ofArr(out);
 				}
-				return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, arrProto));
+				var hasSymIter = src != Val.UNDEF() && src != Val.NULL() && Val.isFn(getProp(src, symIterator));
+				if (hasExc) return Val.EXC();
+				if (hasSymIter || Val.isStr(src)) {
+					var itVal = forOfStart(src);
+					if (itVal == Val.EXC() || hasExc) return Val.EXC();
+					var ma = hasMap ? Mem.stack(16) : Ptr.nil();
+					var idx = 0;
+					while (true) {
+						var v = forOfNext(itVal);
+						if (v == Val.EXC() || hasExc) return Val.EXC();
+						if (v == Val.HOLE()) break;
+						if (hasMap) {
+							Mem.setI64(ma, 0, v); Mem.setI64(ma, 8, Val.ofInt(idx));
+							v = callJsFn(mapFn, thisArg, ma, 2);
+							if (v == Val.EXC() || hasExc) { iteratorClose(itVal); return Val.EXC(); }
+						}
+						Heap.arrPush(out, v);
+						idx++;
+					}
+					return Val.ofArr(out);
+				}
+				var len = toInt32(getProp(src, sLength));
+				if (hasExc) return Val.EXC();
+				var ma = hasMap ? Mem.stack(16) : Ptr.nil();
+				for (i in 0...len) {
+					var v = getElemIC(src, Val.ofInt(i), Ptr.nil());
+					if (hasExc) return Val.EXC();
+					if (hasMap) {
+						Mem.setI64(ma, 0, v); Mem.setI64(ma, 8, Val.ofInt(i));
+						v = callJsFn(mapFn, thisArg, ma, 2);
+						if (v == Val.EXC() || hasExc) return Val.EXC();
+					}
+					Heap.arrPush(out, v);
+				}
+				return Val.ofArr(out);
 			case B_ARR_CTOR:
 				if (argc == 1 && Val.isNum(Mem.getI64(args, 0))) {
 					var len = toInt32(Mem.getI64(args, 0));
@@ -4888,52 +5173,248 @@ class Rt {
 				return Val.UNDEF();
 
 			// ---- Map & Set ----
+			// ---- Iterators ----
+			case B_ITER_SELF:
+				return self;
+			case B_ITER_NEXT:
+				if (!Val.isObj(self)) return throwError("TypeError", "Iterator.prototype.next called on non-object");
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isCell(st)) return throwError("TypeError", "Incompatible receiver for Iterator.prototype.next");
+				var v = builtinIterNext(Val.asPtr(st));
+				var res = Heap.newObj(objProto);
+				if (v == Val.HOLE()) {
+					objSetOwn(res, sValue, Val.UNDEF());
+					objSetOwn(res, sDone, Val.TRUE());
+				} else {
+					objSetOwn(res, sValue, v);
+					objSetOwn(res, sDone, Val.FALSE());
+				}
+				return Val.ofObj(res);
+			case B_ARR_VALUES:
+				return makeIterObj(self, 0);
+			case B_ARR_KEYS:
+				return makeIterObj(self, 1);
+			case B_ARR_ENTRIES:
+				return makeIterObj(self, 2);
+			case B_STR_ITER:
+				var sp = toStrPtr(self); if (hasExc) return Val.EXC();
+				return makeIterObj(Val.ofStr(sp), 3);
+
+			// ---- Map / Set (full SameValueZero any-value keys + insertion order + iterators) ----
 			case B_MAP_CTOR:
 				var o = Heap.newObj(mapProto);
-				Heap.objToDict(o);
-				return Val.ofObj(o);
+				var st = makeMapState();
+				objSetOwn(o, symIterState, Val.ofArr(st));
+				var mv = Val.ofObj(o);
+				if (argc > 0) {
+					var init = Mem.getI64(args, 0);
+					if (init != Val.UNDEF() && init != Val.NULL()) {
+						var itVal = forOfStart(init);
+						if (itVal == Val.EXC() || hasExc) return Val.EXC();
+						var ka = Val.asPtr(Heap.arrGet(st, 1));
+						var va = Val.asPtr(Heap.arrGet(st, 2));
+						var sz = 0;
+						while (true) {
+							var pair = forOfNext(itVal);
+							if (pair == Val.EXC() || hasExc) return Val.EXC();
+							if (pair == Val.HOLE()) break;
+							if (!Val.isObj(pair) && !Val.isArr(pair)) {
+								iteratorClose(itVal);
+								return throwError("TypeError", "Iterator value is not an entry object");
+							}
+							var k = getElemIC(pair, Val.ofInt(0), Ptr.nil()); if (hasExc) { iteratorClose(itVal); return Val.EXC(); }
+							var v = getElemIC(pair, Val.ofInt(1), Ptr.nil()); if (hasExc) { iteratorClose(itVal); return Val.EXC(); }
+							var idx = mapFindIdx(ka, k);
+							if (idx >= 0) {
+								Heap.arrSet(va, idx, v);
+							} else {
+								Heap.arrPush(ka, k);
+								Heap.arrPush(va, v);
+								sz++;
+							}
+						}
+						Mem.setI64(Mem.getPtr(st, Val.ARR_DATA), 0, Val.ofInt(sz));
+					}
+				}
+				return mv;
 			case B_MAP_GET:
 				if (!Val.isObj(self)) return Val.UNDEF();
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				var r = Heap.dictGet(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k);
-				return r == Val.HOLE() ? Val.UNDEF() : r;
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return Val.UNDEF();
+				var sa = Val.asPtr(st);
+				var idx = mapFindIdx(Val.asPtr(Heap.arrGet(sa, 1)), argAt(args, argc, 0));
+				return idx >= 0 ? Heap.arrGet(Val.asPtr(Heap.arrGet(sa, 2)), idx) : Val.UNDEF();
 			case B_MAP_SET:
 				if (!Val.isObj(self)) return self;
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				Heap.dictSet(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k, argAt(args, argc, 1));
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return self;
+				var sa = Val.asPtr(st);
+				var ka = Val.asPtr(Heap.arrGet(sa, 1));
+				var va = Val.asPtr(Heap.arrGet(sa, 2));
+				var k = argAt(args, argc, 0);
+				var v = argAt(args, argc, 1);
+				var idx = mapFindIdx(ka, k);
+				if (idx >= 0) {
+					Heap.arrSet(va, idx, v);
+				} else {
+					Heap.arrPush(ka, k);
+					Heap.arrPush(va, v);
+					var sd = Mem.getPtr(sa, Val.ARR_DATA);
+					Mem.setI64(sd, 0, Val.ofInt(Val.asInt(Mem.getI64(sd, 0)) + 1));
+				}
 				return self;
 			case B_MAP_HAS:
 				if (!Val.isObj(self)) return Val.FALSE();
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				return Val.ofBool(Heap.dictGet(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k) != Val.HOLE());
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return Val.FALSE();
+				return Val.ofBool(mapFindIdx(Val.asPtr(Heap.arrGet(Val.asPtr(st), 1)), argAt(args, argc, 0)) >= 0);
 			case B_MAP_DEL:
 				if (!Val.isObj(self)) return Val.FALSE();
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				return Val.ofBool(Heap.dictDel(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k));
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return Val.FALSE();
+				var sa = Val.asPtr(st);
+				var ka = Val.asPtr(Heap.arrGet(sa, 1));
+				var va = Val.asPtr(Heap.arrGet(sa, 2));
+				var idx = mapFindIdx(ka, argAt(args, argc, 0));
+				if (idx < 0) return Val.FALSE();
+				Mem.setI64(Mem.getPtr(ka, Val.ARR_DATA), idx * 8, Val.HOLE());
+				Mem.setI64(Mem.getPtr(va, Val.ARR_DATA), idx * 8, Val.HOLE());
+				var sd = Mem.getPtr(sa, Val.ARR_DATA);
+				Mem.setI64(sd, 0, Val.ofInt(Val.asInt(Mem.getI64(sd, 0)) - 1));
+				return Val.TRUE();
+			case B_MAP_CLEAR:
+				if (Val.isObj(self)) {
+					var st = objGetOwn(Val.asPtr(self), symIterState);
+					if (Val.isArr(st)) {
+						var sa = Val.asPtr(st);
+						Mem.setI32(Val.asPtr(Heap.arrGet(sa, 1)), Val.ARR_LEN, 0);
+						Mem.setI32(Val.asPtr(Heap.arrGet(sa, 2)), Val.ARR_LEN, 0);
+						Mem.setI64(Mem.getPtr(sa, Val.ARR_DATA), 0, Val.ofInt(0));
+					}
+				}
+				return Val.UNDEF();
+			case B_MAP_FOREACH:
+				if (!Val.isObj(self)) return Val.UNDEF();
+				var fn = argAt(args, argc, 0);
+				if (!Val.isFn(fn)) return throwError("TypeError", "Map.prototype.forEach callback is not a function");
+				var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (Val.isArr(st)) {
+					var sa = Val.asPtr(st);
+					var ka = Val.asPtr(Heap.arrGet(sa, 1));
+					var va = Val.asPtr(Heap.arrGet(sa, 2));
+					var a3 = Mem.stack(24);
+					var i = 0;
+					while (i < Mem.getI32(ka, Val.ARR_LEN)) {
+						var k = Mem.getI64(Mem.getPtr(ka, Val.ARR_DATA), i * 8);
+						if (k != Val.HOLE()) {
+							Mem.setI64(a3, 0, Mem.getI64(Mem.getPtr(va, Val.ARR_DATA), i * 8));
+							Mem.setI64(a3, 8, k);
+							Mem.setI64(a3, 16, self);
+							if (callJsFn(fn, thisArg, a3, 3) == Val.EXC()) return Val.EXC();
+						}
+						i++;
+					}
+				}
+				return Val.UNDEF();
+			case B_MAP_ENTRIES:
+				return makeIterObj(self, 4);
+			case B_MAP_KEYS:
+				return makeIterObj(self, 5);
+			case B_MAP_VALUES:
+				return makeIterObj(self, 6);
 			case B_SET_CTOR:
 				var o = Heap.newObj(setProto);
-				Heap.objToDict(o);
-				return Val.ofObj(o);
+				var st = makeMapState();
+				objSetOwn(o, symIterState, Val.ofArr(st));
+				var sv = Val.ofObj(o);
+				if (argc > 0) {
+					var init = Mem.getI64(args, 0);
+					if (init != Val.UNDEF() && init != Val.NULL()) {
+						var itVal = forOfStart(init);
+						if (itVal == Val.EXC() || hasExc) return Val.EXC();
+						var ka = Val.asPtr(Heap.arrGet(st, 1));
+						var sz = 0;
+						while (true) {
+							var v = forOfNext(itVal);
+							if (v == Val.EXC() || hasExc) return Val.EXC();
+							if (v == Val.HOLE()) break;
+							if (mapFindIdx(ka, v) < 0) {
+								Heap.arrPush(ka, v);
+								sz++;
+							}
+						}
+						Mem.setI64(Mem.getPtr(st, Val.ARR_DATA), 0, Val.ofInt(sz));
+					}
+				}
+				return sv;
 			case B_SET_ADD:
 				if (!Val.isObj(self)) return self;
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				Heap.dictSet(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k, Val.TRUE());
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return self;
+				var sa = Val.asPtr(st);
+				var ka = Val.asPtr(Heap.arrGet(sa, 1));
+				var v = argAt(args, argc, 0);
+				if (mapFindIdx(ka, v) < 0) {
+					Heap.arrPush(ka, v);
+					var sd = Mem.getPtr(sa, Val.ARR_DATA);
+					Mem.setI64(sd, 0, Val.ofInt(Val.asInt(Mem.getI64(sd, 0)) + 1));
+				}
 				return self;
 			case B_SET_HAS:
 				if (!Val.isObj(self)) return Val.FALSE();
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				return Val.ofBool(Heap.dictGet(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k) != Val.HOLE());
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return Val.FALSE();
+				return Val.ofBool(mapFindIdx(Val.asPtr(Heap.arrGet(Val.asPtr(st), 1)), argAt(args, argc, 0)) >= 0);
 			case B_SET_DEL:
 				if (!Val.isObj(self)) return Val.FALSE();
-				var k = toPropKey(argAt(args, argc, 0));
-				if (hasExc) return Val.EXC();
-				return Val.ofBool(Heap.dictDel(Mem.getPtr(Val.asPtr(self), Val.OBJ_SHAPE), k));
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (!Val.isArr(st)) return Val.FALSE();
+				var sa = Val.asPtr(st);
+				var ka = Val.asPtr(Heap.arrGet(sa, 1));
+				var idx = mapFindIdx(ka, argAt(args, argc, 0));
+				if (idx < 0) return Val.FALSE();
+				Mem.setI64(Mem.getPtr(ka, Val.ARR_DATA), idx * 8, Val.HOLE());
+				var sd = Mem.getPtr(sa, Val.ARR_DATA);
+				Mem.setI64(sd, 0, Val.ofInt(Val.asInt(Mem.getI64(sd, 0)) - 1));
+				return Val.TRUE();
+			case B_SET_CLEAR:
+				if (Val.isObj(self)) {
+					var st = objGetOwn(Val.asPtr(self), symIterState);
+					if (Val.isArr(st)) {
+						var sa = Val.asPtr(st);
+						Mem.setI32(Val.asPtr(Heap.arrGet(sa, 1)), Val.ARR_LEN, 0);
+						Mem.setI64(Mem.getPtr(sa, Val.ARR_DATA), 0, Val.ofInt(0));
+					}
+				}
+				return Val.UNDEF();
+			case B_SET_FOREACH:
+				if (!Val.isObj(self)) return Val.UNDEF();
+				var fn = argAt(args, argc, 0);
+				if (!Val.isFn(fn)) return throwError("TypeError", "Set.prototype.forEach callback is not a function");
+				var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+				var st = objGetOwn(Val.asPtr(self), symIterState);
+				if (Val.isArr(st)) {
+					var sa = Val.asPtr(st);
+					var ka = Val.asPtr(Heap.arrGet(sa, 1));
+					var a3 = Mem.stack(24);
+					var i = 0;
+					while (i < Mem.getI32(ka, Val.ARR_LEN)) {
+						var k = Mem.getI64(Mem.getPtr(ka, Val.ARR_DATA), i * 8);
+						if (k != Val.HOLE()) {
+							Mem.setI64(a3, 0, k);
+							Mem.setI64(a3, 8, k);
+							Mem.setI64(a3, 16, self);
+							if (callJsFn(fn, thisArg, a3, 3) == Val.EXC()) return Val.EXC();
+						}
+						i++;
+					}
+				}
+				return Val.UNDEF();
+			case B_SET_VALUES:
+				return makeIterObj(self, 7);
+			case B_SET_ENTRIES:
+				return makeIterObj(self, 8);
 
 			case B_STR_MATCH:
 				var sp = toStrPtr(self); if (hasExc) return Val.EXC();

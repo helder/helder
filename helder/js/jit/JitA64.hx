@@ -188,7 +188,8 @@ class JitA64 {
 	public static inline var H_STR_ADD_STR         = 84;
 	public static inline var H_TO_PROPKEY          = 85;
 	public static inline var H_DEF_METH_COMP       = 86;
-	public static inline var H_TOTAL               = 87;
+	public static inline var H_ITER_CLOSE          = 87;
+	public static inline var H_TOTAL               = 88;
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -299,6 +300,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_STR_ADD_STR * 8, Callback.addr(hStrAddStr));
 		Mem.setPtr(helpersTable, H_TO_PROPKEY * 8, Callback.addr(hToPropKey));
 		Mem.setPtr(helpersTable, H_DEF_METH_COMP * 8, Callback.addr(hDefMethComp));
+		Mem.setPtr(helpersTable, H_ITER_CLOSE * 8, Callback.addr(hIterClose));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -758,12 +760,8 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hDefMethComp(objVal:I64, keyVal:I64, fnVal:I64, flags:Int):I64 {
 		return Rt.defineMethodComp(objVal, keyVal, fnVal, flags);
 	}
-	@:hxmc.callback @:hxmc.fast static function hAppendArr(dst:I64, src:I64):Void {
-		if (Val.isArr(dst) && Val.isArr(src)) {
-			var da = Val.asPtr(dst), sa = Val.asPtr(src);
-			var n = Mem.getI32(sa, Val.ARR_LEN);
-			for (i in 0...n) Heap.arrPush(da, Heap.arrGet(sa, i));
-		}
+	@:hxmc.callback @:hxmc.fast static function hAppendArr(dst:I64, src:I64):I64 {
+		return Rt.appendArr(dst, src);
 	}
 	@:hxmc.callback @:hxmc.fast static function hCopyProps(dst:I64, src:I64):Void {
 		if (Val.isObj(dst) && Val.isObj(src)) {
@@ -815,23 +813,13 @@ class JitA64 {
 		return Val.ofInt(Heap.strCodeAt(s, i));
 	}
 	@:hxmc.callback @:hxmc.fast static function hForOfStart(src:I64):I64 {
-		return Val.ofCell(Heap.newIter(src, Val.UNDEF(), 0));
+		return Rt.forOfStart(src);
 	}
 	@:hxmc.callback @:hxmc.fast static function hForOfNext(itVal:I64):I64 {
-		var it = Val.asPtr(itVal);
-		var src = Mem.getI64(it, 0);
-		var idx = Mem.getI32(it, 16);
-		if (Val.isArr(src)) {
-			var arr = Val.asPtr(src);
-			if (idx < Mem.getI32(arr, Val.ARR_LEN)) { Mem.setI32(it, 16, idx + 1); return Heap.arrGet(arr, idx); }
-		} else if (Val.isStr(src)) {
-			var s = Val.asPtr(src);
-			if (idx < Heap.strLen(s)) {
-				Mem.setI32(it, 16, idx + 1);
-				return Val.ofStr(Heap.strCharStr(s, idx));
-			}
-		}
-		return Val.HOLE();
+		return Rt.forOfNext(itVal);
+	}
+	@:hxmc.callback @:hxmc.fast static function hIterClose(itVal:I64):I64 {
+		return Rt.iteratorClose(itVal);
 	}
 	@:hxmc.callback @:hxmc.fast static function hRestArgs():I64 return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, Rt.arrProto));
 	@:hxmc.callback @:hxmc.fast static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
@@ -1856,7 +1844,7 @@ class JitA64 {
 				|| op == IrOp.SET_PROP || op == IrOp.DEF_PROP || op == IrOp.SET_ELEM
 				|| op == IrOp.DEF_ARR_EL || op == IrOp.APPEND_ARR || op == IrOp.SET_PROTO
 				|| op == IrOp.SET_GLOB || op == IrOp.SET_CELL || op == IrOp.SET_UPVAL
-				|| op == IrOp.DEF_METHOD || op == IrOp.DEF_METHOD_COMP || op == IrOp.COPY_PROPS
+				|| op == IrOp.DEF_METHOD || op == IrOp.DEF_METHOD_COMP || op == IrOp.COPY_PROPS || op == IrOp.ITER_CLOSE
 				|| (op >= IrOp.JMP_T && op <= IrOp.SWITCH_INT)) {
 				noteRead(ra, i);
 			}
@@ -1891,7 +1879,7 @@ class JitA64 {
 				|| op == IrOp.DEF_ARR_EL || op == IrOp.APPEND_ARR || op == IrOp.SET_PROTO || op == IrOp.SET_GLOB
 				|| op == IrOp.SET_CELL || op == IrOp.SET_UPVAL || op == IrOp.INC_UPVAL || op == IrOp.RET
 				|| op == IrOp.RET_UNDEF || op == IrOp.THROW || op == IrOp.DEF_METHOD || op == IrOp.DEF_METHOD_COMP
-				|| op == IrOp.COPY_PROPS || (op >= IrOp.JMP && op <= IrOp.LOOP)) continue;
+				|| op == IrOp.COPY_PROPS || op == IrOp.ITER_CLOSE || (op >= IrOp.JMP && op <= IrOp.LOOP)) continue;
 			if (firstWritePc[ra] < 0) firstWritePc[ra] = i;
 			if (op == IrOp.LOAD_INT) {
 				if (c < -1000000 || c > 1000000) alwaysInt[ra] = false;
@@ -2678,7 +2666,8 @@ class JitA64 {
 				callHelper(H_SET_ELEM); checkExc();
 
 			case IrOp.APPEND_ARR:
-				loadV(0, ra); loadV(1, rb); callHelper(H_APPEND_ARR);
+				loadV(0, ra); loadV(1, rb); callHelper(H_APPEND_ARR); checkExc();
+				storeV(c, 0); setKnownInt(c, false);
 
 			case IrOp.DEL_ELEM:
 				loadV(0, rb); loadV(1, c); callHelper(H_DEL_ELEM); checkExc(); storeV(ra, 0);
@@ -3091,7 +3080,7 @@ class JitA64 {
 				setKnownInt(rb, false);
 
 			case IrOp.FOR_OF_START:
-				loadV(0, ra); callHelper(H_FOROF_ST); storeV(ra, 0);
+				loadV(0, ra); callHelper(H_FOROF_ST); checkExc(); storeV(ra, 0);
 				movI64(0, Val.UNDEF()); storeV(rb, 0); storeV(c, 0);
 				setKnownInt(ra, false);
 				setKnownInt(rb, false);
@@ -3099,7 +3088,7 @@ class JitA64 {
 
 			case IrOp.FOR_OF_NEXT:
 				loadV(0, c);
-				callHelper(H_FOROF_NX);
+				callHelper(H_FOROF_NX); checkExc();
 				movI64(16, Val.HOLE());
 				a.cmpR(true, 0, 16);
 				var isDone = a.newLabel(), end = a.newLabel();
@@ -3116,6 +3105,9 @@ class JitA64 {
 				a.bind(end);
 				setKnownInt(ra, false);
 				setKnownInt(rb, false);
+
+			case IrOp.ITER_CLOSE:
+				loadV(0, ra); callHelper(H_ITER_CLOSE); checkExc();
 
 			case _:
 				// Fallback
