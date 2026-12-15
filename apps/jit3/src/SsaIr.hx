@@ -2606,18 +2606,40 @@ class SsaRegAlloc {
 		var callDepths:Array<Int> = [];
 		var callInsts:Array<SsaInst> = [];
 
-		// 0. Compute per-block loop depth from RPO back-edges for loop-weighted spill priority
-		var loopDepth = [for (_ in 0...fn.blocks.length) 0];
+		// 0. Natural loops (blocks that reach a latch without passing its header) give each
+		// block's loop depth for loop-weighted spill priority, and each loop's extent. RPO
+		// does not keep a loop's blocks contiguous (an exit can sit between header and latch,
+		// a body block after the latch), so an RPO index range is neither.
+		var nblk = fn.blocks.length;
+		var loopDepth = [for (_ in 0...nblk) 0];
+		var loopHeaders:Array<Int> = [];
+		var loopMembers:Array<Array<Int>> = [];
+		var latches:Map<Int, Array<Int>> = new Map();
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (s in b.succs) {
 				var sb = fn.blocks[s];
 				if (sb.rpoIdx >= 0 && sb.rpoIdx <= b.rpoIdx) {
-					for (ri in sb.rpoIdx...(b.rpoIdx + 1)) {
-						loopDepth[fn.rpo[ri]]++;
-					}
+					if (!latches.exists(s)) { latches.set(s, []); loopHeaders.push(s); }
+					latches.get(s).push(bid);
 				}
 			}
+		}
+		var inLoop = [for (_ in 0...nblk) -1];
+		for (li in 0...loopHeaders.length) {
+			var h = loopHeaders[li];
+			var members = [h];
+			inLoop[h] = li;
+			var stack = latches.get(h).copy();
+			while (stack.length > 0) {
+				var x = stack.pop();
+				if (inLoop[x] == li || fn.blocks[x].rpoIdx < 0) continue;
+				inLoop[x] = li;
+				members.push(x);
+				for (pb in fn.blocks[x].preds) stack.push(pb);
+			}
+			for (m in members) loopDepth[m]++;
+			loopMembers.push(members);
 		}
 
 		// 1. Assign linear positions in RPO order
@@ -2722,22 +2744,17 @@ class SsaRegAlloc {
 			b.endPos = pos;
 		}
 
-		// 2. Extend intervals live across loop headers to the end of the loop back-edge block!
-		// Repeat twice so nested loops propagate cleanly.
+		// 2. Extend intervals live across a loop header (defined before it) over the whole
+		// loop, every member block included. Twice, so nested loops propagate. The header's
+		// own phis start at the header and are not extended: what crosses the back edge is
+		// their argument (used at the latch), so a phi may share a register with its update.
 		for (_ in 0...2) {
-			for (bid in fn.rpo) {
-				var b = fn.blocks[bid];
-				for (s in b.succs) {
-					var sb = fn.blocks[s];
-					if (sb.rpoIdx <= b.rpoIdx) {
-						var loopStart = sb.startPos;
-						var loopEnd = b.endPos;
-						for (v in 0...nv) {
-							if (end[v] >= loopStart && start[v] <= loopStart && end[v] < loopEnd) {
-								end[v] = loopEnd;
-							}
-						}
-					}
+			for (li in 0...loopHeaders.length) {
+				var loopStart = fn.blocks[loopHeaders[li]].startPos;
+				var loopEnd = loopStart;
+				for (m in loopMembers[li]) if (fn.blocks[m].endPos > loopEnd) loopEnd = fn.blocks[m].endPos;
+				for (v in 0...nv) {
+					if (end[v] >= loopStart && start[v] < loopStart && end[v] < loopEnd) end[v] = loopEnd;
 				}
 			}
 		}
