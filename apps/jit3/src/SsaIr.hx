@@ -158,6 +158,14 @@ class SsaOp {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
 	}
 
+	public static function isNonPtrVal(fn:SsaFunc, vid:Int):Bool {
+		if (vid < 0) return false;
+		var vi = fn.insts[vid];
+		return vi.rep == SsaRep.I32 || vi.rep == SsaRep.F64 || vi.rep == SsaRep.BOOL
+			|| vi.op == BOX_I32 || vi.op == BOX_F64 || vi.op == BOX_BOOL
+			|| (vi.op == CONST_VAL && !Val.isPtr(vi.imm64));
+	}
+
 	public static function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER

@@ -81,10 +81,8 @@ class SsaX64 {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
 		var isFreshYoung = false;
 		if (valId >= 0) {
+			if (SsaOp.isNonPtrVal(fn, valId)) return;
 			var vi = fn.insts[valId];
-			if (vi.rep == SsaRep.I32 || vi.rep == SsaRep.F64 || vi.rep == SsaRep.BOOL
-				|| vi.op == SsaOp.BOX_I32 || vi.op == SsaOp.BOX_F64 || vi.op == SsaOp.BOX_BOOL
-				|| (vi.op == SsaOp.CONST_VAL && !Val.isPtr(vi.imm64))) return;
 			if (vi.op == SsaOp.NEW_OBJ_H || vi.op == SsaOp.NEW_ARR_H || vi.op == SsaOp.ALLOC_CTOR_OBJ
 				|| vi.op == SsaOp.STR_ADD3) isFreshYoung = true;
 		}
@@ -1549,7 +1547,7 @@ class SsaX64 {
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
 				a.store(8, new M(dp, 0, Asm.RCX, 8), rv);
-				if (ins.args != null && ins.args.length > 0) {
+				if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(fn, ins.c)) {
 					var ar = getGpr(ins.args[0], Asm.RAX);
 					emitWb(ar, ins.c, ins.args[0], rv);
 				}

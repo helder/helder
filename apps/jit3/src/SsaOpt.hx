@@ -129,8 +129,18 @@ class SsaOpt {
 		// 4b. Provably-safe interval/range narrowing (MUL/ADD/SUB_I32_OVF -> non-ovf, preserving JS -0)
 		runRangeNarrow(fn);
 
-		// 4c. Sink exit-only loop-header BOX_I32/BOX_F64 into dominating exit blocks
+		// 4c. Strip dead write-barrier arr* args on non-pointer STORE_ARR_VAL, run DCE so GVN-dead unboxes don't block sinking, then sink exit-only loop BOXes
+		for (bid in fn.rpo) {
+			for (ins in fn.blocks[bid].insts) {
+				if (!ins.dead && ins.op == SsaOp.STORE_ARR_VAL && ins.args != null && SsaOp.isNonPtrVal(fn, ins.c)) {
+					ins.args = null;
+				}
+			}
+		}
 		if (loops.length > 0) {
+			SsaBuilder.refineTypes(fn);
+			SsaBuilder.unwrapDeoptBoxes(fn);
+			SsaBuilder.dce(fn);
 			sinkLoopHeaderBoxes(fn, idom, loops);
 		}
 
@@ -658,60 +668,64 @@ class SsaOpt {
 
 	static function sinkLoopHeaderBoxes(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
 		for (L in loops) {
-			var hb = fn.blocks[L.header];
-			var toSink:Array<{ins:SsaInst, dstBlk:Int}> = [];
-			for (ins in hb.insts) {
-				if (ins.dead || (ins.op != SsaOp.BOX_I32 && ins.op != SsaOp.BOX_F64) || ins.a < 0) continue;
-				// Check all real uses (insts, phis, terminators): must have >= 1 use, ALL outside L.body!
-				var useBlks:Array<Int> = [];
-				var inLoopUse = false;
-				for (bid in fn.rpo) {
-					var b = fn.blocks[bid];
-					for (phi in b.phis) {
-						if (phi.dead || phi.args == null) continue;
-						for (pi in 0...phi.args.length) {
-							if (phi.args[pi] == ins.id) {
-								var predBid = b.preds[pi];
-								if (L.body.exists(predBid)) { inLoopUse = true; break; }
-								if (useBlks.indexOf(predBid) < 0) useBlks.push(predBid);
+			var toSink:Array<{ins:SsaInst, srcBlk:Int, dstBlk:Int}> = [];
+			for (lbid in L.body.keys()) {
+				var lb = fn.blocks[lbid];
+				for (ins in lb.insts) {
+					if (ins.dead || (ins.op != SsaOp.BOX_I32 && ins.op != SsaOp.BOX_F64 && ins.op != SsaOp.BOX_BOOL) || ins.a < 0) continue;
+					// Check all real uses (insts, phis, terminators): must have >= 1 use, ALL outside L.body!
+					var useBlks:Array<Int> = [];
+					var inLoopUse = false;
+					for (bid in fn.rpo) {
+						var b = fn.blocks[bid];
+						for (phi in b.phis) {
+							if (phi.dead || phi.args == null) continue;
+							for (pi in 0...phi.args.length) {
+								if (phi.args[pi] == ins.id) {
+									var predBid = b.preds[pi];
+									if (L.body.exists(predBid)) { inLoopUse = true; break; }
+									if (useBlks.indexOf(predBid) < 0) useBlks.push(predBid);
+								}
+							}
+							if (inLoopUse) break;
+						}
+						if (inLoopUse) break;
+						for (ui in b.insts) {
+							if (ui.dead) continue;
+							if (ui.a == ins.id || ui.b == ins.id || ui.c == ins.id || (ui.args != null && ui.args.indexOf(ins.id) >= 0)) {
+								if (L.body.exists(bid)) { inLoopUse = true; break; }
+								if (useBlks.indexOf(bid) < 0) useBlks.push(bid);
 							}
 						}
 						if (inLoopUse) break;
-					}
-					if (inLoopUse) break;
-					for (ui in b.insts) {
-						if (ui.dead) continue;
-						if (ui.a == ins.id || ui.b == ins.id || ui.c == ins.id || (ui.args != null && ui.args.indexOf(ins.id) >= 0)) {
+						if (b.termA == ins.id || b.termB == ins.id) {
 							if (L.body.exists(bid)) { inLoopUse = true; break; }
 							if (useBlks.indexOf(bid) < 0) useBlks.push(bid);
 						}
 					}
-					if (inLoopUse) break;
-					if (b.termA == ins.id || b.termB == ins.id) {
-						if (L.body.exists(bid)) { inLoopUse = true; break; }
-						if (useBlks.indexOf(bid) < 0) useBlks.push(bid);
+					if (inLoopUse || useBlks.length == 0) continue;
+					// Find a single outside-loop block (in useBlks) that dominates all useBlks and is dominated by ins.blk
+					var target = useBlks[0];
+					for (ub in useBlks) {
+						if (dominates(idom, ub, target)) target = ub;
 					}
+					var allDom = !L.body.exists(target) && dominates(idom, lbid, target);
+					if (allDom) {
+						for (ub in useBlks) if (!dominates(idom, target, ub)) { allDom = false; break; }
+					}
+					if (allDom) toSink.push({ins: ins, srcBlk: lbid, dstBlk: target});
 				}
-				if (inLoopUse || useBlks.length == 0) continue;
-				// Find a single outside-loop block (in useBlks) that dominates all useBlks and is dominated by L.header
-				var target = useBlks[0];
-				for (ub in useBlks) {
-					if (dominates(idom, ub, target)) target = ub;
-				}
-				var allDom = !L.body.exists(target) && dominates(idom, L.header, target);
-				if (allDom) {
-					for (ub in useBlks) if (!dominates(idom, target, ub)) { allDom = false; break; }
-				}
-				if (allDom) toSink.push({ins: ins, dstBlk: target});
 			}
 			if (toSink.length == 0) continue;
 			var sunkMap:Map<Int, Int> = new Map();
+			var touchedBlks:Map<Int, Bool> = new Map();
 			for (s in toSink) {
 				sunkMap.set(s.ins.id, s.ins.a);
+				touchedBlks.set(s.srcBlk, true);
 				s.ins.blk = s.dstBlk;
 				fn.blocks[s.dstBlk].insts.unshift(s.ins);
 			}
-			// Unwrap sunk BOXes from deopt snapshots (storeDeoptVal natively boxes I32/F64!)
+			// Unwrap sunk BOXes from deopt snapshots (storeDeoptVal natively boxes I32/F64/BOOL!)
 			for (d in fn.deopts) {
 				for (k in 0...d.vals.length) {
 					if (sunkMap.exists(d.vals[k])) d.vals[k] = sunkMap.get(d.vals[k]);
@@ -722,9 +736,12 @@ class SsaOpt {
 					}
 				}
 			}
-			var keep:Array<SsaInst> = [];
-			for (ins in hb.insts) if (!sunkMap.exists(ins.id)) keep.push(ins);
-			hb.insts = keep;
+			for (sbid in touchedBlks.keys()) {
+				var sb = fn.blocks[sbid];
+				var keep:Array<SsaInst> = [];
+				for (ins in sb.insts) if (!sunkMap.exists(ins.id)) keep.push(ins);
+				sb.insts = keep;
+			}
 		}
 	}
 

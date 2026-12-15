@@ -1391,13 +1391,14 @@ class Gc {
 			} else {
 				highSurvStreak = 0;
 			}
-			if (promoted <= (Heap.gcThreshold >>> 4)) {
+			var adaptCap = Heap.currentSlabBytes >= (40 * 1024 * 1024 : I64) ? (32 * 1024 * 1024 : I64) : (24 * 1024 * 1024 : I64);
+			if (promoted <= (Heap.gcThreshold >>> 3)) {
 				lowSurvStreak++;
-				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < (24 * 1024 * 1024 : I64)) {
+				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < adaptCap) {
 					adaptNurs += (4 * 1024 * 1024 : I64);
 					lowSurvStreak = 0;
 				}
-			} else if (promoted > (Heap.gcThreshold >>> 3)) {
+			} else if (promoted > (Heap.gcThreshold >>> 2)) {
 				lowSurvStreak = 0;
 				if (adaptNurs > minNurs) adaptNurs -= (2 * 1024 * 1024 : I64);
 			}
