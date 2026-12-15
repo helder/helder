@@ -232,7 +232,7 @@ class SsaOpt {
 		var idom = [for (_ in 0...nb) -1];
 		idom[0] = 0;
 
-		inline function intersect(b1:Int, b2:Int):Int {
+		function intersect(b1:Int, b2:Int):Int {
 			var f1 = b1, f2 = b2;
 			while (f1 != f2) {
 				while (fn.blocks[f1].rpoIdx > fn.blocks[f2].rpoIdx) f1 = idom[f1];
@@ -792,7 +792,7 @@ class SsaOpt {
 
 			var phDeoptId = -2; // lazily built only if a guarding op is actually hoisted!
 
-			inline function isInv(vid:Int):Bool {
+			function isInv(vid:Int):Bool {
 				if (vid < 0) return true;
 				var ins0 = fn.insts[vid];
 				return !L.body.exists(ins0.blk);
@@ -927,7 +927,7 @@ class SsaOpt {
 		var anySubst = false;
 		var anyDead = false;
 
-		inline function resolve(id:Int):Int {
+		function resolve(id:Int):Int {
 			if (id < 0) return -1;
 			var cur = id;
 			var g = 0;
@@ -941,13 +941,13 @@ class SsaOpt {
 		var vmap:Map<String, Int> = new Map();
 		var undoKeys:Array<String> = [];
 		var undoPrev:Array<Int> = []; // -2 = did not exist
-		inline function putScoped(key:String, val:Int) {
+		function putScoped(key:String, val:Int) {
 			var prev = vmap.exists(key) ? vmap.get(key) : -2;
 			undoKeys.push(key);
 			undoPrev.push(prev);
 			vmap.set(key, val);
 		}
-		inline function restoreTo(mark:Int) {
+		function restoreTo(mark:Int) {
 			while (undoKeys.length > mark) {
 				var k = undoKeys.pop();
 				var p = undoPrev.pop();
@@ -963,12 +963,12 @@ class SsaOpt {
 		inline function getSlotEp(slot:Int, baseEp:Int):Int {
 			return slotEp.exists(slot) ? slotEp.get(slot) : baseEp;
 		}
-		inline function setSlotEp(slot:Int, ep:Int) {
+		function setSlotEp(slot:Int, ep:Int) {
 			undoSlotK.push(slot);
 			undoSlotP.push(slotEp.exists(slot) ? slotEp.get(slot) : -1);
 			slotEp.set(slot, ep);
 		}
-		inline function restoreSlotTo(mark:Int) {
+		function restoreSlotTo(mark:Int) {
 			while (undoSlotK.length > mark) {
 				var k = undoSlotK.pop();
 				var p = undoSlotP.pop();
@@ -978,13 +978,13 @@ class SsaOpt {
 
 		var objGuards:Map<String, Array<{id:Int, sids:Array<Int>}>> = new Map();
 		var undoGuardK:Array<String> = [];
-		inline function pushObjGuard(gk:String, id:Int, sids:Array<Int>) {
+		function pushObjGuard(gk:String, id:Int, sids:Array<Int>) {
 			var arr = objGuards.get(gk);
 			if (arr == null) { arr = []; objGuards.set(gk, arr); }
 			arr.push({id: id, sids: sids});
 			undoGuardK.push(gk);
 		}
-		inline function restoreGuardTo(mark:Int) {
+		function restoreGuardTo(mark:Int) {
 			while (undoGuardK.length > mark) {
 				var gk = undoGuardK.pop();
 				var arr = objGuards.get(gk);

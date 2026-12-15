@@ -63,12 +63,12 @@ class SsaX64 {
 	inline function slotHelp():Int return slotBase - 16;
 	inline function spillOff(loc:Int):Int return slotBase - 24 - ((-loc) * 8); // loc=-1 -> slotBase-32
 
-	inline function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
-	inline function boxIntTag(r:Int) {
+	function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
+	function boxIntTag(r:Int) {
 		movI64(Asm.R11, Val.TAG_INT());
 		a.aluRR(Asm.OR, 8, r, Asm.R11);
 	}
-	inline function cmpTint(r:Int) {
+	function cmpTint(r:Int) {
 		var sc = r == Asm.R11 ? Asm.RAX : Asm.R11;
 		movI64(sc, Val.TAG_INT());
 		a.aluRR(Asm.CMP, 8, r, sc);
@@ -136,9 +136,9 @@ class SsaX64 {
 		if (objId >= 0) { wbObj1 = wbObj0; wbObj0 = objId; }
 	}
 
-	inline function movPtr(dst:Int, ptr:Ptr) movI64(dst, ptr.toI64());
+	function movPtr(dst:Int, ptr:Ptr) movI64(dst, ptr.toI64());
 
-	inline function argReg(idx:Int):Int {
+	function argReg(idx:Int):Int {
 		return if (win) {
 			switch idx { case 0: Asm.RCX; case 1: Asm.RDX; case 2: Asm.R8; case _: Asm.R9; };
 		} else {
@@ -157,7 +157,7 @@ class SsaX64 {
 		a.movqXR(dst, Asm.R11);
 	}
 
-	inline function getGpr(valId:Int, scratch:Int):Int {
+	function getGpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		if (l >= 0) return l;
 		if (l == SsaRegAlloc.LOC_REMAT) {
@@ -168,7 +168,7 @@ class SsaX64 {
 		return scratch;
 	}
 
-	inline function getGprIn(valId:Int, dst:Int) {
+	function getGprIn(valId:Int, dst:Int) {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			if (l != dst) a.movRR(8, dst, l);
@@ -179,7 +179,7 @@ class SsaX64 {
 		}
 	}
 
-	inline function putGpr(valId:Int, src:Int) {
+	function putGpr(valId:Int, src:Int) {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			if (l != src) a.movRR(8, l, src);
@@ -188,7 +188,7 @@ class SsaX64 {
 		}
 	}
 
-	inline function getFpr(valId:Int, scratch:Int):Int {
+	function getFpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		if (l >= 0) return Asm.XMM0 + l;
 		if (l == SsaRegAlloc.LOC_REMAT) {
@@ -199,7 +199,7 @@ class SsaX64 {
 		return scratch;
 	}
 
-	inline function putFpr(valId:Int, xSrc:Int) {
+	function putFpr(valId:Int, xSrc:Int) {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			var dl = Asm.XMM0 + l;
@@ -209,24 +209,24 @@ class SsaX64 {
 		}
 	}
 
-	inline function checkTag(r:Int, negTag:Int) {
+	function checkTag(r:Int, negTag:Int) {
 		a.movRR(8, Asm.R11, r);
 		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
 		a.aluRI(Asm.CMP, 8, Asm.R11, -negTag);
 	}
 
-	inline function untagPtr(dst:Int, src:Int) {
+	function untagPtr(dst:Int, src:Int) {
 		if (dst != src) a.movRR(8, dst, src);
 		a.shiftI(Asm.SHL, 8, dst, 16);
 		a.shiftI(Asm.SHR, 8, dst, 16);
 	}
 
-	inline function callHelper(hid:Int) {
+	function callHelper(hid:Int) {
 		a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
 		a.callM(new M(Asm.R11, hid * 8));
 	}
 
-	inline function checkExc() {
+	function checkExc() {
 		movI64(Asm.R11, Val.EXC());
 		a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
 		a.jcc(CC.E, excLabel);
@@ -256,7 +256,7 @@ class SsaX64 {
 		}
 
 		function runMoves(moves:Array<{dst:Int, src:Int}>, isFpr:Bool) {
-			inline function emitOne(d:Int, s:Int) {
+			function emitOne(d:Int, s:Int) {
 				if (isFpr) {
 					if (d >= 0 && s >= 0) a.movsdRR(Asm.XMM0 + d, Asm.XMM0 + s);
 					else if (d >= 0) a.movsdRM(Asm.XMM0 + d, new M(Asm.RBP, spillOff(s)));
@@ -2296,12 +2296,12 @@ class SsaX64 {
 						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
 						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
 						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
-						inline function isConstI(vid:Int):Bool {
+						function isConstI(vid:Int):Bool {
 							var vi = fn.insts[vid];
 							return vi.op == SsaOp.CONST_I32 || (vi.op == SsaOp.BOX_I32 && fn.insts[vi.a].op == SsaOp.CONST_I32)
 								|| (vi.op == SsaOp.CONST_VAL && Val.isInt(vi.imm64));
 						}
-						inline function constIVal(vid:Int):Int {
+						function constIVal(vid:Int):Int {
 							var vi = fn.insts[vid];
 							return vi.op == SsaOp.CONST_I32 ? vi.imm : (vi.op == SsaOp.BOX_I32 ? fn.insts[vi.a].imm : Val.asInt(vi.imm64));
 						}
@@ -3083,7 +3083,7 @@ class SsaX64 {
 		checkExc();
 	}
 
-	inline function intCC(cmp:Int):CC {
+	function intCC(cmp:Int):CC {
 		return switch cmp {
 			case SsaCmp.LT | SsaCmp.NGTE: CC.L;
 			case SsaCmp.LTE | SsaCmp.NGT: CC.LE;
@@ -3094,7 +3094,7 @@ class SsaX64 {
 		};
 	}
 
-	inline function fltCC(cmp:Int):CC {
+	function fltCC(cmp:Int):CC {
 		return switch cmp {
 			case SsaCmp.LT:   CC.B;
 			case SsaCmp.LTE:  CC.BE;

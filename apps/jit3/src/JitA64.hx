@@ -511,7 +511,7 @@ class JitA64 {
 		}
 	}
 
-	static inline function noteIcHit(ownerPid:Int, changed:Bool) {
+	static function noteIcHit(ownerPid:Int, changed:Bool) {
 		if (ownerPid >= 0 && ownerPid < Ir.protos.length) {
 			var op = Ir.protos[ownerPid];
 			if (changed) {
@@ -1101,21 +1101,21 @@ class JitA64 {
 		this.coldFprSnap = [-1, -1, -1, -1, -1, -1];
 	}
 
-	inline function clearFprShadow() {
+	function clearFprShadow() {
 		fprShadowVreg[0] = -1; fprShadowVreg[1] = -1; fprShadowVreg[2] = -1;
 		fprShadowVreg[3] = -1; fprShadowVreg[4] = -1; fprShadowVreg[5] = -1;
 	}
-	inline function invalidateFprShadow(vreg:Int) {
+	function invalidateFprShadow(vreg:Int) {
 		if (!inCold) {
 			for (k in 0...6) if (fprShadowVreg[k] == vreg) fprShadowVreg[k] = -1;
 		}
 	}
-	inline function invalidateGprShadow(vreg:Int) {
+	function invalidateGprShadow(vreg:Int) {
 		if (!inCold) {
 			for (k in 0...4) if (shadowVreg[k] == vreg) shadowVreg[k] = -1;
 		}
 	}
-	inline function findFprShadow(vreg:Int):Int {
+	function findFprShadow(vreg:Int):Int {
 		if (inCold) return -1;
 		if (fprShadowVreg[0] == vreg) return 2;
 		if (fprShadowVreg[1] == vreg) return 3;
@@ -1125,11 +1125,11 @@ class JitA64 {
 		if (fprShadowVreg[5] == vreg) return 7;
 		return -1;
 	}
-	inline function clearShadow() {
+	function clearShadow() {
 		shadowVreg[0] = -1; shadowVreg[1] = -1; shadowVreg[2] = -1; shadowVreg[3] = -1;
 		clearFprShadow();
 	}
-	inline function clearBbState(pc:Int = 0) {
+	function clearBbState(pc:Int = 0) {
 		clearKnownInt();
 		clearKnownF64();
 		if (inlineFpOff == 0) {
@@ -1140,7 +1140,7 @@ class JitA64 {
 		clearShadow();
 		epochChecked = false;
 	}
-	inline function findShadow(vreg:Int):Int {
+	function findShadow(vreg:Int):Int {
 		if (inCold) return -1;
 		if (shadowVreg[0] == vreg) return 10;
 		if (shadowVreg[1] == vreg) return 11;
@@ -1160,7 +1160,7 @@ class JitA64 {
 		}
 	}
 
-	inline function addCold(fn:Void -> Void) {
+	function addCold(fn:Void -> Void) {
 		var capP = p;
 		var capPin = pinReg;
 		var capGlob = usesGlob;
@@ -1196,32 +1196,32 @@ class JitA64 {
 		}
 	}
 
-	inline function resetKnownInt(n:Int) {
+	function resetKnownInt(n:Int) {
 		knownInt = new Array<Bool>();
 		knownInt.resize(n);
 		for (i in 0...n) knownInt[i] = false;
 	}
-	inline function clearKnownInt() {
+	function clearKnownInt() {
 		for (i in 0...knownInt.length) knownInt[i] = false;
 	}
-	inline function isKnownInt(vreg:Int):Bool {
+	function isKnownInt(vreg:Int):Bool {
 		return vreg >= 0 && vreg < knownInt.length && knownInt[vreg];
 	}
-	inline function setKnownInt(vreg:Int, v:Bool) {
+	function setKnownInt(vreg:Int, v:Bool) {
 		if (vreg >= 0 && vreg < knownInt.length) knownInt[vreg] = v;
 	}
-	inline function resetKnownF64(n:Int) {
+	function resetKnownF64(n:Int) {
 		knownF64 = new Array<Bool>();
 		knownF64.resize(n);
 		for (i in 0...n) knownF64[i] = false;
 	}
-	inline function clearKnownF64() {
+	function clearKnownF64() {
 		for (i in 0...knownF64.length) knownF64[i] = false;
 	}
-	inline function isKnownF64(vreg:Int):Bool {
+	function isKnownF64(vreg:Int):Bool {
 		return vreg >= 0 && vreg < knownF64.length && knownF64[vreg];
 	}
-	inline function setKnownF64(vreg:Int, v:Bool) {
+	function setKnownF64(vreg:Int, v:Bool) {
 		if (vreg >= 0 && vreg < knownF64.length) knownF64[vreg] = v;
 	}
 
@@ -1234,24 +1234,24 @@ class JitA64 {
 	inline function cneg(x:Bool, d:Int, n:Int, cond:Int) a.b.u32((x ? 0x80000000 : 0) | 0x5A800400 | (n << 16) | ((cond ^ 1) << 12) | (n << 5) | d);
 	inline function strD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD000000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
 	inline function ldrD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD400000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
-	inline function checkTag(r:Int, negTag:Int) {
+	function checkTag(r:Int, negTag:Int) {
 		a.asrI(true, 16, r, 48);
 		a.cmnI(true, 16, negTag); // STR=3, OBJ=4, ARR=5, FN=6, CELL=7
 	}
-	inline function checkTagIn(r:Int, tmp:Int, negTag:Int) {
+	function checkTagIn(r:Int, tmp:Int, negTag:Int) {
 		a.asrI(true, tmp, r, 48);
 		a.cmnI(true, tmp, negTag);
 	}
-	inline function subSp(bytes:Int) {
+	function subSp(bytes:Int) {
 		if (bytes < 4096) a.addSubI(2, true, Asm.SP, Asm.SP, bytes);
 		else { a.movI(true, 16, bytes, 0); a.addSubR(2, true, Asm.SP, Asm.SP, 16); }
 	}
-	inline function addSp(bytes:Int) {
+	function addSp(bytes:Int) {
 		if (bytes < 4096) a.addSubI(0, true, Asm.SP, Asm.SP, bytes);
 		else { a.movI(true, 16, bytes, 0); a.addSubR(0, true, Asm.SP, Asm.SP, 16); }
 	}
-	inline function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
-	inline function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
+	function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
+	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
 
 	// Load/store with arbitrary signed offset from base reg (handles offsets outside ldst range via scratch x15)
 	function ldr64(rt:Int, rn:Int, off:Int) {
@@ -1416,7 +1416,7 @@ class JitA64 {
 		}
 	}
 
-	inline function loadVNoShadow(rt:Int, vreg:Int) {
+	function loadVNoShadow(rt:Int, vreg:Int) {
 		var pr = (inlineFpOff == 0 && vreg < pinReg.length) ? pinReg[vreg] : -1;
 		if (pr >= 32) {
 			a.fmovToGpr(rt, pr - 32 + 8);
@@ -1429,7 +1429,7 @@ class JitA64 {
 		}
 	}
 
-	inline function loadV(rt:Int, vreg:Int) {
+	function loadV(rt:Int, vreg:Int) {
 		var sr = findShadow(vreg);
 		if (sr >= 0) {
 			if (rt != sr) a.movR(true, rt, sr);
@@ -1438,7 +1438,7 @@ class JitA64 {
 		}
 	}
 
-	inline function regOf(vreg:Int, scratch:Int):Int {
+	function regOf(vreg:Int, scratch:Int):Int {
 		var sr = findShadow(vreg);
 		if (sr >= 0) return sr;
 		var pr = (inlineFpOff == 0 && vreg < pinReg.length) ? pinReg[vreg] : -1;
@@ -1449,7 +1449,7 @@ class JitA64 {
 		return scratch;
 	}
 
-	inline function storeV(vreg:Int, rs:Int) {
+	function storeV(vreg:Int, rs:Int) {
 		if (!inCold) {
 			setKnownF64(vreg, false);
 			invalidateFprShadow(vreg);
@@ -1493,7 +1493,7 @@ class JitA64 {
 		}
 	}
 
-	inline function loadGlobalsReg(rt:Int) {
+	function loadGlobalsReg(rt:Int) {
 		if (usesGlob) {
 			if (rt != R_GLOB) a.movR(true, rt, R_GLOB);
 		} else {
@@ -1501,7 +1501,7 @@ class JitA64 {
 		}
 	}
 
-	inline function callHelper(hid:Int) {
+	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
 		if (inCold) {
@@ -1512,7 +1512,7 @@ class JitA64 {
 	}
 
 	// Check if return value in x0 is Val.EXC() -> jump to excLabel
-	inline function checkExc() {
+	function checkExc() {
 		movI64(16, Val.EXC());
 		a.cmpR(true, 0, 16);
 		a.bcond(Asm.EQ, excLabel);
@@ -5816,7 +5816,7 @@ class JitA64 {
 		var slow = a.newLabel(), done = a.newLabel();
 		var isDead = deadCallDst.exists(pc);
 		var recv = fusedCallRecv.exists(pc) ? fusedCallRecv.get(pc) : rb;
-		inline function guardEpoch() {
+		function guardEpoch() {
 			if (!epochChecked) {
 				ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
 				a.ldst(true, 4, false, false, 17, 16, 0);
@@ -6069,7 +6069,7 @@ class JitA64 {
 	function tryEmitInlineBuiltin(bid:Int, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr):Bool {
 		// Guard callee is still this exact builtin protoId
 		var wantPid = -(bid + 1);
-		inline function guardBuiltin(slow:Int) {
+		function guardBuiltin(slow:Int) {
 			loadV(16, fnReg);
 			checkTagIn(16, 17, 6); // T_FN (-6)
 			a.bcond(Asm.NE, slow);

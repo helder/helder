@@ -61,7 +61,7 @@ class SsaA64 {
 		this.cold = [];
 	}
 
-	inline function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
+	function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
 	var lastSelectCondId:Int = -1;
@@ -114,7 +114,7 @@ class SsaA64 {
 		if (objId >= 0) { wbObj1 = wbObj0; wbObj0 = objId; }
 	}
 
-	inline function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
+	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
 	inline function smull(xd:Int, wn:Int, wm:Int) a.b.u32(0x9B207C00 | (wm << 16) | (wn << 5) | xd);
 	inline function fmovD(dd:Int, dn:Int) a.b.u32(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
 	inline function strD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD000000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
@@ -127,37 +127,37 @@ class SsaA64 {
 	// Single-instruction ARM64 logical-immediate OR: ORR Xd, Xn, #0xFFFF000000000000 (N=1, immr=16, imms=15)
 	inline function boxIntTag(xd:Int, xn:Int) a.b.u32(0xB2400000 | (1 << 22) | (16 << 16) | (15 << 10) | ((xn & 31) << 5) | (xd & 31));
 	// 3-ins ARM64 T_OBJ tag check + untag: EOR dst, s, #0xFFFC000000000000; TST dst, #0xFFFF000000000000; B.NE deopt
-	inline function checkUntagObj(d:Int, s:Int, deopt:Int) {
+	function checkUntagObj(d:Int, s:Int, deopt:Int) {
 		var dst = (d == s) ? 16 : d;
 		a.b.u32(0xD2400000 | (1 << 22) | (14 << 16) | (13 << 10) | ((s & 31) << 5) | (dst & 31));
 		a.b.u32(0xF240001F | (1 << 22) | (16 << 16) | (15 << 10) | ((dst & 31) << 5));
 		a.bcond(Asm.NE, deopt);
 		if (dst != d) a.movR(true, d, dst);
 	}
-	inline function lowMaskBits(v:Int):Int {
+	function lowMaskBits(v:Int):Int {
 		if (v <= 0 || (v & (v + 1)) != 0) return 0;
 		var n = 0;
 		var t = v;
 		while (t != 0) { n++; t = t >>> 1; }
 		return n <= 31 ? n : 0;
 	}
-	inline function cmpTint(r:Int) {
+	function cmpTint(r:Int) {
 		var sc = r == 17 ? 16 : 17;
 		a.movI(true, sc, 0, 0xFFFF0000);
 		a.cmpR(true, r, sc);
 	}
-	inline function cmpTmin(r:Int) {
+	function cmpTmin(r:Int) {
 		var sc = r == 17 ? 16 : 17;
 		a.movI(true, sc, 0, 0xFFF90000);
 		a.cmpR(true, r, sc);
 	}
 
-	inline function subSp(bytes:Int) {
+	function subSp(bytes:Int) {
 		if (bytes <= 0) return;
 		if (bytes < 4096) a.addSubI(2, true, Asm.SP, Asm.SP, bytes);
 		else { a.movI(true, 16, bytes, 0); a.addSubR(2, true, Asm.SP, Asm.SP, 16); }
 	}
-	inline function addSp(bytes:Int) {
+	function addSp(bytes:Int) {
 		if (bytes <= 0) return;
 		if (bytes < 4096) a.addSubI(0, true, Asm.SP, Asm.SP, bytes);
 		else { a.movI(true, 16, bytes, 0); a.addSubR(0, true, Asm.SP, Asm.SP, 16); }
@@ -235,7 +235,7 @@ class SsaA64 {
 	}
 
 	// Load SSA GPR value into its assigned reg or scratch; returns register holding value
-	inline function getGpr(valId:Int, scratch:Int):Int {
+	function getGpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		if (l >= 0) return l;
 		if (l == SsaRegAlloc.LOC_REMAT) {
@@ -246,7 +246,7 @@ class SsaA64 {
 		return scratch;
 	}
 
-	inline function getGprIn(valId:Int, dst:Int) {
+	function getGprIn(valId:Int, dst:Int) {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			if (l != dst) a.movR(true, dst, l);
@@ -257,12 +257,12 @@ class SsaA64 {
 		}
 	}
 
-	inline function dstGpr(valId:Int, scratch:Int):Int {
+	function dstGpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		return l >= 0 ? l : scratch;
 	}
 
-	inline function putGpr(valId:Int, reg:Int) {
+	function putGpr(valId:Int, reg:Int) {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			if (l != reg) a.movR(true, l, reg);
@@ -271,7 +271,7 @@ class SsaA64 {
 		}
 	}
 
-	inline function getFpr(valId:Int, scratch:Int):Int {
+	function getFpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		if (l >= 0) return l;
 		if (l == SsaRegAlloc.LOC_REMAT) {
@@ -282,12 +282,12 @@ class SsaA64 {
 		return scratch;
 	}
 
-	inline function dstFpr(valId:Int, scratch:Int):Int {
+	function dstFpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
 		return l >= 0 ? l : scratch;
 	}
 
-	inline function putFpr(valId:Int, dreg:Int) {
+	function putFpr(valId:Int, dreg:Int) {
 		var l = fn.loc[valId];
 		if (l >= 0) {
 			if (l != dreg) fmovD(l, dreg);
@@ -296,17 +296,17 @@ class SsaA64 {
 		}
 	}
 
-	inline function checkTag(r:Int, negTag:Int) {
+	function checkTag(r:Int, negTag:Int) {
 		a.asrI(true, 16, r, 48);
 		a.cmnI(true, 16, negTag);
 	}
 
-	inline function callHelper(hid:Int) {
+	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
 	}
 
-	inline function checkExc() {
+	function checkExc() {
 		movI64(16, Val.EXC());
 		a.cmpR(true, 0, 16);
 		a.bcond(Asm.EQ, excLabel);
@@ -337,7 +337,7 @@ class SsaA64 {
 		}
 
 		function runMoves(moves:Array<{dst:Int, src:Int}>, isFpr:Bool) {
-			inline function emitOne(d:Int, s:Int) {
+			function emitOne(d:Int, s:Int) {
 				if (isFpr) {
 					if (d >= 0 && s >= 0) fmovD(d, s);
 					else if (d >= 0) ldrD64(d, 29, spillOff(s));
@@ -2332,12 +2332,12 @@ class SsaA64 {
 					} else if (allInt) {
 						a.movI(true, 16, n, Val.ARR_INLINE_INT_CAP);
 						a.pair(false, 16, Asm.ZR, 0, Val.ARR_LEN, 0);
-						inline function isConstI(vid:Int):Bool {
+						function isConstI(vid:Int):Bool {
 							var vi = fn.insts[vid];
 							return vi.op == SsaOp.CONST_I32 || (vi.op == SsaOp.BOX_I32 && fn.insts[vi.a].op == SsaOp.CONST_I32)
 								|| (vi.op == SsaOp.CONST_VAL && Val.isInt(vi.imm64));
 						}
-						inline function constIVal(vid:Int):Int {
+						function constIVal(vid:Int):Int {
 							var vi = fn.insts[vid];
 							return vi.op == SsaOp.CONST_I32 ? vi.imm : (vi.op == SsaOp.BOX_I32 ? fn.insts[vi.a].imm : Val.asInt(vi.imm64));
 						}
@@ -3118,7 +3118,7 @@ class SsaA64 {
 		checkExc();
 	}
 
-	inline function intCond(cmp:Int):Int {
+	function intCond(cmp:Int):Int {
 		return switch cmp {
 			case SsaCmp.LT | SsaCmp.NGTE: Asm.LT;
 			case SsaCmp.LTE | SsaCmp.NGT: Asm.LE;
@@ -3129,7 +3129,7 @@ class SsaA64 {
 		};
 	}
 
-	inline function fltCond(cmp:Int):Int {
+	function fltCond(cmp:Int):Int {
 		return switch cmp {
 			case SsaCmp.LT:   Asm.MI;
 			case SsaCmp.LTE:  Asm.LS;

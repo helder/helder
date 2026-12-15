@@ -154,7 +154,7 @@ class SsaOp {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
 	}
 
-	public static inline function isCall(op:Int):Bool {
+	public static function isCall(op:Int):Bool {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
@@ -163,7 +163,7 @@ class SsaOp {
 			|| op == POW_F64 || op == MOD_F64 || op == STR_ADD3;
 	}
 
-	public static inline function hasSideEffect(op:Int):Bool {
+	public static function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
@@ -172,7 +172,7 @@ class SsaOp {
 			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC;
 	}
 
-	public static inline function hasResult(op:Int):Bool {
+	public static function hasResult(op:Int):Bool {
 		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
 			&& op != GUARD_CTOR_PROTO
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY
@@ -365,7 +365,7 @@ class SsaFunc {
 		this.p = p;
 	}
 
-	public inline function addInst(blk:SsaBlock, op:Int, rep:Int):SsaInst {
+	public function addInst(blk:SsaBlock, op:Int, rep:Int):SsaInst {
 		var ins = new SsaInst(insts.length, op, rep, blk.id);
 		insts.push(ins);
 		if (op == SsaOp.PHI) blk.phis.push(ins) else blk.insts.push(ins);
@@ -877,7 +877,7 @@ class SsaBuilder {
 				b.entryDeoptId = deoptAt(b.startPc);
 			}
 
-			inline function readVal(v:Int):Int {
+			function readVal(v:Int):Int {
 				var id = cur[v];
 				if (id < 0) {
 					var u = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
@@ -887,7 +887,7 @@ class SsaBuilder {
 				}
 				return id;
 			}
-			inline function ensureI32(valId:Int, pc:Int):Int {
+			function ensureI32(valId:Int, pc:Int):Int {
 				var ins0 = fn.insts[valId];
 				if (ins0.rep == SsaRep.I32) return valId;
 				if (ins0.op == SsaOp.BOX_I32) return ins0.a;
@@ -907,7 +907,7 @@ class SsaBuilder {
 				u.deoptId = deoptAt(pc);
 				return u.id;
 			}
-			inline function ensureF64(valId:Int, pc:Int):Int {
+			function ensureF64(valId:Int, pc:Int):Int {
 				var ins0 = fn.insts[valId];
 				if (ins0.rep == SsaRep.F64) return valId;
 				if (ins0.op == SsaOp.BOX_F64) return ins0.a;
@@ -931,14 +931,14 @@ class SsaBuilder {
 				u.deoptId = deoptAt(pc);
 				return u.id;
 			}
-			inline function boxIfNeeded(id:Int):Int {
+			function boxIfNeeded(id:Int):Int {
 				var rep = fn.insts[id].rep;
 				if (rep == SsaRep.VAL) return id;
 				var bx = fn.addInst(b, rep == SsaRep.I32 ? SsaOp.BOX_I32 : (rep == SsaRep.F64 ? SsaOp.BOX_F64 : SsaOp.BOX_BOOL), SsaRep.VAL);
 				bx.a = id;
 				return bx.id;
 			}
-			inline function ensureI32Trunc(valId:Int, pc:Int):Int {
+			function ensureI32Trunc(valId:Int, pc:Int):Int {
 				var ins0 = fn.insts[valId];
 				if (ins0.rep == SsaRep.I32) return valId;
 				if (ins0.op == SsaOp.BOX_I32) return ins0.a;
@@ -958,7 +958,7 @@ class SsaBuilder {
 				u.deoptId = deoptAt(pc);
 				return u.id;
 			}
-			inline function isF64Hint(valId:Int):Bool {
+			function isF64Hint(valId:Int):Bool {
 				var ins0 = fn.insts[valId];
 				return ins0.rep == SsaRep.F64 || ins0.op == SsaOp.BOX_F64 || (ins0.op == SsaOp.CONST_VAL && Val.isDbl(ins0.imm64));
 			}
@@ -2347,7 +2347,7 @@ class SsaBuilder {
 		}
 	}
 
-	static inline function unwrapDeoptVal(fn:SsaFunc, id:Int):Int {
+	static function unwrapDeoptVal(fn:SsaFunc, id:Int):Int {
 		var cur = id;
 		var hops = 0;
 		while (cur >= 0 && hops < 8) {
@@ -2384,13 +2384,13 @@ class SsaBuilder {
 		var n = fn.insts.length;
 		var used = [for (_ in 0...n) false];
 		var work:Array<Int> = [];
-		inline function mark(id:Int) {
+		function mark(id:Int) {
 			if (id >= 0 && !used[id] && !fn.insts[id].dead) {
 				used[id] = true;
 				work.push(id);
 			}
 		}
-		inline function markDeoptVal(id:Int) {
+		function markDeoptVal(id:Int) {
 			if (id >= 0 && !SsaOp.isRematConst(fn.insts[id].op)) mark(id);
 		}
 		// Mark all side-effecting instructions, terminators, and reachable deopt snapshots (including parent chains!)
@@ -2506,7 +2506,7 @@ class SsaRegAlloc {
 					if (end[ins.id] < p) end[ins.id] = p;
 					if (maxDepth[ins.id] < d) maxDepth[ins.id] = d;
 				}
-				inline function useAt(vid:Int, up:Int) {
+				function useAt(vid:Int, up:Int) {
 					if (vid >= 0) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
@@ -2520,7 +2520,7 @@ class SsaRegAlloc {
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
 				// Deopt snapshot at `p` keeps its non-rematerializable values live up to `p`, with weight 0!
-				inline function useDeoptAt(vid:Int, up:Int) {
+				function useDeoptAt(vid:Int, up:Int) {
 					if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op)) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
@@ -2551,7 +2551,7 @@ class SsaRegAlloc {
 			var tp = pos;
 			if (b.termA >= 0) { if (end[b.termA] < tp) end[b.termA] = tp; if (maxDepth[b.termA] < d) maxDepth[b.termA] = d; if (hotDepth[b.termA] < d) hotDepth[b.termA] = d; weight[b.termA] += bw; }
 			if (b.termB >= 0) { if (end[b.termB] < tp) end[b.termB] = tp; if (maxDepth[b.termB] < d) maxDepth[b.termB] = d; if (hotDepth[b.termB] < d) hotDepth[b.termB] = d; weight[b.termB] += bw; }
-			inline function useDeoptEnd(vid:Int) {
+			function useDeoptEnd(vid:Int) {
 				if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op) && end[vid] < tp) end[vid] = tp;
 			}
 			var curTd = b.termDeopt;

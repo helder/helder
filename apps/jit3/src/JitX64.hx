@@ -255,29 +255,29 @@ class JitX64 {
 		this.coldFprSnap = [-1, -1, -1, -1];
 	}
 
-	inline function resetKnownF64(n:Int) {
+	function resetKnownF64(n:Int) {
 		knownF64 = new Array<Bool>();
 		knownF64.resize(n);
 		for (i in 0...n) knownF64[i] = false;
 	}
-	inline function clearKnownF64() {
+	function clearKnownF64() {
 		for (i in 0...knownF64.length) knownF64[i] = false;
 	}
-	inline function isKnownF64(vreg:Int):Bool {
+	function isKnownF64(vreg:Int):Bool {
 		return vreg >= 0 && vreg < knownF64.length && knownF64[vreg];
 	}
-	inline function setKnownF64(vreg:Int, v:Bool) {
+	function setKnownF64(vreg:Int, v:Bool) {
 		if (vreg >= 0 && vreg < knownF64.length) knownF64[vreg] = v;
 	}
-	inline function clearFprShadow() {
+	function clearFprShadow() {
 		fprShadowVreg[0] = -1; fprShadowVreg[1] = -1; fprShadowVreg[2] = -1; fprShadowVreg[3] = -1;
 	}
-	inline function invalidateFprShadow(vreg:Int) {
+	function invalidateFprShadow(vreg:Int) {
 		if (!inCold) {
 			for (k in 0...4) if (fprShadowVreg[k] == vreg) fprShadowVreg[k] = -1;
 		}
 	}
-	inline function findFprShadow(vreg:Int):Int {
+	function findFprShadow(vreg:Int):Int {
 		if (inCold) return -1;
 		if (fprShadowVreg[0] == vreg) return Asm.XMM0 + 2;
 		if (fprShadowVreg[1] == vreg) return Asm.XMM0 + 3;
@@ -285,7 +285,7 @@ class JitX64 {
 		if (fprShadowVreg[3] == vreg) return Asm.XMM0 + 5;
 		return -1;
 	}
-	inline function clearBbState() {
+	function clearBbState() {
 		clearKnownF64();
 		clearFprShadow();
 	}
@@ -353,15 +353,15 @@ class JitX64 {
 
 	// ---- Helpers ----
 
-	inline function movI64(dst:Int, v:I64) {
+	function movI64(dst:Int, v:I64) {
 		a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
 	}
 
-	inline function movPtr(dst:Int, ptr:Ptr) {
+	function movPtr(dst:Int, ptr:Ptr) {
 		movI64(dst, ptr.toI64());
 	}
 
-	inline function loadV(dst:Int, vreg:Int) {
+	function loadV(dst:Int, vreg:Int) {
 		if (vreg == pinVreg) {
 			if (dst != R_PIN0) a.movRR(8, dst, R_PIN0);
 		} else {
@@ -369,7 +369,7 @@ class JitX64 {
 		}
 	}
 
-	inline function storeV(vreg:Int, src:Int) {
+	function storeV(vreg:Int, src:Int) {
 		if (!inCold) {
 			setKnownF64(vreg, false);
 			invalidateFprShadow(vreg);
@@ -381,35 +381,35 @@ class JitX64 {
 		}
 	}
 
-	inline function flushPin() {
+	function flushPin() {
 		if (pinVreg >= 0) a.store(8, new M(R_REGS, pinVreg * 8), R_PIN0);
 	}
 
-	inline function reloadPin() {
+	function reloadPin() {
 		if (pinVreg >= 0) a.load(8, R_PIN0, new M(R_REGS, pinVreg * 8));
 	}
 
 	// Check tag: shift right 48 into R11, compare against -negTag (STR=3, OBJ=4, ARR=5, FN=6, CELL=7)
-	inline function checkTag(r:Int, negTag:Int) {
+	function checkTag(r:Int, negTag:Int) {
 		a.movRR(8, Asm.R11, r);
 		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
 		a.aluRI(Asm.CMP, 8, Asm.R11, -negTag);
 	}
 
 	// Untag 48-bit pointer: dst = src & 0x0000_FFFF_FFFF_FFFF
-	inline function untagPtr(dst:Int, src:Int) {
+	function untagPtr(dst:Int, src:Int) {
 		a.movRR(8, dst, src);
 		a.shiftI(Asm.SHL, 8, dst, 16);
 		a.shiftI(Asm.SHR, 8, dst, 16);
 	}
 
 	// Box signed 32-bit int in r (low 32 bits) into NaN-boxed Val in r
-	inline function boxInt32(r:Int) {
+	function boxInt32(r:Int) {
 		a.movRR(4, r, r); // zero-extend low 32 bits to 64 bits
 		a.aluRR(Asm.OR, 8, r, R_TINT);
 	}
 
-	inline function argReg(idx:Int):Int {
+	function argReg(idx:Int):Int {
 		return if (win) {
 			switch idx { case 0: Asm.RCX; case 1: Asm.RDX; case 2: Asm.R8; case _: Asm.R9; };
 		} else {
@@ -418,19 +418,19 @@ class JitX64 {
 	}
 
 	// Call helper by H_* index (args already placed in argReg(0..3))
-	inline function callHelper(hid:Int) {
+	function callHelper(hid:Int) {
 		a.callM(new M(R_HELP, hid * 8));
 		if (inCold) restoreColdFpr() else clearFprShadow();
 	}
 
 	// Call helper with up to 4 args, flushing pin only if needed
-	inline function checkExc() {
+	function checkExc() {
 		movI64(Asm.R11, Val.EXC());
 		a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
 		a.jcc(CC.E, excLabel);
 	}
 
-	inline function addCold(fn:Void -> Void) {
+	function addCold(fn:Void -> Void) {
 		var capFpr = [fprShadowVreg[0], fprShadowVreg[1], fprShadowVreg[2], fprShadowVreg[3]];
 		cold.push(() -> {
 			var prevCold = inCold, prevSnap = coldFprSnap;
@@ -3851,7 +3851,7 @@ class JitX64 {
 
 	function tryEmitBuiltin(bid:Int, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr):Bool {
 		var expectPid = -(bid + 1);
-		inline function guardBuiltin(slow:Int) {
+		function guardBuiltin(slow:Int) {
 			loadV(Asm.RAX, fnReg);
 			checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
 			untagPtr(Asm.RCX, Asm.RAX);
@@ -4204,12 +4204,12 @@ class JitX64 {
 		var pic = p.propIcs.add(picIdx * Val.PIC_SIZE);
 		var curEpoch = Heap.protoEpoch;
 		var slow = a.newLabel(), done = a.newLabel();
-		inline function guardEpoch() {
+		function guardEpoch() {
 			a.load(8, Asm.R8, new M(R_HELP, JitA64.H_CONST_EPOCH_PTR * 8));
 			a.load(4, Asm.R9, new M(Asm.R8, 0));
 			a.aluRI(Asm.CMP, 4, Asm.R9, curEpoch); a.jcc(CC.NE, slow);
 		}
-		inline function addFusedCold(tryObjMethod:Bool = false) {
+		function addFusedCold(tryObjMethod:Bool = false) {
 			addCold(() -> {
 				a.bind(slow);
 				if (tryObjMethod) {
