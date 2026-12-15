@@ -214,6 +214,7 @@ class Proto {
 	public var meta:Ptr;
 	public var consts:Ptr;
 	public var constsLen:Int;
+	public var constsOld:Bool = false;
 	public var propIcs:Ptr;
 	public var propIcLen:Int;
 	public var callIcs:Ptr;

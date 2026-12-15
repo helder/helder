@@ -502,14 +502,22 @@ class Gc {
 	}
 
 	static function traceExactRoots() {
-		// 1. Heap fixed roots (emptyStr, ascii1, Shape keys)
-		markPtr(Heap.emptyStr);
-		if (!Heap.ascii1.isNull()) {
-			for (c in 0...128) markPtr(Mem.getPtr(Heap.ascii1, c * 8));
-		}
-		for (sh in Heap.allShapes) {
-			var k = Mem.getPtr(sh, Val.SH_KEY);
-			if (!k.isNull()) markPtr(k);
+		// 1. Heap fixed roots (emptyStr, ascii1, Shape keys — immutable once promoted to OLD!)
+		if (!isMinor) {
+			markPtr(Heap.emptyStr);
+			if (!Heap.ascii1.isNull()) {
+				for (c in 0...128) markPtr(Mem.getPtr(Heap.ascii1, c * 8));
+			}
+			for (sh in Heap.allShapes) {
+				var k = Mem.getPtr(sh, Val.SH_KEY);
+				if (!k.isNull()) markPtr(k);
+			}
+		} else {
+			var nsh = Heap.allShapes.length;
+			for (si in Heap.youngShapeStart...nsh) {
+				var k = Mem.getPtr(Heap.allShapes[si], Val.SH_KEY);
+				if (!k.isNull()) markPtr(k);
+			}
 		}
 
 		// 2. Ir globals
@@ -518,15 +526,16 @@ class Gc {
 			for (i in 0...gn) markVal(Mem.getI64(Ir.globals, i * 8));
 		}
 
-		// 3. Ir.protos & Ir.optProtos constants & inline caches
+		// 3. Ir.protos constants (immutable once OLD!) & inline caches
 		inline function traceProto(p:Proto) {
-			if (!p.consts.isNull()) {
+			var scanConst = !isMinor || !p.constsOld;
+			if (scanConst && !p.consts.isNull()) {
 				for (i in 0...p.constsLen) markVal(Mem.getI64(p.consts, i * 8));
 			}
 			if (!p.propIcs.isNull()) {
 				for (i in 0...p.propIcLen) {
 					var ic = p.propIcs.add(i * Val.PIC_SIZE);
-					markPtr(Mem.getPtr(ic, Val.PIC_NAME));
+					if (scanConst) markPtr(Mem.getPtr(ic, Val.PIC_NAME));
 					var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 					if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
 					for (k in 0...cnt) {
@@ -537,6 +546,7 @@ class Gc {
 					}
 				}
 			}
+			if (scanConst) p.constsOld = true;
 			if (!p.callIcs.isNull()) {
 				for (i in 0...p.callIcLen) {
 					var cic = p.callIcs.add(i * Val.CIC_SIZE);
@@ -655,6 +665,8 @@ class Gc {
 	static function drainMarkStackMajor() {
 		var objProto = Rt.objProto;
 		var arrProto = Rt.arrProto;
+		var lastSh = Ptr.nil();
+		var lastCnt = 0;
 		while (markTop > 0) {
 			markTop--;
 			var p = Mem.getPtr(markBuf, markTop * 8);
@@ -667,7 +679,14 @@ class Gc {
 				var sid = sc.toInt();
 				if (sid != 0) {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
-					var cnt = Mem.getI32(sh, Val.SH_COUNT);
+					var cnt:Int;
+					if (sh == lastSh) {
+						cnt = lastCnt;
+					} else {
+						cnt = Mem.getI32(sh, Val.SH_COUNT);
+						lastSh = sh;
+						lastCnt = cnt;
+					}
 					var cap = (sc >>> 32).toInt();
 					if (cap == 0) {
 						if (cnt == 2) {
@@ -719,12 +738,122 @@ class Gc {
 		}
 	}
 
-	static function drainMarkStack() {
-		if (!isMinor) { drainMarkStackMajor(); return; }
+	static function drainMarkStackMinor() {
+		var objProto = Rt.objProto;
+		var arrProto = Rt.arrProto;
+		var lastSh = Ptr.nil();
+		var lastCnt = 0;
+		var lastSlabBase:I64 = (0 : I64);
+		var lastSlabEnd:I64 = (0 : I64);
+		if (lastMarkedSlab != null) {
+			lastSlabBase = lastMarkedSlab.base.toI64();
+			lastSlabEnd = lastSlabBase + (lastMarkedSlab.cap : I64);
+		}
+		inline function markValMinor(v:I64) {
+			var t = (v >>> 48).toInt() & 0xFFFF;
+			if (t >= Val.T_CELL && t <= Val.T_STR) {
+				var tp = Val.asPtr(v);
+				var th = tp.add(-Val.GC_HDR);
+				if (Mem.getU8(th, 5) == 0) {
+					Mem.setI8(th, 5, 1);
+					var rawI = tp.toI64();
+					if (Mem.ult(rawI, lastSlabBase) || !Mem.ult(rawI, lastSlabEnd)) {
+						markSlabHasMarked(tp);
+						if (lastMarkedSlab != null) {
+							lastSlabBase = lastMarkedSlab.base.toI64();
+							lastSlabEnd = lastSlabBase + (lastMarkedSlab.cap : I64);
+						}
+					}
+					if (t != Val.T_STR) {
+						if (t == Val.T_ARR) {
+							var ak = Mem.getI32(tp, Val.ARR_KIND);
+							if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(tp, Val.ARR_PROPS).isNull()) {
+								var ap = Mem.getI64(tp, Val.ARR_PROTO);
+								if (ap != arrProto) markVal(ap);
+							} else {
+								pushGray(tp);
+							}
+						} else {
+							pushGray(tp);
+						}
+					}
+				}
+			}
+		}
 		while (markTop > 0) {
 			markTop--;
-			traceObjectFields(Mem.getPtr(markBuf, markTop * 8));
+			var p = Mem.getPtr(markBuf, markTop * 8);
+			var hdr = p.add(-Val.GC_HDR);
+			var kind = Mem.getU8(hdr, 4);
+			if (kind == Val.GC_OBJ) {
+				var op = Mem.getI64(p, Val.OBJ_PROTO);
+				if (op != objProto) markValMinor(op);
+				var sc = Mem.getI64(p, Val.OBJ_SHAPE_ID);
+				var sid = sc.toInt();
+				if (sid != 0) {
+					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
+					var cnt:Int;
+					if (sh == lastSh) {
+						cnt = lastCnt;
+					} else {
+						cnt = Mem.getI32(sh, Val.SH_COUNT);
+						lastSh = sh;
+						lastCnt = cnt;
+					}
+					var cap = (sc >>> 32).toInt();
+					if (cap == 0) {
+						if (cnt == 2) {
+							markValMinor(Mem.getI64(p, Val.OBJ_INLINE));
+							markValMinor(Mem.getI64(p, Val.OBJ_INLINE + 8));
+						} else if (cnt == 4) {
+							markValMinor(Mem.getI64(p, Val.OBJ_INLINE));
+							markValMinor(Mem.getI64(p, Val.OBJ_INLINE + 8));
+							markValMinor(Mem.getI64(p, Val.OBJ_INLINE + 16));
+							markValMinor(Mem.getI64(p, Val.OBJ_INLINE + 24));
+						} else {
+							for (i in 0...cnt) markValMinor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+						}
+					} else {
+						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						for (i in 0...inlN) markValMinor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+						var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+						if (!ov.isNull()) {
+							var ovn = cnt - inlN;
+							for (i in 0...ovn) markValMinor(Mem.getI64(ov, i * 8));
+						}
+					}
+				} else {
+					markPtr(Mem.getPtr(p, Val.OBJ_SHAPE));
+					var cap = (sc >>> 32).toInt();
+					if ((cap & 0x40000000) == 0 && cap > 0) {
+						var el = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+						if (!el.isNull()) {
+							for (i in 0...cap) markValMinor(Mem.getI64(el, i * 8));
+						}
+					}
+				}
+			} else if (kind == Val.GC_ARR) {
+				var ap = Mem.getI64(p, Val.ARR_PROTO);
+				if (ap != arrProto) markValMinor(ap);
+				var pr = Mem.getPtr(p, Val.ARR_PROPS);
+				if (!pr.isNull()) markPtr(pr);
+				var ak = Mem.getI32(p, Val.ARR_KIND);
+				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
+					var len = Mem.getI32(p, Val.ARR_LEN);
+					var data = Mem.getPtr(p, Val.ARR_DATA);
+					if (!data.isNull()) {
+						for (i in 0...len) markValMinor(Mem.getI64(data, i * 8));
+					}
+				}
+			} else {
+				traceObjectFields(p);
+			}
 		}
+	}
+
+	static function drainMarkStack() {
+		if (!isMinor) { drainMarkStackMajor(); return; }
+		drainMarkStackMinor();
 	}
 
 	static function scanRememberedSet() {
@@ -1055,10 +1184,25 @@ class Gc {
 					} else {
 						Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
 						liveBytes += (sz : I64);
-						if (oldHasExt && (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT)) {
-							var es = liveExtSize(cur.add(Val.GC_HDR), kind);
-							liveExt += (es : I64);
-							if (es > 0 || (Mem.getU16(cur, 6) & 5) != 0) slabHasExt = true;
+						if (oldHasExt) {
+							if (kind == Val.GC_OBJ) {
+								if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
+									var es = liveExtSize(cur.add(Val.GC_HDR), kind);
+									liveExt += (es : I64);
+									slabHasExt = true;
+								}
+							} else if (kind == Val.GC_ARR) {
+								var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
+								if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) {
+									var es = liveExtSize(cur.add(Val.GC_HDR), kind);
+									liveExt += (es : I64);
+									if (es > 0) slabHasExt = true;
+								}
+							} else if (kind == Val.GC_DICT) {
+								var es = liveExtSize(cur.add(Val.GC_HDR), kind);
+								liveExt += (es : I64);
+								if (es > 0) slabHasExt = true;
+							}
 						}
 					}
 					slabLive++;
@@ -1232,6 +1376,7 @@ class Gc {
 		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0) {
 			Heap.installBestSpan(4096);
 		}
+		Heap.youngShapeStart = Heap.allShapes.length;
 		Heap.gcCount++;
 		if (isMinor) minorTotal++ else majorTotal++;
 		Heap.gcMs += (haxe.Timer.stamp() - t0) * 1000.0;

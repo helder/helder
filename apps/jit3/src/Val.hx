@@ -469,6 +469,7 @@ class Heap {
 	static var permBump:Ptr = Ptr.nil();
 	static var permLimit:Ptr = Ptr.nil();
 	public static var allShapes:Array<Ptr> = [];
+	public static var youngShapeStart:Int = 0;
 
 	// Interned string hash table (off-heap open addressing: Ptr[mask+1], weak during GC)
 	public static var internTab:Ptr = Ptr.nil();
