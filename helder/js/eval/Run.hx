@@ -1588,16 +1588,6 @@ class Run {
 			else Lib.relation(bx, by, ">=");
 	}
 
-	// (a branch's way, as MirJit compiles only the ways the interpreter took: 1 its jump, 2 on past it)
-	static inline function seenBranch(b:Code, at:Int, jumped:Bool):Void {
-		var s = b.branchSeen;
-		if (s == null) {
-			s = b.branchSeen = haxe.io.Bytes.alloc(b.code.length);
-			s.fill(0, s.length, 0);
-		}
-		s.set(at, s.get(at) | (jumped ? 1 : 2));
-	}
-
 	static function slowCmpLocs(f:Frame, la:Int, lb:Int, kind:Int):Bool {
 		var stack = f.S, nums = f.N, tags = f.T;
 		if (kind >= 4) {
@@ -3015,27 +3005,22 @@ class Run {
 						f.sp = sp;
 						r = slowCmpLocs(f, sp, sp + 1, kind);
 					}
-					seenBranch(b, pc - 1, r == (code[pc + 1] != 0));
 					if (r == (code[pc + 1] != 0)) {
 						var t = code[pc + 2];
 						pc = t;
 					} else pc += 3;
 				case Op.if_false:
 					if (truthAt(stack, nums, tags, --sp, u)) {
-						seenBranch(b, pc - 1, false);
 						pc++;
 					} else {
-						seenBranch(b, pc - 1, true);
 						var t = code[pc];
 						pc = t;
 					}
 				case Op.if_true:
 					if (truthAt(stack, nums, tags, --sp, u)) {
-						seenBranch(b, pc - 1, true);
 						var t = code[pc];
 						pc = t;
 					} else {
-						seenBranch(b, pc - 1, false);
 						pc++;
 					}
 				case Op.goto_:
@@ -3659,7 +3644,6 @@ class Run {
 						f.sp = sp;
 						r = slowCmpNum(f, li, numConsts[ni], kind);
 					}
-					seenBranch(b, pc - 1, r == (code[pc + 3] != 0));
 					if (r == (code[pc + 3] != 0)) {
 						var t = code[pc + 4];
 						pc = t;
@@ -3680,7 +3664,6 @@ class Run {
 						f.sp = sp;
 						r = slowCmpLocs(f, la, lb, kind);
 					}
-					seenBranch(b, pc - 1, r == (code[pc + 3] != 0));
 					if (r == (code[pc + 3] != 0)) {
 						var t = code[pc + 4];
 						pc = t;

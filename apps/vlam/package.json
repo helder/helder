@@ -1,0 +1,51 @@
+{
+  "name": "vlam",
+  "version": "0.1.0",
+  "description": "Fast, tiny WinterCG JavaScript runtime powered by Helder's VM and Tier-1/Tier-2 JIT",
+  "license": "MIT",
+  "homepage": "https://helder.build",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/helder/helder.git",
+    "directory": "apps/vlam"
+  },
+  "keywords": [
+    "javascript",
+    "runtime",
+    "wintercg",
+    "jit",
+    "engine",
+    "vlam",
+    "helder"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "bin": {
+    "vlam": "./bin.mjs"
+  },
+  "files": [
+    "bin.mjs",
+    "index.mjs",
+    "index.d.ts",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs --force",
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "optionalDependencies": {
+    "@helder.build/vlam-darwin-arm64": "0.1.0",
+    "@helder.build/vlam-darwin-x64": "0.1.0",
+    "@helder.build/vlam-linux-x64": "0.1.0",
+    "@helder.build/vlam-linux-arm64": "0.1.0",
+    "@helder.build/vlam-win32-x64": "0.1.0"
+  }
+}

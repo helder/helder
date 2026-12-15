@@ -17,7 +17,6 @@ import helder.js.Globals.*;
 @:access(helder.js.Globals)
 class Collections {
 	// (forEach with a compiled callback: SlotsJit.mapEach)
-	public static var fastEach:Null<(JsMap, JsFunction, Dynamic) -> Bool> = null;
 
 	// Map and Set
 	static function thisMap(t:Dynamic, isSet:Bool, name:String, weak = false):JsMap {
@@ -212,7 +211,6 @@ class Collections {
 			Named.only("forEach", fixed(p, "forEach", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 				var m = thisMap(t, isSet, "forEach");
 				var f = callback(a0);
-				if (fastEach != null && Std.isOfType(f, JsFunction) && fastEach(m, f, a1)) return undef();
 				var i = 0;
 				while (i < m.keys.length) {
 					if (m.active[i]) call3(f, a1, m.values[i], m.keys[i], m);

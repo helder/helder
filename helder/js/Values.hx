@@ -522,9 +522,6 @@ class JsFunction extends JsObject {
 	public var kind:Int;
 	// (a built-in the interpreter runs itself: eval.Run's number of it)
 	public var fast = 0;
-	// (inline DOM getter metadata for SlotsJit / MIR: domKind > 0 bypasses Accessor + Bind)
-	@:keep public var domKind = 0;
-	@:keep public var domOff = 0;
 	// compiled code: (this, args...) for functions, (this, newTarget, args...) for classes
 	public var impl:Dynamic;
 	// a built-in: (this, args, newTarget) -> result

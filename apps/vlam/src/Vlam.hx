@@ -12,21 +12,24 @@ import helder.js.jit.SsaIr;
 
 using StringTools;
 
-// helder-js: a script or a module run on helder's JS engine (helder.js VM + Tier-1/Tier-2 JIT),
-// with the web's minimum common API as its globals (WinterCG) and none of node's.
-class Js {
-	static final USAGE = "usage: helder-js [options] <script.js | module.mjs> [args...]
+// vlam: fast, lightweight WinterCG JavaScript runtime powered by Helder's VM + Tier-1/Tier-2 JIT.
+class Vlam {
+	static final VERSION = "0.1.0";
+	static final USAGE = "vlam " + VERSION + " — WinterCG JavaScript runtime (Helder VM + JIT)
 
-Tiers:
-  --max-tier=N          0 interpreter alone, 1 Tier-1 baseline JIT, 2 Tier-2 SSA JIT (default)
-  --jitless / --no-jit  --max-tier=0
+usage: vlam [options] <script.js | module.mjs> [args...]
+       vlam -e <expression>
 
-Diagnostics:
+Options:
+  -e, --eval <code...>  evaluate JavaScript source directly
+  --module / --script   force ES module or classic script mode (default: auto-detect)
+  --max-tier=N          0 interpreter, 1 Tier-1 baseline JIT, 2 Tier-2 SSA JIT (default)
+  --jitless / --no-jit  run interpreter only (--max-tier=0)
   --trace-deopt         log bailouts out of compiled code
   --dump-ssa[=NAME]     dump Tier-2 SSA IR for functions matching NAME
   --print-opt-code[=N]  dump compiled machine code hex for functions matching N
-  --module / --script   run the file as a module or a classic script (default: .mjs a module, else a script
-                        unless it has a top-level import or export)
+  -v, --version         print version
+  -h, --help            show this help
 ";
 
 	static function fail(message:String, code = 2):Void {
@@ -37,6 +40,7 @@ Diagnostics:
 	static function main() {
 		var args = Sys.args();
 		var file:Null<String> = null;
+		var evalSrc:Null<String> = null;
 		var kind = "";
 		var maxTier = 2;
 		var i = 0;
@@ -52,6 +56,14 @@ Diagnostics:
 				case "-h" | "--help":
 					Sys.print(USAGE);
 					Sys.exit(0);
+				case "-v" | "--version":
+					Sys.println("vlam " + VERSION);
+					Sys.exit(0);
+				case "-e" | "--eval":
+					if (value != null) evalSrc = value
+					else if (i < args.length) evalSrc = args[i++]
+					else fail("vlam: --eval requires code");
+					break;
 				case "--max-tier" | "--max-opt":
 					var n = Std.parseInt(value ?? "");
 					if (n == null || n < 0) fail("--max-tier: 0, 1 or 2");
@@ -71,10 +83,10 @@ Diagnostics:
 				case "--script":
 					kind = "script";
 				case _:
-					fail("helder-js: unknown option " + a + "\n" + USAGE);
+					fail("vlam: unknown option " + a + "\n" + USAGE);
 			}
 		}
-		if (file == null) fail(USAGE);
+		if (file == null && evalSrc == null) fail(USAGE);
 		if (Sys.getEnv("JIT") == "0") maxTier = 0;
 
 		// (as node has them: the built-ins writable, a polyfill may patch them)
@@ -86,11 +98,19 @@ Diagnostics:
 		if (maxTier < 2) SsaBuilder.enabled = false;
 		Bridge.syncDomGlobals(null);
 
-		var path = sys.FileSystem.absolutePath(file);
-		if (!sys.FileSystem.exists(path) || sys.FileSystem.isDirectory(path)) fail("helder-js: cannot read " + file, 1);
-		var src = sys.io.File.getContent(path);
-		if (src.startsWith("#!")) src = "//" + src.substr(2);
-		if (kind == "") kind = path.endsWith(".mjs") ? "module" : path.endsWith(".cjs") ? "script" : Sniff.isModule(src) ? "module" : "script";
+		var path = "";
+		var src = "";
+		if (evalSrc != null) {
+			path = "<eval>";
+			src = evalSrc;
+			if (kind == "") kind = Sniff.isModule(src) ? "module" : "script";
+		} else {
+			path = sys.FileSystem.absolutePath(file);
+			if (!sys.FileSystem.exists(path) || sys.FileSystem.isDirectory(path)) fail("vlam: cannot read " + file, 1);
+			src = sys.io.File.getContent(path);
+			if (src.startsWith("#!")) src = "//" + src.substr(2);
+			if (kind == "") kind = path.endsWith(".mjs") ? "module" : path.endsWith(".cjs") ? "script" : Sniff.isModule(src) ? "module" : "script";
+		}
 		var code = 0;
 		try {
 			if (kind == "module") runModule(path, src) else runScript(path, src);

@@ -1,13 +1,12 @@
 #!/usr/bin/env node
-// Builds bin/helder-js with hxmc for this machine, MirJit included where
-// hxmc's sources are (node_modules/@hxmc/source, or HXMC_SRC: a checkout of
-// hxmc). Skipped when the binary is newer than every source it reads.
+// Builds bin/vlam with hxmc for this machine (or --target=<os-arch>).
+// Skipped when the binary is newer than every source it reads.
 //
-//   node apps/js/build.mjs [--force] [--symbols] [--out=<path>]
+//   node apps/vlam/build.mjs [--force] [--symbols] [--target=<os-arch>] [--out=<path>]
 //
-// --define=NAME: -D NAME (e.g. helder_op_counts, jitdb's interpreter counts)
+// --define=NAME: -D NAME
 // --symbols (or HXMC_SYMBOLS=1): a symbolicated build for macOS `sample` and
-// Instruments, as bin/helder-js-sym.
+// Instruments, as bin/vlam-sym.
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,43 +42,47 @@ export function hxmcSource() {
 export function build({
   force = false,
   symbols = !!process.env.HXMC_SYMBOLS,
+  target = null,
   out = null,
   quiet = false,
   defines = []
 } = {}) {
-  const os = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
+  const hostOs = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
+  const os = target ? target.split('-')[0] : hostOs
+  const arch = target ? target.split('-')[1] : (process.arch === 'arm64' ? 'arm64' : 'x86_64')
+  const suffix = target ? `-${target}` : ''
   const base = out
     ? path.resolve(out)
-    : path.join(ROOT, symbols ? 'bin/helder-js-sym' : 'bin/helder-js')
+    : path.join(ROOT, symbols ? `bin/vlam-sym${suffix}` : `bin/vlam${suffix}`)
   const exe = os == 'windows' ? `${base}.exe` : base
   const hxmc = hxmcSource()
   const mir = fs.existsSync(path.join(hxmc, 'hxmc/src/hxmc/Mir.hx'))
-  const sources = ['apps/js/src', 'helder/js', 'helder/web', 'helder/core']
+  const sources = ['apps/vlam/src', 'helder/js', 'helder/web', 'helder/core']
     .map(p => path.join(ROOT, p))
-  // (a checkout's compiler sources, edited between builds)
   if (mir && !hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources))
     return exe
   fs.mkdirSync(path.dirname(base), {recursive: true})
-  const archDef = process.arch === 'arm64' ? 'helder_jit_arm64' : 'helder_jit_x64'
+  const archDef = arch === 'arm64' ? 'helder_jit_arm64' : 'helder_jit_x64'
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,
     '-cp', path.join(HERE, 'src'),
     ...(mir ? ['-cp', path.join(hxmc, 'hxmc/src'), '-cp', path.join(hxmc, 'haxe/src')] : []),
-    '-main', 'Js',
+    '-main', 'Vlam',
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
     '-D', archDef,
     '-D', 'helder_eval_dump',
     '-D', `helder.os=${os}`,
+    ...(target ? ['-D', `hxmc.target=${target}`] : []),
     ...(os == 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
     ...defines.flatMap(d => ['-D', d]),
     '--custom-target', `hxmc=${base}`
   ]
   const t0 = Date.now()
-  if (!quiet) process.stderr.write(`helder-js: building ${path.relative(ROOT, exe)}${mir ? '' : ' (no MirJit: no hxmc sources)'}\n`)
+  if (!quiet) process.stderr.write(`vlam: building ${path.relative(ROOT, exe)}\n`)
   const env = {...process.env, ...(symbols ? {HXMC_SYMBOLS: '1'} : {})}
   const haxe = path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs')
   const res = spawnSync(process.execPath, [haxe, ...args], {
@@ -87,19 +90,21 @@ export function build({
   })
   if (res.status !== 0) {
     process.stderr.write((res.stdout || '') + (res.stderr || ''))
-    throw new Error('helder-js: build failed')
+    throw new Error('vlam: build failed')
   }
-  if (!quiet) process.stderr.write(`helder-js: built in ${((Date.now() - t0) / 1000).toFixed(1)}s\n`)
+  if (!quiet) process.stderr.write(`vlam: built in ${((Date.now() - t0) / 1000).toFixed(1)}s\n`)
   return exe
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2)
   const out = argv.find(a => a.startsWith('--out='))?.slice(6) ?? null
+  const target = argv.find(a => a.startsWith('--target='))?.slice(9) ?? null
   try {
     console.log(build({
       force: argv.includes('--force'),
       symbols: argv.includes('--symbols') || !!process.env.HXMC_SYMBOLS,
+      target,
       out,
       defines: argv.filter(a => a.startsWith('--define=')).map(a => a.slice(9))
     }))

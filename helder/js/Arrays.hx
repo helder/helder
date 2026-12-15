@@ -54,8 +54,6 @@ class Arrays {
 	// Direct SlotsJit sort hooks registered by eval.Run when SlotsJit is active
 	// (%Array.prototype.values%: an arguments object's @@iterator)
 	public static var arrayValues:JsFunction = null;
-	public static var fastSortNums:Null<(Array<Float>, JsFunction) -> Bool> = null;
-	public static var fastSortItems:Null<(Array<Dynamic>, JsFunction) -> Bool> = null;
 
 	public static function arrayLikeList(o:Dynamic):Array<Dynamic> {
 		if (!isObject(o)) return error("TypeError", "CreateListFromArrayLike called on non-object");
@@ -837,26 +835,6 @@ class Arrays {
 			// (an array without own properties or holes: its elements read and, sorted, written as they are)
 			var plain:JsArray = Std.isOfType(o, JsArray) ? cast o : null;
 			if (plain != null && (plain.shape != Shapes.array || plain.length != (plain.nums != null ? plain.nums.length : plain.items.length))) plain = null;
-			if (plain != null && plain.nums != null && !same(cmp, undef()) && fastSortNums != null && Std.isOfType(cmp, JsFunction)) {
-				var cfn:JsFunction = cast cmp;
-				if (cfn.bits & JsObject.PROXY == 0 && (cfn.code != null || (cfn.boundFn != null && cfn.boundArgs == null && cfn.boundFn.code != null))) {
-					var nums = plain.nums.copy();
-					if (fastSortNums(nums, cfn)) {
-						if (name == "sort" && plain.shape == Shapes.array && plain.extensible && plain.length == n) {
-							plain.nums = nums;
-							return (plain : JsObject);
-						}
-						if (name == "toSorted") {
-							var out = new JsArray(Builtins.ArrayProto, null, nums);
-							out.length = nums.length;
-							return (out : JsObject);
-						}
-						var k:Float = 0;
-						for (x in nums) setAt(o, k++, (x : Dynamic));
-						return o;
-					}
-				}
-			}
 			if (plain != null && plain.nums != null) present = [for (x in plain.nums) (x : Dynamic)];
 			else if (plain != null) {
 				var src = plain.items;
@@ -888,10 +866,7 @@ class Arrays {
 			}
 			if (!same(cmp, undef())) {
 				var cfn:JsFunction = Std.isOfType(cmp, JsFunction) && (cast cmp : JsFunction).bits & JsObject.PROXY == 0 ? cast cmp : null;
-				var fastSorted = cfn != null && fastSortItems != null
-					&& (cfn.code != null || (cfn.boundFn != null && cfn.boundArgs == null && cfn.boundFn.code != null))
-					&& fastSortItems(present, cfn);
-				if (!fastSorted) {
+				if (true) {
 					var cmpJs:JsFunction = cfn != null && cfn.code != null && Lib.runCodeFixed != null ? cfn : null;
 					var u = undef();
 					if (cmpJs != null) {
