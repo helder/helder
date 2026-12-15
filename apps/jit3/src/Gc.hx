@@ -1411,13 +1411,14 @@ class Gc {
 			lastMajorEnd = now;
 			var totalLive = liveBytes + liveExt;
 			var nextMajor:I64;
-			if (totalLive > (12 * 1024 * 1024 : I64) && Heap.currentSlabBytes >= (40 * 1024 * 1024 : I64)) {
+			if (Heap.currentSlabBytes >= (40 * 1024 * 1024 : I64)) {
 				if (thisGcMs * 3.0 > mutMs) {
 					if (majorMultX2 < 8) majorMultX2++;
 				} else if (thisGcMs * 8.0 < mutMs) {
 					if (majorMultX2 > 5) majorMultX2--;
 				}
-				nextMajor = (totalLive * (majorMultX2 : I64)) >>> 1;
+				var baseLive = totalLive > (16 * 1024 * 1024 : I64) ? totalLive : (16 * 1024 * 1024 : I64);
+				nextMajor = (baseLive * (majorMultX2 : I64)) >>> 1;
 			} else {
 				majorMultX2 = 5;
 				nextMajor = totalLive * (2 : I64);

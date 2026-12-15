@@ -686,6 +686,53 @@ class RegExpRt {
 		return -1;
 	}
 
+	static function findLitU16(data:Ptr, n:Int, lit:Ptr, litLen:Int, from:Int):Int {
+		if (from + litLen > n) return -1;
+		var lastIdx = litLen - 1;
+		var bLast = Mem.getU8(lit, lastIdx);
+		var bytePos = (from + lastIdx) << 1;
+		var byteLim = n << 1;
+		while (bytePos < byteLim) {
+			var p = RxMemChr.memchr(data.add(bytePos), bLast, ((byteLim - bytePos) : I64));
+			if (p.isNull()) return -1;
+			var off = (p.toI64() - data.toI64()).toInt();
+			if ((off & 1) == 0 && Mem.getU8(data, off + 1) == 0) {
+				var pos = (off >>> 1) - lastIdx;
+				if (litLen == 1) return pos;
+				var ok = true;
+				var k = 0;
+				while (k < lastIdx) {
+					if (Mem.getU16(data, (pos + k) << 1) != Mem.getU8(lit, k)) { ok = false; break; }
+					k++;
+				}
+				if (ok) return pos;
+				bytePos = off + 2;
+			} else {
+				bytePos = off + 1;
+			}
+		}
+		return -1;
+	}
+
+	static function u16CanReject(e:RxEntry, sPtr:Ptr, from:Int):Bool {
+		if (!Heap.strIsU16(sPtr) || e.sticky || e.ignoreCase) return false;
+		var n = Heap.strLen(sPtr);
+		var data = sPtr.add(Val.STR_DATA);
+		if (e.litOnlyLen >= 1) {
+			var ll = e.litOnlyLen;
+			if (e.litOnlyAnchor) {
+				if (from > 0 || ll > n) return true;
+				for (k in 0...ll) if (Mem.getU16(data, k << 1) != Mem.getU8(e.litOnlyPtr, k)) return true;
+				return false;
+			}
+			return findLitU16(data, n, e.litOnlyPtr, ll, from) < 0;
+		}
+		if (e.reqLitLen >= 1) {
+			return findLitU16(data, n, e.reqLitPtr, e.reqLitLen, from) < 0;
+		}
+		return false;
+	}
+
 	// Fast native JIT search on Latin-1 Str* (returns 1=match in RegexJit.capsBuf, 0=no match, -1=fallback).
 	static function findJitLatin1(e:RxEntry, sPtr:Ptr, from:Int, sticky:Bool):Int {
 		if (Heap.strIsU16(sPtr)) return -1;
@@ -789,6 +836,10 @@ class RegExpRt {
 			if (e.global || e.sticky) setLastIndex(o, RegexJit.capAt(1));
 			return buildMatchArrJit(sPtr, comp.groups);
 		}
+		if (u16CanReject(e, sPtr, from)) {
+			if (e.global || e.sticky) setLastIndex(o, 0);
+			return Val.NULL();
+		}
 		var hs = toHxCached(sPtr);
 		if (comp.groups == 0) {
 			var end = findBounds(e, hs, from, e.sticky);
@@ -825,6 +876,10 @@ class RegExpRt {
 			if (e.global || e.sticky) setLastIndex(o, RegexJit.capAt(1));
 			return Val.TRUE();
 		}
+		if (u16CanReject(e, sPtr, from)) {
+			if (e.global || e.sticky) setLastIndex(o, 0);
+			return Val.FALSE();
+		}
 		var hs = toHxCached(sPtr);
 		var end = findBounds(e, hs, from, e.sticky);
 		if (end < 0) {
@@ -851,6 +906,7 @@ class RegExpRt {
 		var isLat1 = (Mem.getI32(sPtr, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0;
 		var hs:String = null;
 		setLastIndex(o, 0);
+		if (!isLat1 && u16CanReject(e, sPtr, 0)) return Val.NULL();
 		var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, Rt.arrProto);
 		var pos = 0;
 		var found = false;
@@ -890,6 +946,8 @@ class RegExpRt {
 			var jr = findJitLatin1(e, sPtr, 0, e.sticky);
 			if (jr == 0) return Val.ofInt(-1);
 			if (jr == 1) return Val.ofInt(RegexJit.capAt(0));
+		} else if (u16CanReject(e, sPtr, 0)) {
+			return Val.ofInt(-1);
 		}
 		var hs = toHxCached(sPtr);
 		var end = findBounds(e, hs, 0, e.sticky);
@@ -1186,6 +1244,14 @@ class RegExpRt {
 				}
 			}
 		}
+		if (u16CanReject(e, sPtr, 0)) {
+			if (!isFn && !Val.isStr(repArg)) {
+				Rt.toStrPtr(repArg);
+				if (Rt.hasExc) return Val.EXC();
+			}
+			if (e.global) setLastIndex(o, 0);
+			return Val.ofStr(sPtr);
+		}
 		var hs = toHxCached(sPtr);
 		var n = hs.length;
 		var repStr = isFn ? "" : (Val.isStr(repArg) ? toHxCached(Val.asPtr(repArg)) : {
@@ -1314,6 +1380,11 @@ class RegExpRt {
 		var n = Heap.strLen(sPtr);
 		var isLat1 = (Mem.getI32(sPtr, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0;
 		var hs:String = null;
+
+		if (!isLat1 && u16CanReject(e, sPtr, 0)) {
+			Heap.arrPush(out, Val.ofStr(sPtr));
+			return Val.ofArr(out);
+		}
 
 		if (n == 0) {
 			var jr0 = isLat1 ? findJitLatin1(e, sPtr, 0, false) : -1;
