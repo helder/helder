@@ -232,6 +232,12 @@ class SsaX64 {
 		}
 	}
 
+	// Register a BOOL result is built in: its own, else RDX (getGpr may have put an operand in RAX).
+	inline function bdst(valId:Int):Int {
+		var l = fn.loc[valId];
+		return l >= 0 ? l : Asm.RDX;
+	}
+
 	// Result register of `valId`: its allocated register, else RAX (stored by putGpr).
 	// The allocator never gives a result the register of an operand or deopt value
 	// live at its own instruction, so computing straight into it clobbers nothing.
@@ -1471,32 +1477,29 @@ class SsaX64 {
 
 			// ---- Comparisons -> BOOL ----
 			case SsaOp.CMP_I32:
+				var d = bdst(ins.id);
 				var r1 = getGpr(ins.a, Asm.RAX);
-				a.movRI(4, Asm.RDX, 0);
-				a.movRI(4, Asm.R11, 1);
 				var bi = fn.insts[ins.b];
-				if (bi.op == SsaOp.CONST_I32) {
-					a.aluRI(Asm.CMP, 4, r1, bi.imm);
-				} else {
-					var r2 = getGpr(ins.b, Asm.RCX);
-					a.aluRR(Asm.CMP, 4, r1, r2);
-				}
-				a.cmovRR(intCC(ins.imm), 4, Asm.RDX, Asm.R11);
-				putGpr(ins.id, Asm.RDX);
+				var r2 = bi.op == SsaOp.CONST_I32 ? -1 : getGpr(ins.b, Asm.RCX);
+				a.aluRR(Asm.XOR, 4, d, d);
+				if (r2 < 0) a.aluRI(Asm.CMP, 4, r1, bi.imm) else a.aluRR(Asm.CMP, 4, r1, r2);
+				a.setcc(intCC(ins.imm), d);
+				putGpr(ins.id, d);
 
 			case SsaOp.CMP_F64:
 				var f1 = getFpr(ins.a, Asm.XMM0), f2 = getFpr(ins.b, Asm.XMM0 + 1);
 				var isNeg = ins.imm >= SsaCmp.NLT;
-				a.movRI(4, Asm.RAX, 0);
+				var d = bdst(ins.id);
+				a.movRI(4, d, 0);
 				a.ucomisdRR(f1, f2);
 				var setT = a.newLabel(), done = a.newLabel();
 				a.jcc(CC.P, isNeg ? setT : done);
 				a.jcc(fltCC(ins.imm), setT);
 				a.jmp(done);
 				a.bind(setT);
-				a.movRI(4, Asm.RAX, 1);
+				a.movRI(4, d, 1);
 				a.bind(done);
-				putGpr(ins.id, Asm.RAX);
+				putGpr(ins.id, d);
 
 			case SsaOp.CMP_VAL_EQ:
 				var r1 = getGpr(ins.a, Asm.RAX), r2 = getGpr(ins.b, Asm.RCX);
@@ -1545,28 +1548,30 @@ class SsaX64 {
 
 			case SsaOp.IS_NULLISH:
 				// undefined | 1 == null: one compare
+				var d = bdst(ins.id);
 				var r1 = getGpr(ins.a, Asm.RAX);
 				a.movRR(8, Asm.RCX, r1);
 				a.aluRI(Asm.OR, 8, Asm.RCX, 1);
-				movI64(Asm.RDX, Val.NULL());
-				a.movRI(4, Asm.RAX, 0); a.movRI(4, Asm.R11, 1);
-				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);
-				a.cmovRR(CC.E, 4, Asm.RAX, Asm.R11);
-				putGpr(ins.id, Asm.RAX);
+				a.aluRR(Asm.XOR, 4, d, d);
+				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL());
+				a.setcc(CC.E, d);
+				putGpr(ins.id, d);
 
 			case SsaOp.IS_UNDEF | SsaOp.IS_NULL:
+				var d = bdst(ins.id);
 				var r1 = getGpr(ins.a, Asm.RAX);
-				a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
+				a.aluRR(Asm.XOR, 4, d, d);
 				aluRipConst(Asm.CMP, r1, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
-				a.cmovRR(CC.E, 4, Asm.RDX, Asm.R11);
-				putGpr(ins.id, Asm.RDX);
+				a.setcc(CC.E, d);
+				putGpr(ins.id, d);
 
 			case SsaOp.LNOT_BOOL:
+				var d = bdst(ins.id);
 				var r1 = getGpr(ins.a, Asm.RAX);
-				a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
+				a.aluRR(Asm.XOR, 4, d, d);
 				a.testRR(4, r1, r1);
-				a.cmovRR(CC.E, 4, Asm.RDX, Asm.R11);
-				putGpr(ins.id, Asm.RDX);
+				a.setcc(CC.E, d);
+				putGpr(ins.id, d);
 
 			case SsaOp.TRUTHY:
 				getGprIn(ins.a, Asm.RAX);
