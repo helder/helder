@@ -1640,18 +1640,10 @@ class Rt {
 			Mem.setPtr(smallIntStrs, idx * 8, s);
 			return s;
 		}
-		var buf = Mem.stack(16);
-		var neg = n < 0;
-		var u:I64 = neg ? -(n : I64) : (n : I64);
-		var pos = 15;
-		while (u > (0 : I64)) {
-			var d = (u % (10 : I64)).toInt();
-			Mem.setI8(buf, pos--, 48 + d);
-			u = u / (10 : I64);
-		}
-		if (neg) Mem.setI8(buf, pos--, 45);
-		var start = pos + 1;
-		return Heap.makeStrBytes(buf.add(start), 16 - start);
+		var numLen = Heap.i32DigitLen(n);
+		var s = Heap.allocStr(numLen);
+		Heap.writeI32Ascii(s.add(Val.STR_DATA), 0, numLen, n);
+		return s;
 	}
 
 	public static function toStrPtr(v:I64):Ptr {

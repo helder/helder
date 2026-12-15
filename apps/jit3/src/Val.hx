@@ -504,6 +504,11 @@ class Heap {
 		installSpan(new GcSpan(s0.base, s0.base.add(s0.cap), s0, true));
 		// Pre-allocate empty string & 128 ASCII 1-char strings
 		ascii1 = rawCalloc(128 * 8);
+		digits200 = rawCalloc(200);
+		for (d in 0...100) {
+			Mem.setI8(digits200, d * 2, 48 + Std.int(d / 10));
+			Mem.setI8(digits200, d * 2 + 1, 48 + (d % 10));
+		}
 		emptyStr = internBytes(Ptr.nil(), 0);
 		var tmp = Mem.stack(8);
 		for (c in 0...128) {
@@ -1143,59 +1148,79 @@ class Heap {
 		return s;
 	}
 
+	public static var digits200:Ptr = Ptr.nil();
+
+	public static inline function i32DigitLen(iv:Int):Int {
+		if (iv >= 0) {
+			return iv < 10 ? 1 : (iv < 100 ? 2 : (iv < 1000 ? 3 : (iv < 10000 ? 4 :
+				(iv < 100000 ? 5 : (iv < 1000000 ? 6 : (iv < 10000000 ? 7 :
+				(iv < 100000000 ? 8 : (iv < 1000000000 ? 9 : 10))))))));
+		}
+		if (iv == -2147483647 - 1) return 11;
+		var u = -iv;
+		return 1 + (u < 10 ? 1 : (u < 100 ? 2 : (u < 1000 ? 3 : (u < 10000 ? 4 :
+			(u < 100000 ? 5 : (u < 1000000 ? 6 : (u < 10000000 ? 7 :
+			(u < 100000000 ? 8 : (u < 1000000000 ? 9 : 10)))))))));
+	}
+
+	public static inline function writeI32Ascii(dst:Ptr, off:Int, numLen:Int, iv:Int) {
+		if (iv >= 0 && iv < 10) {
+			Mem.setI8(dst, off, 48 + iv);
+		} else if (iv >= 10 && iv < 100) {
+			Mem.setI16(dst, off, Mem.getU16(digits200, iv * 2));
+		} else if (iv == -2147483647 - 1) {
+			// "-2147483648"
+			Mem.setI8(dst, off, 45);
+			Mem.setI16(dst, off + 1, Mem.getU16(digits200, 21 * 2));
+			Mem.setI16(dst, off + 3, Mem.getU16(digits200, 47 * 2));
+			Mem.setI16(dst, off + 5, Mem.getU16(digits200, 48 * 2));
+			Mem.setI16(dst, off + 7, Mem.getU16(digits200, 36 * 2));
+			Mem.setI16(dst, off + 9, Mem.getU16(digits200, 48 * 2));
+		} else {
+			var u = iv < 0 ? -iv : iv;
+			if (iv < 0) Mem.setI8(dst, off, 45);
+			var pos = off + numLen;
+			var lut = digits200;
+			while (u >= 100) {
+				var q = (((u : I64) * (1374389535 : I64)) >>> 37).toInt();
+				var r = (u - q * 100) * 2;
+				pos -= 2;
+				Mem.setI16(dst, pos, Mem.getU16(lut, r));
+				u = q;
+			}
+			if (u >= 10) {
+				pos -= 2;
+				Mem.setI16(dst, pos, Mem.getU16(lut, u * 2));
+			} else {
+				Mem.setI8(dst, pos - 1, 48 + u);
+			}
+		}
+	}
+
 	// Single-allocation Latin-1 `str + int` (avoids allocating a temporary int string for `"v" + i` etc.)
 	public static function concatStrInt(a:Ptr, iv:Int):Ptr {
 		if ((Mem.getI32(a, Val.STR_FLAGS) & 2) != 0) return Ptr.nil();
 		var la = Mem.getI32(a, Val.STR_LEN);
-		var neg = iv < 0;
-		var u:I64 = neg ? -(iv : I64) : (iv : I64);
-		var dlen = 1;
-		var tmp = u;
-		while (tmp >= (10 : I64)) { tmp = tmp / (10 : I64); dlen++; }
-		var total = la + dlen + (neg ? 1 : 0);
+		var numLen = i32DigitLen(iv);
+		var total = la + numLen;
 		var s = allocStr(total);
 		var dst = s.add(Val.STR_DATA);
 		var pa = a.add(Val.STR_DATA);
 		var i = 0;
 		while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(pa, i)); i += 8; }
 		while (i < la) { Mem.setI8(dst, i, Mem.getU8(pa, i)); i++; }
-		if (neg) Mem.setI8(dst, la, 45); // '-'
-		var pos = total - 1;
-		var rem = u;
-		while (true) {
-			var q = rem / (10 : I64);
-			var d = (rem - q * (10 : I64)).toInt();
-			Mem.setI8(dst, pos, 48 + d);
-			pos--;
-			if (q == (0 : I64)) break;
-			rem = q;
-		}
+		writeI32Ascii(dst, la, numLen, iv);
 		return s;
 	}
 
 	public static function concatIntStr(iv:Int, b:Ptr):Ptr {
 		if ((Mem.getI32(b, Val.STR_FLAGS) & 2) != 0) return Ptr.nil();
 		var lb = Mem.getI32(b, Val.STR_LEN);
-		var neg = iv < 0;
-		var u:I64 = neg ? -(iv : I64) : (iv : I64);
-		var dlen = 1;
-		var tmp = u;
-		while (tmp >= (10 : I64)) { tmp = tmp / (10 : I64); dlen++; }
-		var numLen = dlen + (neg ? 1 : 0);
+		var numLen = i32DigitLen(iv);
 		var total = numLen + lb;
 		var s = allocStr(total);
 		var dst = s.add(Val.STR_DATA);
-		if (neg) Mem.setI8(dst, 0, 45);
-		var pos = numLen - 1;
-		var rem = u;
-		while (true) {
-			var q = rem / (10 : I64);
-			var d = (rem - q * (10 : I64)).toInt();
-			Mem.setI8(dst, pos, 48 + d);
-			pos--;
-			if (q == (0 : I64)) break;
-			rem = q;
-		}
+		writeI32Ascii(dst, 0, numLen, iv);
 		var pb = b.add(Val.STR_DATA);
 		var j = 0;
 		while (j + 8 <= lb) { Mem.setI64(dst, numLen + j, Mem.getI64(pb, j)); j += 8; }
@@ -1209,22 +1234,13 @@ class Heap {
 			return (Mem.getI32(p, Val.STR_FLAGS) & 2) != 0 ? -1 : Mem.getI32(p, Val.STR_LEN);
 		}
 		if (Val.isInt(v)) {
-			var iv = Val.asInt(v);
-			var u:I64 = iv < 0 ? -(iv : I64) : (iv : I64);
-			var dl = 1;
-			while (u >= (10 : I64)) { u = u / (10 : I64); dl++; }
-			return dl + (iv < 0 ? 1 : 0);
+			return i32DigitLen(Val.asInt(v));
 		}
 		if (Val.isDbl(v)) {
 			var f = Val.asDbl(v);
 			if (f >= -2147483648.0 && f <= 2147483647.0) {
 				var iv = Std.int(f);
-				if ((iv : Float) == f) {
-					var u:I64 = iv < 0 ? -(iv : I64) : (iv : I64);
-					var dl = 1;
-					while (u >= (10 : I64)) { u = u / (10 : I64); dl++; }
-					return dl + (iv < 0 ? 1 : 0);
-				}
+				if ((iv : Float) == f) return i32DigitLen(iv);
 			}
 		}
 		return -1;
@@ -1238,18 +1254,7 @@ class Heap {
 			while (i < len) { Mem.setI8(dst, off + i, Mem.getU8(src, i)); i++; }
 		} else {
 			var iv = Val.isInt(v) ? Val.asInt(v) : Std.int(Val.asDbl(v));
-			var neg = iv < 0;
-			var u:I64 = neg ? -(iv : I64) : (iv : I64);
-			if (neg) Mem.setI8(dst, off, 45);
-			var pos = off + len - 1;
-			while (true) {
-				var q = u / (10 : I64);
-				var d = (u - q * (10 : I64)).toInt();
-				Mem.setI8(dst, pos, 48 + d);
-				pos--;
-				if (q == (0 : I64)) break;
-				u = q;
-			}
+			writeI32Ascii(dst, off, len, iv);
 		}
 	}
 
