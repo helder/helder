@@ -2646,41 +2646,47 @@ class GvnTable {
 // themselves.
 @:hxmc.unsafe(gc)
 class SsaDomTree {
-	var pre:Array<Int>;
-	var post:Array<Int>;
+	// DFS numbers + 1 (0: not in the tree); first/next: each block's first child and next sibling + 1
+	var pre:Array<Int> = [];
+	var post:Array<Int> = [];
 
 	public function new(fn:SsaFunc, idom:Array<Int>) {
 		var nb = fn.blocks.length;
-		pre = [for (_ in 0...nb) -1];
-		post = [for (_ in 0...nb) -1];
-		var first = [for (_ in 0...nb) -1];
-		var next = [for (_ in 0...nb) -1];
+		pre.resize(nb);
+		post.resize(nb);
+		var first:Array<Int> = [];
+		first.resize(nb);
+		var next:Array<Int> = [];
+		next.resize(nb);
 		var i = fn.rpo.length - 1;
 		while (i >= 0) {
 			var b = fn.rpo[i];
 			var d = idom[b];
-			if (b != 0 && d >= 0 && d != b) { next[b] = first[d]; first[d] = b; }
+			if (b != 0 && d >= 0 && d != b) { next[b] = first[d]; first[d] = b + 1; }
 			i--;
 		}
-		var t = 0;
-		var stk = [0];
+		var t = 1;
+		var stk:Array<Int> = [];
+		stk.resize(nb);
+		var sp = 1;
+		stk[0] = 0;
 		pre[0] = t++;
-		while (stk.length > 0) {
-			var x = stk[stk.length - 1];
-			var c = first[x];
+		while (sp > 0) {
+			var x = stk[sp - 1];
+			var c = first[x] - 1;
 			if (c >= 0) {
 				first[x] = next[c];
 				pre[c] = t++;
-				stk.push(c);
+				stk[sp++] = c;
 			} else {
 				post[x] = t++;
-				stk.pop();
+				sp--;
 			}
 		}
 	}
 
 	public inline function dominates(a:Int, b:Int):Bool
-		return a == b || (pre[a] >= 0 && pre[b] >= 0 && pre[a] <= pre[b] && post[b] <= post[a]);
+		return a == b || (pre[a] > 0 && pre[b] > 0 && pre[a] <= pre[b] && post[b] <= post[a]);
 }
 
 @:hxmc.unsafe(gc)
