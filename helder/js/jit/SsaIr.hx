@@ -2415,6 +2415,12 @@ class SsaBuilder {
 						if (src.op == SsaOp.BOX_BOOL) {
 							subst[ins.id] = src.a;
 							ins.dead = true; anySubst = true; changed = true;
+						} else if (src.op == SsaOp.CONST_VAL && constTruthy(src.imm64) >= 0) {
+							ins.op = SsaOp.CONST_I32;
+							ins.imm = constTruthy(src.imm64);
+							ins.a = -1;
+							ins.deoptId = -1;
+							changed = true;
 						}
 					} else if (ins.op == SsaOp.MOV) {
 						subst[ins.id] = ins.a;
@@ -2513,6 +2519,15 @@ class SsaBuilder {
 				}
 			}
 		}
+	}
+
+	// ToBoolean of a constant: 1 or 0, or -1 for one this does not decide (a string, a double)
+	static function constTruthy(v:I64):Int {
+		if (Val.isInt(v)) return Val.asInt(v) != 0 ? 1 : 0;
+		if (v == Val.TRUE()) return 1;
+		if (v == Val.FALSE() || v == Val.UNDEF() || v == Val.NULL()) return 0;
+		var t = Val.tagOf(v);
+		return t >= Val.T_FN && t <= Val.T_OBJ ? 1 : -1;
 	}
 
 	// VAL phi of BOX_BOOL / true / false inputs -> BOX_BOOL(BOOL phi), so TRUTHY of it folds

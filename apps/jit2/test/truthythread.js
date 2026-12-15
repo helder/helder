@@ -4,14 +4,16 @@ C.prototype.ok = function () { return this.s; };
 function D(v) { this.v = v; }
 D.prototype.ok = function () { return this.v > 2; };
 function count(xs, skip) {
-  var n = 0, m = 0, k = 0;
+  var n = 0, m = 0, k = 0, z = 0;
   for (var i = 0; i < xs.length; i++) {
     var x = xs[i];
     if (x != skip && x.ok()) n++;
     if (x.v > 5 || x.ok()) m++;
     if (!(x.v & 1) ? x.ok() : x.v) k += x.v;
+    if (!x.ok()) z++;
+    if (!(x != skip && x.v)) z += 2;
   }
-  return n + ':' + m + ':' + k;
+  return n + ':' + m + ':' + k + ':' + z;
 }
 var xs = [];
 for (var i = 0; i < 40; i++) xs.push(i % 3 ? new C(i % 9, i % 2 ? 1 : '') : new D(i % 7));

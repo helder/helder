@@ -85,7 +85,9 @@ class SsaOpt {
 		// 0. Fuse single-use chained string concats: H_STR_ADD(H_STR_ADD(x, y), c) -> STR_ADD3(x, y, c)
 		fuseStrAdd3(fn);
 
-		// 0b. `a && b`, `a || b` and inlined returns in a condition: predecessors branch to the target
+		// 0b. Branches on a constant (`while (true)`) jump; `a && b`, `a || b` and inlined returns in
+		// a condition: predecessors branch to the target
+		foldConstBranches(fn);
 		if (threadTruthyPhis(fn)) recomputeRpo(fn);
 
 		// 1. Insert preheaders for natural loops (enables LICM!)
@@ -257,8 +259,49 @@ class SsaOpt {
 		}
 	}
 
-	// A block that only branches on the truthiness of its one phi (what `a && b`, `a || b`, `!x ? y : z`
-	// and an inlined call's return leave in a condition) is skipped: each predecessor whose input is a
+	// BRANCH_BOOL on a constant jumps to its target; blocks no longer reached are dropped, and so are
+	// their edges into the blocks that are.
+	static function foldConstBranches(fn:SsaFunc) {
+		var changed = false;
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			if (b.term != SsaTerm.BRANCH_BOOL || b.termA < 0 || b.termT0 == b.termT1) continue;
+			var c = fn.insts[b.termA];
+			if (c.op != SsaOp.CONST_I32) continue;
+			var keep = c.imm != 0 ? b.termT0 : b.termT1;
+			var drop = fn.blocks[c.imm != 0 ? b.termT1 : b.termT0];
+			var pi = drop.preds.indexOf(bid);
+			if (pi < 0 || drop.id == 0) continue;
+			drop.preds.splice(pi, 1);
+			for (p in drop.phis) if (p.args != null && p.args.length > pi) p.args.splice(pi, 1);
+			b.term = SsaTerm.JUMP;
+			b.termA = -1;
+			b.termT0 = keep;
+			b.termT1 = -1;
+			b.succs = [keep];
+			changed = true;
+		}
+		if (!changed) return;
+		recomputeRpo(fn);
+		for (b in fn.blocks) {
+			if (b.rpoIdx < 0) {
+				for (p in b.phis) p.dead = true;
+				for (ins in b.insts) ins.dead = true;
+				b.phis = []; b.insts = []; b.preds = []; b.succs = [];
+				b.term = SsaTerm.NONE; b.termA = -1; b.termB = -1;
+				continue;
+			}
+			var i = b.preds.length;
+			while (i-- > 0) {
+				if (fn.blocks[b.preds[i]].rpoIdx >= 0) continue;
+				b.preds.splice(i, 1);
+				for (p in b.phis) if (p.args != null && p.args.length > i) p.args.splice(i, 1);
+			}
+		}
+	}
+
+	// A block that only branches on the truthiness of its one phi, possibly negated (what `a && b`,
+	// `a || b`, `!x ? y : z` and an inlined call's return leave in a condition) is skipped: each predecessor whose input is a
 	// constant, or a boolean its own branch just tested, jumps straight to the known target, and one
 	// that jumps there unconditionally branches on its input itself. The phi and the test must have no
 	// other use (none in a deopt snapshot either), and no edge may go back in RPO.
@@ -307,20 +350,31 @@ class SsaOpt {
 			phi = p;
 		}
 		if (phi == null || phi.args == null || phi.args.length != b.preds.length) return false;
+		// The block holds TRUTHY(phi) (unless the phi is BOOL), then any number of LNOT_BOOLs of the
+		// previous result, ending in the branch's condition; anything else must be an unused BOX_BOOL.
+		var boolPhi = phi.rep == SsaRep.BOOL;
+		if (!boolPhi && phi.rep != SsaRep.VAL) return false;
 		var test:SsaInst = null;
+		var last = boolPhi ? phi.id : -1;
+		var negate = false;
 		for (ins in b.insts) {
 			if (ins.dead || ins.op == SsaOp.NOP) continue;
-			if (test != null) return false;
-			test = ins;
+			if (!boolPhi && test == null && ins.op == SsaOp.TRUTHY && ins.a == phi.id) {
+				test = ins;
+				last = ins.id;
+			} else if (last >= 0 && ins.op == SsaOp.LNOT_BOOL && ins.a == last && ins.id < uses.length && uses[last] == 1) {
+				last = ins.id;
+				negate = !negate;
+			} else if (ins.op == SsaOp.BOX_BOOL && ins.id < uses.length && uses[ins.id] == 0) {
+				if (ins.a >= 0 && ins.a < uses.length) uses[ins.a]--;
+				ins.dead = true;
+			} else return false;
 		}
-		var boolPhi = phi.rep == SsaRep.BOOL;
-		if (boolPhi) {
-			if (test != null || b.termA != phi.id) return false;
-		} else {
-			if (phi.rep != SsaRep.VAL || test == null || test.op != SsaOp.TRUTHY || test.a != phi.id || b.termA != test.id) return false;
-			if (test.id >= uses.length || uses[test.id] != 1) return false;
-		}
-		if (phi.id >= uses.length || uses[phi.id] != 1) return false;
+		if (last < 0 || b.termA != last || last >= uses.length || uses[last] != 1) return false;
+		if (!boolPhi && (test == null || uses[phi.id] != 1)) return false;
+		if (boolPhi && uses[phi.id] != 1) return false;
+		// The branch's true target when the phi's input is truthy, and when it is not
+		if (negate) { var t = t0; t0 = t1; t1 = t; }
 		var b0 = fn.blocks[t0], b1 = fn.blocks[t1];
 		if (b0.rpoIdx <= b.rpoIdx || b1.rpoIdx <= b.rpoIdx) return false;
 
@@ -389,7 +443,7 @@ class SsaOpt {
 				for (p in s.phis) if (!p.dead && p.args != null) p.args.splice(bi, 1);
 			}
 			phi.dead = true;
-			if (test != null) test.dead = true;
+			for (ins in b.insts) ins.dead = true;
 			b.phis = []; b.insts = []; b.succs = []; b.term = SsaTerm.NONE; b.termA = -1;
 		}
 		return changed;

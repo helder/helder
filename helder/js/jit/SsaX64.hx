@@ -282,6 +282,16 @@ class SsaX64 {
 		}
 	}
 
+	// A constant that `===` compares by identity: undefined, null, booleans, symbols and objects (not a
+	// number or string): the strict equality is then one 64-bit compare.
+	function identityConstOf(id:Int):Bool {
+		if (id < 0) return false;
+		var c = fn.insts[id];
+		if (c.op != SsaOp.CONST_VAL) return false;
+		var t = Val.tagOf(c.imm64);
+		return t == Val.T_SPEC || (t >= Val.T_FN && t <= Val.T_OBJ);
+	}
+
 	function checkTag(r:Int, negTag:Int) {
 		a.movRR(8, Asm.R11, r);
 		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
@@ -1518,6 +1528,15 @@ class SsaX64 {
 				a.bind(setT);
 				a.movRI(4, d, 1);
 				a.bind(done);
+				putGpr(ins.id, d);
+
+			case SsaOp.CMP_VAL_EQ if (identityConstOf(ins.a) || identityConstOf(ins.b)):
+				var kb = identityConstOf(ins.b);
+				var d = bdst(ins.id);
+				var r = getGpr(kb ? ins.a : ins.b, Asm.RAX);
+				a.aluRR(Asm.XOR, 4, d, d);
+				aluRipConst(Asm.CMP, r, fn.insts[kb ? ins.b : ins.a].imm64);
+				a.setcc(ins.imm != 0 ? CC.E : CC.NE, d);
 				putGpr(ins.id, d);
 
 			case SsaOp.CMP_VAL_EQ:
@@ -3698,6 +3717,11 @@ class SsaX64 {
 					a.jcc(CC.P, isNeg ? trueTarget : fallL);
 					a.jcc(fltCC(b.termCmp), trueTarget);
 					a.bind(fallL);
+				} else if (identityConstOf(b.termA) || identityConstOf(b.termB)) {
+					var kb = identityConstOf(b.termB);
+					var r = getGpr(kb ? b.termA : b.termB, Asm.RAX);
+					aluRipConst(Asm.CMP, r, fn.insts[kb ? b.termB : b.termA].imm64);
+					a.jcc(b.termCmp == SsaCmp.EQ ? CC.E : CC.NE, trueTarget);
 				} else {
 					var r1 = getGpr(b.termA, Asm.RAX), r2 = getGpr(b.termB, Asm.RCX);
 					var slow = a.newLabel(), fallDone = a.newLabel();

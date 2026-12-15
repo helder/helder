@@ -353,6 +353,16 @@ class SsaA64 {
 		}
 	}
 
+	// A constant that `===` compares by identity: undefined, null, booleans, symbols and objects (not a
+	// number or string): the strict equality is then one 64-bit compare.
+	function identityConstOf(id:Int):Bool {
+		if (id < 0) return false;
+		var c = fn.insts[id];
+		if (c.op != SsaOp.CONST_VAL) return false;
+		var t = Val.tagOf(c.imm64);
+		return t == Val.T_SPEC || (t >= Val.T_FN && t <= Val.T_OBJ);
+	}
+
 	function checkTag(r:Int, negTag:Int) {
 		a.asrI(true, 16, r, 48);
 		a.cmnI(true, 16, negTag);
@@ -1518,6 +1528,13 @@ class SsaA64 {
 				var d = dstGpr(ins.id, 0);
 				a.fcmp(f1, f2);
 				a.cset(false, d, fltCond(ins.imm));
+				putGpr(ins.id, d);
+
+			case SsaOp.CMP_VAL_EQ if (identityConstOf(ins.a) || identityConstOf(ins.b)):
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.cmpR(true, r1, r2);
+				a.cset(false, d, ins.imm != 0 ? Asm.EQ : Asm.NE);
 				putGpr(ins.id, d);
 
 			case SsaOp.CMP_VAL_EQ:
@@ -3609,6 +3626,10 @@ class SsaA64 {
 					var f1 = getFpr(b.termA, 0), f2 = getFpr(b.termB, 1);
 					a.fcmp(f1, f2);
 					a.bcond(fltCond(b.termCmp), trueTarget);
+				} else if (identityConstOf(b.termA) || identityConstOf(b.termB)) {
+					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
+					a.cmpR(true, r1, r2);
+					a.bcond(b.termCmp == SsaCmp.EQ ? Asm.EQ : Asm.NE, trueTarget);
 				} else {
 					var r1 = getGpr(b.termA, 0), r2 = getGpr(b.termB, 1);
 					var slow = a.newLabel(), fallDone = a.newLabel();
