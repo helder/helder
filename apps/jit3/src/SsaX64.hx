@@ -495,8 +495,14 @@ class SsaX64 {
 					shapeInScratch = true;
 				}
 			}
+			fusedBool = -1;
+			if (b.term == SsaTerm.BRANCH_BOOL && lastLive != null && lastLive.id == b.termA
+				&& (lastLive.op == SsaOp.IS_NULLISH || lastLive.op == SsaOp.IS_UNDEF || lastLive.op == SsaOp.IS_NULL)
+				&& soleUseIsTerm(lastLive.id)) {
+				fusedBool = lastLive.id;
+			}
 			for (ins in b.insts) {
-				if (ins.id == fusedGsId) continue;
+				if (ins.id == fusedGsId || ins.id == fusedBool) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
@@ -886,11 +892,12 @@ class SsaX64 {
 				});
 
 			case SsaOp.TO_I32_TRUNC:
-				getGprIn(ins.a, Asm.RAX);
+				var d = gdst(ins.id);
+				getGprIn(ins.a, d);
 				var got = a.newLabel();
-				truncI32(Asm.RAX, deoptLabels[ins.deoptId], got);
+				truncI32(d, deoptLabels[ins.deoptId], got);
 				a.bind(got);
-				putGpr(ins.id, Asm.RAX);
+				putGpr(ins.id, d);
 
 			case SsaOp.F64_TO_I32_TRUNC:
 				var fx = getFpr(ins.a, Asm.XMM0);
@@ -1505,14 +1512,14 @@ class SsaX64 {
 				});
 
 			case SsaOp.IS_NULLISH:
+				// undefined | 1 == null: one compare
 				var r1 = getGpr(ins.a, Asm.RAX);
-				movI64(Asm.RCX, Val.UNDEF()); movI64(Asm.RDX, Val.NULL());
-				var yes = a.newLabel(), done = a.newLabel();
-				a.aluRR(Asm.CMP, 8, r1, Asm.RCX); a.jcc(CC.E, yes);
-				a.aluRR(Asm.CMP, 8, r1, Asm.RDX); a.jcc(CC.E, yes);
-				a.movRI(4, Asm.RAX, 0); a.jmp(done);
-				a.bind(yes); a.movRI(4, Asm.RAX, 1);
-				a.bind(done);
+				a.movRR(8, Asm.RCX, r1);
+				a.aluRI(Asm.OR, 8, Asm.RCX, 1);
+				movI64(Asm.RDX, Val.NULL());
+				a.movRI(4, Asm.RAX, 0); a.movRI(4, Asm.R11, 1);
+				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);
+				a.cmovRR(CC.E, 4, Asm.RAX, Asm.R11);
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.IS_UNDEF | SsaOp.IS_NULL:
@@ -3407,6 +3414,57 @@ class SsaX64 {
 		};
 	}
 
+	// A bool the block's BRANCH_BOOL alone reads, emitted by the branch as flags (boolJcc), not as 0/1.
+	var fusedBool = -1;
+	var boolUses:Array<Int>;
+
+	// True when v is read by nothing but one block terminator: no instruction, phi or deopt snapshot.
+	function soleUseIsTerm(v:Int):Bool {
+		if (boolUses == null) {
+			var n = fn.insts.length;
+			boolUses = [for (_ in 0...n) 0];
+			inline function use(x:Int) if (x >= 0 && x < n) boolUses[x]++;
+			for (ins in fn.insts) {
+				if (ins.dead) continue;
+				use(ins.a); use(ins.b); use(ins.c);
+				if (ins.args != null) for (x in ins.args) use(x);
+			}
+			for (bl in fn.blocks) { use(bl.termA); use(bl.termB); }
+			for (d in fn.deopts) {
+				for (x in d.vals) use(x);
+				use(d.fnValId); use(d.ctorThisValId);
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					use(vo.ntValId);
+					for (fv in vo.fieldVals) use(fv);
+				}
+			}
+		}
+		return boolUses[v] == 1;
+	}
+
+	// Jump to target when bool v is true (ifTrue) or false. The fused null tests compare here:
+	// undefined | 1 == null, so `v | 1 == null` is exactly `v == undefined || v == null`.
+	function boolJcc(v:Int, ifTrue:Bool, target:Int) {
+		if (v == fusedBool) {
+			var ins = fn.insts[v];
+			var r1 = getGpr(ins.a, Asm.RAX);
+			if (ins.op == SsaOp.IS_NULLISH) {
+				a.movRR(8, Asm.RCX, r1);
+				a.aluRI(Asm.OR, 8, Asm.RCX, 1);
+				movI64(Asm.RDX, Val.NULL());
+				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX);
+			} else {
+				movI64(Asm.RCX, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
+				a.aluRR(Asm.CMP, 8, r1, Asm.RCX);
+			}
+			a.jcc(ifTrue ? CC.E : CC.NE, target);
+			return;
+		}
+		var r = getGpr(v, Asm.RAX);
+		a.testRR(4, r, r);
+		a.jcc(ifTrue ? CC.NE : CC.E, target);
+	}
+
 	function isFallthroughTo(ri:Int, targetBid:Int):Bool {
 		var idx = ri + 1;
 		while (idx < fn.rpo.length) {
@@ -3490,9 +3548,7 @@ class SsaX64 {
 				if (t0 == nextBid && !needT0Copy && (b.term == SsaTerm.BRANCH_BOOL || b.term == SsaTerm.BRANCH_I32 || isShapePtr)) {
 					var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
 					if (b.term == SsaTerm.BRANCH_BOOL) {
-						var r = getGpr(b.termA, Asm.RAX);
-						a.testRR(4, r, r);
-						a.jcc(CC.E, falseTarget);
+						boolJcc(b.termA, false, falseTarget);
 					} else if (isShapePtr) {
 						var sReg = Asm.RDX;
 						if (shapeInScratch) sReg = Asm.RCX;
@@ -3526,9 +3582,7 @@ class SsaX64 {
 				var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
 
 				if (b.term == SsaTerm.BRANCH_BOOL) {
-					var r = getGpr(b.termA, Asm.RAX);
-					a.testRR(4, r, r);
-					a.jcc(CC.NE, trueTarget);
+					boolJcc(b.termA, true, trueTarget);
 				} else if (b.term == SsaTerm.BRANCH_FN_PID) {
 					var r = getGpr(b.termA, Asm.RAX);
 					var miss = a.newLabel();

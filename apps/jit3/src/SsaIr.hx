@@ -2814,7 +2814,7 @@ class SsaRegAlloc {
 			switch ins.op {
 				case SsaOp.ADD_I32 | SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.MUL_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
 					commutative = true;
-				case SsaOp.SUB_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32 | SsaOp.BOX_I32 | SsaOp.UNBOX_I32
+				case SsaOp.SUB_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32 | SsaOp.BOX_I32 | SsaOp.UNBOX_I32 | SsaOp.TO_I32_TRUNC
 					| SsaOp.LOAD_SLOT | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_DATA | SsaOp.SUB_F64 | SsaOp.DIV_F64 | SsaOp.SQRT_F64
 					| SsaOp.MIN_I32 | SsaOp.MAX_I32:
 				case SsaOp.ADD_I32_OVF | SsaOp.MUL_I32_OVF:
