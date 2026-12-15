@@ -56,13 +56,14 @@ class SsaSra {
 		// 3. Nested fixed-point escape analysis over all instructions, Phis, terminators
 		var escaped:Map<Int, Bool> = new Map();
 		var storeDeps:Array<{container:Int, val:Int}> = [];
-		function candOf(vid:Int):Int {
-			if (vid < 0) return -1;
-			if (isCand.exists(vid)) return vid;
-			if (guardToAlloc.exists(vid)) return guardToAlloc.get(vid);
-			return -1;
-		}
-		function markEsc(vid:Int) {
+		// value id -> its candidate + 1 (a candidate, or a shape guard of one), else 0
+		var nv = fn.insts.length;
+		var candPlus1:Array<Int> = [];
+		candPlus1.resize(nv);
+		for (aid in cands) candPlus1[aid] = aid + 1;
+		for (gid in guardToAlloc.keys()) candPlus1[gid] = guardToAlloc.get(gid) + 1;
+		inline function candOf(vid:Int):Int return vid >= 0 && vid < nv ? candPlus1[vid] - 1 : -1;
+		inline function markEsc(vid:Int) {
 			var c = candOf(vid);
 			if (c >= 0) escaped.set(c, true);
 		}
