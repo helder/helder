@@ -37,7 +37,7 @@ class RegexJit {
 
 	public static inline function run(entry:Ptr, data:Ptr, len:Int, startK:Int, sticky:Bool = false):Int {
 		var sk = sticky ? -(startK + 1) : startK;
-		return JitCallNative.run(entry, data, Ptr.ofI64((len : I64)), Ptr.ofI64((sk : I64)), capsBuf).toInt();
+		return Vm.JitCallLeaf.run(entry, data, Ptr.ofI64((len : I64)), Ptr.ofI64((sk : I64)), capsBuf).toInt();
 	}
 
 	public static inline function capAt(i:Int):Int {
