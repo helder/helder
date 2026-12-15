@@ -1727,6 +1727,29 @@ class SsaBuilder {
 							r.b = boxIfNeeded(readVal(argBase));
 							r.c = boxIfNeeded(readVal(argBase + 1));
 							cur[ra] = r.id;
+						} else if (isMeth && bid == Rt.B_STR_SPLIT && nargs == 1) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var r = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							r.a = boxIfNeeded(readVal(rb));
+							r.b = boxIfNeeded(readVal(argBase));
+							r.imm = 80; // JitA64.H_STR_SPLIT
+							cur[ra] = r.id;
+						} else if (isMeth && bid == Rt.B_STR_MATCH && nargs == 1) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var r = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							r.a = boxIfNeeded(readVal(rb));
+							r.b = boxIfNeeded(readVal(argBase));
+							r.imm = 81; // JitA64.H_STR_MATCH
+							cur[ra] = r.id;
+						} else if (!isMeth && bid == Rt.B_STR_CTOR && nargs == 1) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var r = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							r.a = boxIfNeeded(readVal(argBase));
+							r.imm = 27; // JitA64.H_TO_STR
+							cur[ra] = r.id;
 						} else if (isMeth && bid == Rt.B_FN_CALL && nargs >= 1 && Mem.getI32(cic, Val.CIC_SHAPE) > 0) {
 							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
 							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);

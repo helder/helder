@@ -813,7 +813,7 @@ class RegExpRt {
 		var isLat1 = (Mem.getI32(sPtr, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0;
 		var hs:String = null;
 		setLastIndex(o, 0);
-		var out = Heap.newArr(0, 8, Val.ELEM_VAL, Rt.arrProto);
+		var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, Rt.arrProto);
 		var pos = 0;
 		var found = false;
 		while (pos <= n) {
@@ -1108,7 +1108,7 @@ class RegExpRt {
 	}
 
 	public static function strSplit(sPtr:Ptr, rxVal:I64, lim:Int):I64 {
-		var out = Heap.newArr(0, 8, Val.ELEM_VAL, Rt.arrProto);
+		var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, Rt.arrProto);
 		if (lim == 0) return Val.ofArr(out);
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);

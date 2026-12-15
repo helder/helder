@@ -2762,6 +2762,72 @@ class Rt {
 		return idx < argc ? Mem.getI64(args, idx * 8) : Val.UNDEF();
 	}
 
+	public static function strSplit1(self:I64, sepArg:I64):I64 {
+		var s = Val.isStr(self) ? Val.asPtr(self) : toStrPtr(self);
+		if (hasExc) return Val.EXC();
+		if (sepArg == Val.UNDEF()) {
+			var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, arrProto);
+			Heap.arrPush(out, Val.ofStr(s));
+			return Val.ofArr(out);
+		}
+		if (RegExpRt.isRegExp(sepArg)) {
+			return RegExpRt.strSplit(s, sepArg, 0x7FFFFFFF);
+		}
+		var sep = Val.isStr(sepArg) ? Val.asPtr(sepArg) : toStrPtr(sepArg);
+		if (hasExc) return Val.EXC();
+		var n = Heap.strLen(s);
+		var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, arrProto);
+		var sl = Heap.strLen(sep);
+		if (sl == 0) {
+			for (i in 0...n) Heap.arrPush(out, Val.ofStr(Heap.strCharStr(s, i)));
+			return Val.ofArr(out);
+		}
+		var start = 0;
+		var i = 0;
+		if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0 && (Mem.getI32(sep, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
+			var sBase = s.add(Val.STR_DATA);
+			var sepBase = sep.add(Val.STR_DATA);
+			var c0 = Mem.getU8(sepBase, 0);
+			var maxI = n - sl;
+			while (i <= maxI) {
+				var hit = RegExpRt.RxMemChr.memchr(sBase.add(i), c0, ((maxI - i + 1) : I64));
+				if (hit.isNull()) break;
+				i = (hit.toI64() - sBase.toI64()).toInt();
+				if (sl == 1 || LibC.memcmp(sBase.add(i + 1), sepBase.add(1), ((sl - 1) : I64)) == 0) {
+					Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, i - start)));
+					i += sl;
+					start = i;
+				} else {
+					i++;
+				}
+			}
+			Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, n - start)));
+			return Val.ofArr(out);
+		}
+		var c0 = Heap.strCodeAt(sep, 0);
+		while (i <= n - sl) {
+			if (Heap.strCodeAt(s, i) == c0) {
+				var ok = true;
+				for (j in 1...sl) if (Heap.strCodeAt(s, i + j) != Heap.strCodeAt(sep, j)) { ok = false; break; }
+				if (ok) {
+					Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, i - start)));
+					i += sl;
+					start = i;
+					continue;
+				}
+			}
+			i++;
+		}
+		Heap.arrPush(out, Val.ofStr(Heap.strSlice(s, start, n - start)));
+		return Val.ofArr(out);
+	}
+
+	public static function strMatch1(self:I64, pat:I64):I64 {
+		var sp = Val.isStr(self) ? Val.asPtr(self) : toStrPtr(self);
+		if (hasExc) return Val.EXC();
+		return RegExpRt.strMatch(sp, pat);
+	}
+
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:
@@ -3421,9 +3487,10 @@ class Rt {
 				for (i in 0...m) if (Heap.strCodeAt(s, pos + i) != Heap.strCodeAt(sub, i)) return Val.FALSE();
 				return Val.TRUE();
 			case B_STR_SPLIT:
+				if (argc == 1) return strSplit1(self, Mem.getI64(args, 0));
 				var s = toStrPtr(self);
 				var n = Heap.strLen(s);
-				var out = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
+				var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, arrProto);
 				var lim = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0x7FFFFFFF;
 				if (lim < 0) lim = 0x7FFFFFFF;
 				if (lim == 0) return Val.ofArr(out);

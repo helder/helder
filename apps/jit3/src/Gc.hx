@@ -37,6 +37,8 @@ class Gc {
 	static var minorCount:Int = 0;
 	static var oldBytes:I64 = (0 : I64);
 	static var majorThreshold:I64 = (16 * 1024 * 1024 : I64);
+	static var adaptNurs:I64 = (8 * 1024 * 1024 : I64);
+	static var lowSurvStreak:Int = 0;
 	public static var minorTotal:Int = 0;
 	public static var majorTotal:Int = 0;
 	public static var markMs:Float = 0.0;
@@ -392,16 +394,18 @@ class Gc {
 				} else if (t == Val.T_ARR) {
 					var ak = Mem.getI32(p, Val.ARR_KIND);
 					if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull()) {
-						// Primitive-only array with no own props: mark proto inline, skip markBuf!
+						// Primitive-only array with no own props: mark proto inline if non-default, skip markBuf!
 						var pv = Mem.getI64(p, Val.ARR_PROTO);
-						var pt = Val.tagOf(pv);
-						if (pt >= Val.T_CELL && pt <= Val.T_STR) {
-							var pp = Val.asPtr(pv);
-							var ph = pp.add(-Val.GC_HDR);
-							var pm = Mem.getU8(ph, 5);
-							if ((pm & 1) == 0) {
-								Mem.setI8(ph, 5, pm | 1);
-								if (pt != Val.T_STR) pushGray(pp);
+						if (pv != Rt.arrProto) {
+							var pt = Val.tagOf(pv);
+							if (pt >= Val.T_CELL && pt <= Val.T_STR) {
+								var pp = Val.asPtr(pv);
+								var ph = pp.add(-Val.GC_HDR);
+								var pm = Mem.getU8(ph, 5);
+								if ((pm & 1) == 0) {
+									Mem.setI8(ph, 5, pm | 1);
+									if (pt != Val.T_STR) pushGray(pp);
+								}
 							}
 						}
 					} else {
@@ -649,22 +653,36 @@ class Gc {
 	}
 
 	static function drainMarkStackMajor() {
+		var objProto = Rt.objProto;
+		var arrProto = Rt.arrProto;
 		while (markTop > 0) {
 			markTop--;
 			var p = Mem.getPtr(markBuf, markTop * 8);
 			var hdr = p.add(-Val.GC_HDR);
 			var kind = Mem.getU8(hdr, 4);
 			if (kind == Val.GC_OBJ) {
-				markValMajor(Mem.getI64(p, Val.OBJ_PROTO));
+				var op = Mem.getI64(p, Val.OBJ_PROTO);
+				if (op != objProto) markValMajor(op);
 				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
 				if (sid != 0) {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
 					if (!sh.isNull()) {
 						var cnt = Mem.getI32(sh, Val.SH_COUNT);
 						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
-						var inl = cnt < inlN ? cnt : inlN;
-						for (i in 0...inl) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
-						if (cnt > inlN) {
+						if (cnt <= inlN) {
+							if (cnt == 2) {
+								markValMajor(Mem.getI64(p, Val.OBJ_INLINE));
+								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 8));
+							} else if (cnt == 4) {
+								markValMajor(Mem.getI64(p, Val.OBJ_INLINE));
+								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 8));
+								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 16));
+								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 24));
+							} else {
+								for (i in 0...cnt) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+							}
+						} else {
+							for (i in 0...inlN) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
 							var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 							if (!ov.isNull()) {
 								var ovn = cnt - inlN;
@@ -683,8 +701,10 @@ class Gc {
 					}
 				}
 			} else if (kind == Val.GC_ARR) {
-				markValMajor(Mem.getI64(p, Val.ARR_PROTO));
-				markPtrMajor(Mem.getPtr(p, Val.ARR_PROPS));
+				var ap = Mem.getI64(p, Val.ARR_PROTO);
+				if (ap != arrProto) markValMajor(ap);
+				var pr = Mem.getPtr(p, Val.ARR_PROPS);
+				if (!pr.isNull()) markPtrMajor(pr);
 				var ak = Mem.getI32(p, Val.ARR_KIND);
 				if (ak == Val.ELEM_VAL || ak == Val.ELEM_HOLEY) {
 					var len = Mem.getI32(p, Val.ARR_LEN);
@@ -1004,7 +1024,18 @@ class Gc {
 			oldBytes += promoted;
 			minorCount++;
 			Heap.liveBytes = oldBytes;
+			if (promoted <= (Heap.gcThreshold >>> 4)) {
+				lowSurvStreak++;
+				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < (24 * 1024 * 1024 : I64)) {
+					adaptNurs += (4 * 1024 * 1024 : I64);
+					lowSurvStreak = 0;
+				}
+			} else if (promoted > (Heap.gcThreshold >>> 3)) {
+				lowSurvStreak = 0;
+				if (adaptNurs > minNurs) adaptNurs -= (2 * 1024 * 1024 : I64);
+			}
 			var nurs = oldBytes >>> 1;
+			if (nurs < adaptNurs) nurs = adaptNurs;
 			Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
 		} else {
 			oldBytes = liveBytes;
@@ -1017,6 +1048,7 @@ class Gc {
 			var minMajor = (16 * 1024 * 1024 : I64);
 			majorThreshold = nextMajor > minMajor ? nextMajor : minMajor;
 			var nurs = liveBytes >>> 1;
+			if (nurs < adaptNurs) nurs = adaptNurs;
 			Heap.gcThreshold = nurs < minNurs ? minNurs : (nurs > maxNurs ? maxNurs : nurs);
 			var extThresh = liveExt * (2 : I64);
 			var minExtThresh = (8 * 1024 * 1024 : I64);
