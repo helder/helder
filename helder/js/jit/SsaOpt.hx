@@ -708,10 +708,11 @@ class SsaOpt {
 
 	static function findLoops(fn:SsaFunc, idom:Array<Int>):Array<SsaLoop> {
 		var hdrBack:Map<Int, Array<Int>> = new Map();
+		var dt = new SsaDomTree(fn, idom);
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (s in b.succs) {
-				if (fn.blocks[s].rpoIdx >= 0 && dominates(idom, s, bid)) {
+				if (fn.blocks[s].rpoIdx >= 0 && dt.dominates(s, bid)) {
 					var arr = hdrBack.get(s);
 					if (arr == null) { arr = []; hdrBack.set(s, arr); }
 					arr.push(bid);
@@ -2491,6 +2492,48 @@ class SsaOpt {
 			case _:           SsaCmp.GTE;
 		};
 	}
+}
+
+// The dominator tree given by `idom` as DFS intervals: dominates(a, b) as SsaOpt.dominates gives
+// it, in constant time. Blocks outside the tree (unreachable) dominate and are dominated by none but
+// themselves.
+@:hxmc.unsafe(gc)
+class SsaDomTree {
+	var pre:Array<Int>;
+	var post:Array<Int>;
+
+	public function new(fn:SsaFunc, idom:Array<Int>) {
+		var nb = fn.blocks.length;
+		pre = [for (_ in 0...nb) -1];
+		post = [for (_ in 0...nb) -1];
+		var first = [for (_ in 0...nb) -1];
+		var next = [for (_ in 0...nb) -1];
+		var i = fn.rpo.length - 1;
+		while (i >= 0) {
+			var b = fn.rpo[i];
+			var d = idom[b];
+			if (b != 0 && d >= 0 && d != b) { next[b] = first[d]; first[d] = b; }
+			i--;
+		}
+		var t = 0;
+		var stk = [0];
+		pre[0] = t++;
+		while (stk.length > 0) {
+			var x = stk[stk.length - 1];
+			var c = first[x];
+			if (c >= 0) {
+				first[x] = next[c];
+				pre[c] = t++;
+				stk.push(c);
+			} else {
+				post[x] = t++;
+				stk.pop();
+			}
+		}
+	}
+
+	public inline function dominates(a:Int, b:Int):Bool
+		return a == b || (pre[a] >= 0 && pre[b] >= 0 && pre[a] <= pre[b] && post[b] <= post[a]);
 }
 
 @:hxmc.unsafe(gc)
