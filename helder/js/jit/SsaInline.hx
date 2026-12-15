@@ -1,8 +1,11 @@
-import Ir;
-import SsaIr;
-import SsaOpt;
-import SsaSra;
-import Val;
+package helder.js.jit;
+
+import helder.js.Ir;
+import helder.js.Rt;
+import helder.js.Val;
+import helder.js.jit.SsaIr;
+import helder.js.jit.SsaOpt;
+import helder.js.jit.SsaSra;
 import hxmc.I64;
 import hxmc.unsafe.Mem;
 

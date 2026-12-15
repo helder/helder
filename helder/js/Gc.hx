@@ -1,7 +1,12 @@
-import Ir;
-import Rt;
-import Val;
-import Vm;
+package helder.js;
+
+import helder.js.Ir;
+import helder.js.Val;
+import helder.js.jit.JitA64;
+#if !helder_jit_arm64
+import helder.js.jit.JitX64;
+#end
+import helder.js.jit.SsaIr;
 import helder.js.eval.jit.JitMem;
 import hxmc.I64;
 import hxmc.unsafe.Callback;

@@ -1,3 +1,6 @@
+package helder.js;
+
+import helder.js.jit.JitA64;
 import hxmc.I64;
 import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;

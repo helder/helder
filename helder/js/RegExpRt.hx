@@ -1,7 +1,8 @@
-import Ir;
-import RegexJit;
-import Rt;
-import Val;
+package helder.js;
+
+import helder.js.Ir;
+import helder.js.Val;
+import helder.js.jit.RegexJit;
 import helder.js.Regex.Compiled;
 import helder.js.RegexParser;
 import helder.js.RegexParser.RegexSyntax;

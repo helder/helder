@@ -1,5 +1,7 @@
-import Val;
-import Vm.JitCallNative;
+package helder.js.jit;
+
+import helder.js.Val;
+import helder.js.Vm.JitCallNative;
 import haxe.ds.Vector;
 import helder.js.RegexMatcher;
 import helder.js.eval.jit.JitMem;
@@ -16,6 +18,7 @@ import hxmc.unsafe.Ptr;
 // bytecode dispatch overhead, zero bounds checks, and 256-byte Latin-1 LUTs.
 // Signature: rxMatch(strBytes:Ptr, len:Int, startK:Int, caps:Ptr) -> I64 (1=match, 0=fail, -1=bailout)
 @:hxmc.unsafe(gc)
+@:access(helder.js.RegexMatcher)
 class RegexJit {
 	static inline var MAX_BT = 4096;
 	static inline var BT_FRAME = 32; // [0]=resumeAddr(8), [8]=k(4), [12]=limit(4), [16]=logTop(4), [20]=kind(4), [24]=extra(8)

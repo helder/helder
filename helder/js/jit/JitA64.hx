@@ -1,12 +1,15 @@
-import Gc;
-import Ir;
-import Rt;
+package helder.js.jit;
+
+import helder.js.Gc;
+import helder.js.Ir;
+import helder.js.RegExpRt;
+import helder.js.Rt;
+import helder.js.Val;
+import helder.js.Vm;
 #if !helder_jit_x64
-import SsaA64;
+import helder.js.jit.SsaA64;
 #end
-import SsaIr;
-import Val;
-import Vm;
+import helder.js.jit.SsaIr;
 import helder.js.eval.jit.JitMem;
 import hxmc.I64;
 import hxmc.a64.Asm;

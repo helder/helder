@@ -1,6 +1,9 @@
-import SsaIr;
-import SsaOpt;
-import Val;
+package helder.js.jit;
+
+import helder.js.Ir;
+import helder.js.Val;
+import helder.js.jit.SsaIr;
+import helder.js.jit.SsaOpt;
 import hxmc.I64;
 
 // Tier-2 SSA CFG-Wide Escape Analysis & Scalar Replacement of Aggregates (Slice 4):

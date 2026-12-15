@@ -1,5 +1,7 @@
-import Ir;
-import Val;
+package helder.js;
+
+import helder.js.Ir;
+import helder.js.Val;
 import hxmc.I64;
 import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;

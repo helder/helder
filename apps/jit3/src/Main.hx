@@ -1,13 +1,13 @@
-import Gc;
-import Ir;
-import JitA64;
+import helder.js.Gc;
+import helder.js.Ir;
+import helder.js.Rt;
+import helder.js.Val;
+import helder.js.Vm;
+import helder.js.jit.JitA64;
 #if !helder_jit_arm64
-import JitX64;
+import helder.js.jit.JitX64;
 #end
-import Rt;
-import SsaIr;
-import Val;
-import Vm;
+import helder.js.jit.SsaIr;
 import helder.js.eval.Parser;
 import helder.js.eval.Resolve;
 import helder.js.eval.jit.JitMem;
@@ -25,20 +25,20 @@ class Main {
 			if (a == "--stats") stats = true;
 			else if (a == "--no-jit") noJit = true;
 			else if (a == "--trace-jit") JitA64.trace = true;
-			else if (a == "--trace-ssa") SsaIr.SsaBuilder.trace = true;
-			else if (a == "--no-ssa") SsaIr.SsaBuilder.enabled = false;
-			else if (a == "--ssa-all") SsaIr.SsaBuilder.forceAll = true;
+			else if (a == "--trace-ssa") SsaBuilder.trace = true;
+			else if (a == "--no-ssa") SsaBuilder.enabled = false;
+			else if (a == "--ssa-all") SsaBuilder.forceAll = true;
 			else if (a == "--profile") JitA64.profile = true;
-			else if (a == "--trace-deopt") SsaIr.SsaBuilder.traceDeopt = true;
-			else if (a == "--jit-map") SsaIr.SsaBuilder.jitMap = true;
-			else if (a == "--print-opt-code") SsaIr.SsaBuilder.printCode = true;
+			else if (a == "--trace-deopt") SsaBuilder.traceDeopt = true;
+			else if (a == "--jit-map") SsaBuilder.jitMap = true;
+			else if (a == "--print-opt-code") SsaBuilder.printCode = true;
 			else if (StringTools.startsWith(a, "--print-opt-code=")) {
-				SsaIr.SsaBuilder.printCode = true;
-				SsaIr.SsaBuilder.codeFilter = a.substr("--print-opt-code=".length);
-			} else if (a == "--dump-ssa") SsaIr.SsaBuilder.dumpSsa = true;
+				SsaBuilder.printCode = true;
+				SsaBuilder.codeFilter = a.substr("--print-opt-code=".length);
+			} else if (a == "--dump-ssa") SsaBuilder.dumpSsa = true;
 			else if (StringTools.startsWith(a, "--dump-ssa=")) {
-				SsaIr.SsaBuilder.dumpSsa = true;
-				SsaIr.SsaBuilder.ssaFilter = a.substr("--dump-ssa=".length);
+				SsaBuilder.dumpSsa = true;
+				SsaBuilder.ssaFilter = a.substr("--dump-ssa=".length);
 			} else if (StringTools.startsWith(a, "--")) {}
 			else file = a;
 		}

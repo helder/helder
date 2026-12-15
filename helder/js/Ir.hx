@@ -1,4 +1,7 @@
-import Val;
+package helder.js;
+
+import helder.js.Val;
+import helder.js.jit.JitA64;
 import helder.js.eval.Def.Code;
 import helder.js.eval.Def.ClosureVar;
 import helder.js.eval.Def.GlobalDecl;
