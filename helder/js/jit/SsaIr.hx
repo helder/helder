@@ -624,7 +624,7 @@ class SsaBuilder {
 				var ra = (w0 >>> 8) & 0xFFF;
 				var rb = (w0 >>> 20) & 0xFFF;
 				var c = Mem.getI32(ins, pc * 8 + 4);
-				opRW(op, ra, rb, c, p.thisReg, rBuf, wBuf);
+				opRW(op, ra, rb, c, p.thisReg, p.argCount, rBuf, wBuf);
 				var succ1 = -1, succ2 = -1;
 				if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
 				} else if (op == IrOp.JMP) succ1 = c
