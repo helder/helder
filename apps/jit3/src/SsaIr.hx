@@ -2419,6 +2419,19 @@ class SsaBuilder {
 					var allNum = true;
 					var sawF64 = false;
 					var hasNonSelf = false;
+					var allBool = true, sawBoxBool = false;
+					for (aid in phi.args) {
+						if (aid == phi.id) continue;
+						var src = fn.insts[aid];
+						if (src.op == SsaOp.BOX_BOOL) sawBoxBool = true
+						else if (src.op != SsaOp.CONST_VAL || (src.imm64 != Val.TRUE() && src.imm64 != Val.FALSE())) { allBool = false; break; }
+					}
+					if (allBool && sawBoxBool) {
+						promoteBoolPhi(fn, b, phi);
+						promoted = true;
+						changed = true;
+						continue;
+					}
 					for (aid in phi.args) {
 						if (aid == phi.id) continue;
 						hasNonSelf = true;
@@ -2484,6 +2497,33 @@ class SsaBuilder {
 				}
 			}
 		}
+	}
+
+	// VAL phi of BOX_BOOL / true / false inputs -> BOX_BOOL(BOOL phi), so TRUTHY of it folds
+	static function promoteBoolPhi(fn:SsaFunc, b:SsaBlock, phi:SsaInst) {
+		var uphi = new SsaInst(fn.insts.length, SsaOp.PHI, SsaRep.BOOL, b.id);
+		fn.insts.push(uphi);
+		uphi.args = [];
+		for (pi in 0...phi.args.length) {
+			var aid = phi.args[pi];
+			if (aid == phi.id) { uphi.args.push(uphi.id); continue; }
+			var src = fn.insts[aid];
+			if (src.op == SsaOp.BOX_BOOL) { uphi.args.push(src.a); continue; }
+			var predBlk = (b.id == 0 && b.preds.length + 1 == phi.args.length)
+				? (pi == 0 ? b : fn.blocks[b.preds[pi - 1]])
+				: fn.blocks[b.preds[pi]];
+			var c = new SsaInst(fn.insts.length, SsaOp.CONST_I32, SsaRep.BOOL, predBlk.id);
+			fn.insts.push(c);
+			c.imm = src.imm64 == Val.TRUE() ? 1 : 0;
+			predBlk.insts.push(c);
+			uphi.args.push(c.id);
+		}
+		b.phis.push(uphi);
+		phi.op = SsaOp.BOX_BOOL;
+		phi.rep = SsaRep.VAL;
+		phi.a = uphi.id;
+		phi.args = null;
+		b.insts.unshift(phi);
 	}
 
 	static function unwrapDeoptVal(fn:SsaFunc, id:Int):Int {
