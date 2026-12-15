@@ -1,5 +1,6 @@
 import SsaIr;
 import hxmc.I64;
+import hxmc.unsafe.Mem;
 
 // Tier-2 SSA Optimization Pipeline (Slice 2):
 //   1. Exact Dominator Tree (Cooper-Harvey-Kennedy over RPO)
@@ -528,6 +529,20 @@ class SsaOpt {
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
+							case SsaOp.GET_PROP_POLY:
+								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & (KILL_SHAPE | KILL_ANY_SLOT)) == 0;
+								if (eligible) {
+									var ip = ins.icProto != null ? ins.icProto : fn.p;
+									var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
+									var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+									if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
+									for (w in 0...cnt) {
+										var wsl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
+										if (wsl >= 0 && L.writtenSlots.exists(wsl)) { eligible = false; break; }
+									}
+								}
+								needsGuardDeopt = true;
+
 							case SsaOp.GUARD_EPOCH:
 								eligible = (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
@@ -799,6 +814,51 @@ class SsaOpt {
 							continue;
 						}
 						pushObjGuard(gk, ins.id, ins.sids);
+					case SsaOp.GET_PROP_POLY:
+						var gk = shapeEp + ":" + ins.a;
+						var domList = objGuards.get(gk);
+						var folded = false;
+						if (domList != null) {
+							var ip = ins.icProto != null ? ins.icProto : fn.p;
+							var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
+							var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+							if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
+							for (g in domList) {
+								if (g.sids.length == 1) {
+									var ksid = g.sids[0];
+									for (w in 0...cnt) {
+										var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+										if (Mem.getI32(ic, off) == ksid) {
+											var wsl = Mem.getI32(ic, off + 4);
+											if (wsl >= 0) {
+												ins.op = SsaOp.LOAD_SLOT;
+												ins.a = g.id;
+												ins.imm = wsl;
+												ins.deoptId = -1;
+												op = SsaOp.LOAD_SLOT;
+												key = "ls:" + getSlotEp(wsl, baseSlotEp) + ":" + g.id + ":" + wsl;
+												folded = true;
+											} else {
+												var pv = Mem.getI64(ic, off + 8);
+												ins.op = SsaOp.CONST_VAL;
+												ins.a = -1;
+												ins.imm64 = pv;
+												ins.deoptId = -1;
+												op = SsaOp.CONST_VAL;
+												key = "cv:" + pv.toInt() + ":" + (pv >>> 32).toInt();
+												folded = true;
+											}
+											break;
+										}
+									}
+									if (folded) break;
+								}
+							}
+						}
+						if (!folded) {
+							var pid = ins.icProto != null ? ins.icProto.id : -1;
+							key = "gpp:" + shapeEp + ":" + baseSlotEp + ":" + ins.a + ":" + ins.imm + ":" + pid;
+						}
 					case SsaOp.GUARD_FN_PID:
 						key = "gf:" + shapeEp + ":" + ins.a + ":" + ins.imm;
 						noResultGuard = true;

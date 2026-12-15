@@ -145,6 +145,7 @@ class SsaOp {
 	public static inline var MOD_F64             = 112; // a = F64, b = F64 -> F64 (leaf H_MOD_F64)
 	public static inline var STR_ADD3            = 113; // a = VAL, b = VAL, c = VAL -> VAL (H_STR_ADD3)
 	public static inline var GUARD_OBJ_SHAPES    = 114; // a = VAL, sids = sorted shapeIds -> PTR(Obj*) (deoptId)
+	public static inline var GET_PROP_POLY       = 115; // a = obj(VAL), imm = icIdx, icProto, deoptId -> VAL (non-call!)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -161,7 +162,7 @@ class SsaOp {
 
 	public static inline function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
-			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GUARD_ARR
+			|| op == STORE_GLOB || op == STORE_UPVAL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
@@ -1417,6 +1418,22 @@ class SsaBuilder {
 									cv.imm64 = firstVal;
 									cur[ra] = cv.id;
 								}
+							} else if (allPosSid) {
+								var hasProtoWay = false;
+								for (k in 0...cnt) {
+									var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+									if (Mem.getI32(ic, off + 4) == -1) {
+										hasProtoWay = true;
+										Gc.jitPinnedVals.push(Mem.getI64(ic, off + 8));
+									}
+								}
+								if (hasProtoWay) {
+									var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+									ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								}
+								var gp = fn.addInst(b, SsaOp.GET_PROP_POLY, SsaRep.VAL);
+								gp.a = objV; gp.imm = c; gp.icProto = p; gp.deoptId = deoptAt(pc);
+								cur[ra] = gp.id;
 							} else if (nameKey == Rt.sLength) {
 								var gl = fn.addInst(b, SsaOp.GET_LEN_IC, SsaRep.VAL);
 								gl.a = objV;

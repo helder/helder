@@ -1318,6 +1318,43 @@ class SsaX64 {
 				a.store(8, new M(Asm.RCX, ins.imm * 8), rv);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
+			case SsaOp.GET_PROP_POLY:
+				var ip = ins.icProto != null ? ins.icProto : p;
+				var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
+				getGprIn(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				var done = a.newLabel();
+				checkTag(Asm.RAX, 4); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RAX, Asm.RAX);
+				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+				var last = cnt - 1;
+				for (w in 0...cnt) {
+					var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+					var sid = Mem.getI32(ic, off);
+					var sl = Mem.getI32(ic, off + 4);
+					var nextW = w < last ? a.newLabel() : deopt;
+					a.aluRI(Asm.CMP, 4, Asm.RCX, sid);
+					a.jcc(CC.NE, nextW);
+					if (sl >= 0) {
+						if (sl < Val.OBJ_INLINE_N) {
+							a.load(8, Asm.RDX, new M(Asm.RAX, Val.OBJ_INLINE + sl * 8));
+						} else {
+							a.load(8, Asm.R11, new M(Asm.RAX, Val.OBJ_OVERFLOW));
+							a.load(8, Asm.RDX, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+						}
+					} else {
+						movI64(Asm.RDX, Mem.getI64(ic, off + 8));
+					}
+					if (w < last) {
+						a.jmp(done);
+						a.bind(nextW);
+					}
+				}
+				a.bind(done);
+				putGpr(ins.id, Asm.RDX);
+
 			case SsaOp.GET_PROP_IC:
 				var ip = ins.icProto != null ? ins.icProto : p;
 				var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);

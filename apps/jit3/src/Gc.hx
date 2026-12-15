@@ -663,36 +663,36 @@ class Gc {
 			if (kind == Val.GC_OBJ) {
 				var op = Mem.getI64(p, Val.OBJ_PROTO);
 				if (op != objProto) markValMajor(op);
-				var sid = Mem.getI32(p, Val.OBJ_SHAPE_ID);
+				var sc = Mem.getI64(p, Val.OBJ_SHAPE_ID);
+				var sid = sc.toInt();
 				if (sid != 0) {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
-					if (!sh.isNull()) {
-						var cnt = Mem.getI32(sh, Val.SH_COUNT);
-						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
-						if (cnt <= inlN) {
-							if (cnt == 2) {
-								markValMajor(Mem.getI64(p, Val.OBJ_INLINE));
-								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 8));
-							} else if (cnt == 4) {
-								markValMajor(Mem.getI64(p, Val.OBJ_INLINE));
-								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 8));
-								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 16));
-								markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 24));
-							} else {
-								for (i in 0...cnt) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
-							}
+					var cnt = Mem.getI32(sh, Val.SH_COUNT);
+					var cap = (sc >>> 32).toInt();
+					if (cap == 0) {
+						if (cnt == 2) {
+							markValMajor(Mem.getI64(p, Val.OBJ_INLINE));
+							markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 8));
+						} else if (cnt == 4) {
+							markValMajor(Mem.getI64(p, Val.OBJ_INLINE));
+							markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 8));
+							markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 16));
+							markValMajor(Mem.getI64(p, Val.OBJ_INLINE + 24));
 						} else {
-							for (i in 0...inlN) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
-							var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
-							if (!ov.isNull()) {
-								var ovn = cnt - inlN;
-								for (i in 0...ovn) markValMajor(Mem.getI64(ov, i * 8));
-							}
+							for (i in 0...cnt) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+						}
+					} else {
+						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						for (i in 0...inlN) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
+						var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
+						if (!ov.isNull()) {
+							var ovn = cnt - inlN;
+							for (i in 0...ovn) markValMajor(Mem.getI64(ov, i * 8));
 						}
 					}
 				} else {
 					markPtrMajor(Mem.getPtr(p, Val.OBJ_SHAPE));
-					var cap = Mem.getI32(p, Val.OBJ_CAP);
+					var cap = (sc >>> 32).toInt();
 					if ((cap & 0x40000000) == 0 && cap > 0) {
 						var el = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 						if (!el.isNull()) {
@@ -827,9 +827,10 @@ class Gc {
 					var cur = slab.base;
 					var end = slab.used;
 					while (Mem.ult(cur.toI64(), end.toI64())) {
-						var sz = Mem.getI32(cur, 0);
+						var h = Mem.getI64(cur, 0);
+						var sz = h.toInt();
 						if (sz <= 0) break;
-						var kind = Mem.getU8(cur, 4);
+						var kind = ((h >>> 32).toInt()) & 0xFF;
 						if (kind == Val.GC_OBJ) {
 							if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
 								finalizeDeadObject(cur, kind);
@@ -896,10 +897,12 @@ class Gc {
 			}
 
 			while (Mem.ult(cur.toI64(), end.toI64())) {
-				var sz = Mem.getI32(cur, 0);
+				var h = Mem.getI64(cur, 0);
+				var sz = h.toInt();
 				if (sz <= 0) break;
-				var kind = Mem.getU8(cur, 4);
-				var mark = Mem.getU8(cur, 5);
+				var hi = (h >>> 32).toInt();
+				var kind = hi & 0xFF;
+				var mark = (hi >>> 8) & 0xFF;
 				var isAlive = kind != Val.GC_FREE && (minor ? (mark != 0) : ((mark & 1) != 0));
 				if (isAlive) {
 					// Live object: close any pending free run

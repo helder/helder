@@ -1404,6 +1404,46 @@ class SsaA64 {
 				str64(rv, R_GLOB, ins.imm * 8);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
+			case SsaOp.GET_PROP_POLY:
+				var ip = ins.icProto != null ? ins.icProto : p;
+				var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
+				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+				if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
+				var s = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				var done = a.newLabel();
+				checkTag(s, 4); // T_OBJ (-4)
+				a.bcond(Asm.NE, deopt);
+				a.logicI(0, true, 16, s, -1, 0xFFFF); // x16 = Obj*
+				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+				var last = cnt - 1;
+				for (w in 0...cnt) {
+					var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+					var sid = Mem.getI32(ic, off);
+					var sl = Mem.getI32(ic, off + 4);
+					var nextW = w < last ? a.newLabel() : deopt;
+					if (sid < 4096) a.cmpI(false, 17, sid);
+					else { a.movI(false, 4, sid, 0); a.cmpR(false, 17, 4); }
+					a.bcond(Asm.NE, nextW);
+					if (sl >= 0) {
+						if (sl < Val.OBJ_INLINE_N) {
+							ldr64(d, 16, Val.OBJ_INLINE + sl * 8);
+						} else {
+							ldr64(4, 16, Val.OBJ_OVERFLOW);
+							ldr64(d, 4, (sl - Val.OBJ_INLINE_N) * 8);
+						}
+					} else {
+						movI64(d, Mem.getI64(ic, off + 8));
+					}
+					if (w < last) {
+						a.bLabel(done);
+						a.bind(nextW);
+					}
+				}
+				a.bind(done);
+				putGpr(ins.id, d);
+
 			case SsaOp.GET_PROP_IC:
 				var ip = ins.icProto != null ? ins.icProto : p;
 				var ic = ip.propIcs.add(ins.imm * Val.PIC_SIZE);
