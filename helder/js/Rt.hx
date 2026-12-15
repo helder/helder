@@ -426,13 +426,13 @@ class Rt {
 		if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 	}
 
-	static inline function getObjFlags(o:Ptr):Int {
+	public static inline function getObjFlags(o:Ptr):Int {
 		if ((Mem.getU16(o, -2) & 1) == 0) return 0;
 		var f = objFlagsMap.get(Std.string(o.toI64()));
 		return f == null ? 0 : f;
 	}
 
-	static function setObjFlags(o:Ptr, flags:Int) {
+	public static function setObjFlags(o:Ptr, flags:Int) {
 		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
 		Heap.markSlabHasExt(o);
 		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
@@ -724,6 +724,7 @@ class Rt {
 		}
 		RegExpRt.traceRoots(markVal, markPtr);
 		PromiseRt.traceRoots(markVal, markPtr);
+		ProxyRt.traceRoots(markVal, markPtr);
 		if (hasExc) markVal(excVal);
 		markPtr(sLength); markPtr(sPrototype); markPtr(sConstructor);
 		markPtr(sMessage); markPtr(sName); markPtr(sValue); markPtr(sDone);
@@ -1222,6 +1223,7 @@ class Rt {
 
 		RegExpRt.init();
 		PromiseRt.init();
+		ProxyRt.init();
 		evalFnVal = makeNativeFn(B_EVAL, 1);
 		Ir.setGlobal("eval", evalFnVal);
 	}
@@ -1334,6 +1336,7 @@ class Rt {
 	}
 
 	public static function getPrototypeOf(a:I64):I64 {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(a)) return ProxyRt.trapGetProto(a);
 		if (Val.isObj(a)) return Mem.getI64(Val.asPtr(a), Val.OBJ_PROTO);
 		if (Val.isArr(a)) return Mem.getI64(Val.asPtr(a), Val.ARR_PROTO);
 		if (Val.isFn(a)) {
@@ -1363,6 +1366,7 @@ class Rt {
 	}
 
 	public static function setPrototypeOf(objVal:I64, protoVal:I64, throwOnInvalid:Bool):I64 {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(objVal)) return ProxyRt.trapSetProto(objVal, protoVal);
 		if (objVal == Val.UNDEF() || objVal == Val.NULL()) {
 			return throwError("TypeError", "Object.setPrototypeOf called on null or undefined");
 		}
@@ -1417,7 +1421,8 @@ class Rt {
 		return getPropWithRecv(v, v, key);
 	}
 
-	static function getPropWithRecv(v:I64, recv:I64, key:Ptr):I64 {
+	public static function getPropWithRecv(v:I64, recv:I64, key:Ptr):I64 {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(v)) return ProxyRt.trapGet(v, key, recv);
 		var t = Val.tagOf(v);
 		if (t == Val.T_OBJ) {
 			var cur = Val.asPtr(v);
@@ -1511,6 +1516,7 @@ class Rt {
 	}
 
 	public static function setProp(v:I64, key:Ptr, val:I64):I64 {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(v)) return ProxyRt.trapSet(v, key, val, v);
 		if (key == sProto && (Val.isObj(v) || Val.isArr(v) || Val.isFn(v))) {
 			var hasOwnP = Val.isObj(v) && objGetOwn(Val.asPtr(v), key) != Val.HOLE();
 			if (!hasOwnP && inheritsObjProto(v)) {
@@ -2055,6 +2061,10 @@ class Rt {
 		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ);
 		// Fast path for objects (dict mode + shaped keyed-object ElemIC!)
 		if (Val.isObj(obj)) {
+			if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(obj)) {
+				var kp = toPropKey(key);
+				return hasExc ? Val.EXC() : ProxyRt.trapGet(obj, kp, obj);
+			}
 			var o = Val.asPtr(obj);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 			if (sid == 0) {
@@ -2152,6 +2162,10 @@ class Rt {
 		}
 		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ);
 		if (Val.isObj(obj)) {
+			if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(obj)) {
+				var kp = toPropKey(key);
+				return hasExc ? Val.EXC() : ProxyRt.trapSet(obj, kp, val, obj);
+			}
 			var o = Val.asPtr(obj);
 			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 			if (Val.isInt(key) && !Heap.isProtoObj(o)) {
@@ -2211,6 +2225,7 @@ class Rt {
 	}
 
 	public static function delElem(obj:I64, key:I64):I64 {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(obj)) return ProxyRt.trapDelete(obj, key);
 		if (Val.isObj(obj)) {
 			var o = Val.asPtr(obj);
 			var ks = Val.isSym(key) ? Val.asPtr(key) : toStrPtr(key);
@@ -2611,6 +2626,7 @@ class Rt {
 	}
 
 	public static function inOp(key:I64, obj:I64):Bool {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(obj)) return ProxyRt.trapHas(obj, key);
 		if (Val.isArr(obj)) {
 			var a = Val.asPtr(obj);
 			if (Val.isInt(key)) {
@@ -2999,6 +3015,7 @@ class Rt {
 	}
 
 	public static function getOwnKeysArr(v:I64, includeNonEnum:Bool = false):Ptr {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(v)) return ProxyRt.trapOwnKeys(v);
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
@@ -3876,6 +3893,7 @@ class Rt {
 
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
+		if (bid >= 231 && bid <= 250) return ProxyRt.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:
 				var out = new StringBuf();

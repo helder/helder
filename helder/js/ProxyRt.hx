@@ -1,0 +1,479 @@
+package helder.js;
+
+import helder.js.Val;
+import hxmc.I64;
+import hxmc.unsafe.LibC;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
+
+// ES6 Proxy and Reflect runtime (zero overhead when no Proxy exists).
+@:hxmc.unsafe(gc)
+class ProxyRt {
+	public static var hasAnyProxy:Bool = false;
+	public static var symProxyState:Ptr = Ptr.nil();
+
+	static var sGet:Ptr = Ptr.nil();
+	static var sSet:Ptr = Ptr.nil();
+	static var sHas:Ptr = Ptr.nil();
+	static var sDelProp:Ptr = Ptr.nil();
+	static var sOwnKeys:Ptr = Ptr.nil();
+	static var sGetProto:Ptr = Ptr.nil();
+	static var sSetProto:Ptr = Ptr.nil();
+	static var sDefProp:Ptr = Ptr.nil();
+	static var sGetDesc:Ptr = Ptr.nil();
+	static var sApply:Ptr = Ptr.nil();
+	static var sConstruct:Ptr = Ptr.nil();
+	static var sIsExt:Ptr = Ptr.nil();
+	static var sPrevExt:Ptr = Ptr.nil();
+
+	public static inline var B_PROXY_CTOR     = 231;
+	public static inline var B_PROXY_REVOC    = 232;
+	public static inline var B_PROXY_REVOKE   = 233;
+	public static inline var B_PROXY_CALL     = 234;
+	public static inline var B_REF_GET        = 235;
+	public static inline var B_REF_SET        = 236;
+	public static inline var B_REF_HAS        = 237;
+	public static inline var B_REF_DEL        = 238;
+	public static inline var B_REF_OWNKEYS    = 239;
+	public static inline var B_REF_GETPROTO   = 240;
+	public static inline var B_REF_SETPROTO   = 241;
+	public static inline var B_REF_DEFPROP    = 242;
+	public static inline var B_REF_GETDESC    = 243;
+	public static inline var B_REF_ISEXT      = 244;
+	public static inline var B_REF_PREVEXT    = 245;
+	public static inline var B_REF_APPLY      = 246;
+	public static inline var B_REF_CONSTRUCT  = 247;
+
+	public static function init() {
+		hasAnyProxy = false;
+		symProxyState = Heap.newSym(Heap.internHx("#proxy"), Ptr.nil());
+		sGet       = Heap.internHx("get");
+		sSet       = Heap.internHx("set");
+		sHas       = Heap.internHx("has");
+		sDelProp   = Heap.internHx("deleteProperty");
+		sOwnKeys   = Heap.internHx("ownKeys");
+		sGetProto  = Heap.internHx("getPrototypeOf");
+		sSetProto  = Heap.internHx("setPrototypeOf");
+		sDefProp   = Heap.internHx("defineProperty");
+		sGetDesc   = Heap.internHx("getOwnPropertyDescriptor");
+		sApply     = Heap.internHx("apply");
+		sConstruct = Heap.internHx("construct");
+		sIsExt     = Heap.internHx("isExtensible");
+		sPrevExt   = Heap.internHx("preventExtensions");
+
+		// Global Proxy
+		var pCtor = Rt.makeNativeFn(B_PROXY_CTOR, 2);
+		Rt.fnSetProp(Val.asPtr(pCtor), Heap.internHx("revocable"), Rt.makeNativeFn(B_PROXY_REVOC, 2));
+		Ir.setGlobal("Proxy", pCtor);
+
+		// Global Reflect
+		var refl = Heap.newObj(Rt.objProto);
+		inline function defR(name:String, bid:Int, arity:Int) {
+			var k = Heap.internHx(name);
+			Rt.objSetOwn(refl, k, Rt.makeNativeFn(bid, arity));
+			Rt.markNonEnum(Val.ofObj(refl), k);
+		}
+		defR("get", B_REF_GET, 2);
+		defR("set", B_REF_SET, 3);
+		defR("has", B_REF_HAS, 2);
+		defR("deleteProperty", B_REF_DEL, 2);
+		defR("ownKeys", B_REF_OWNKEYS, 1);
+		defR("getPrototypeOf", B_REF_GETPROTO, 1);
+		defR("setPrototypeOf", B_REF_SETPROTO, 2);
+		defR("defineProperty", B_REF_DEFPROP, 3);
+		defR("getOwnPropertyDescriptor", B_REF_GETDESC, 2);
+		defR("isExtensible", B_REF_ISEXT, 1);
+		defR("preventExtensions", B_REF_PREVEXT, 1);
+		defR("apply", B_REF_APPLY, 3);
+		defR("construct", B_REF_CONSTRUCT, 2);
+		Rt.objSetOwn(refl, Rt.symToStringTag, Val.ofStr(Heap.internHx("Reflect")));
+		Ir.setGlobal("Reflect", Val.ofObj(refl));
+	}
+
+	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		markPtr(symProxyState);
+		markPtr(sGet); markPtr(sSet); markPtr(sHas); markPtr(sDelProp);
+		markPtr(sOwnKeys); markPtr(sGetProto); markPtr(sSetProto);
+		markPtr(sDefProp); markPtr(sGetDesc); markPtr(sApply);
+		markPtr(sConstruct); markPtr(sIsExt); markPtr(sPrevExt);
+	}
+
+	public static inline function isProxy(v:I64):Bool {
+		if (!hasAnyProxy) return false;
+		return getState(v) != Ptr.nil();
+	}
+
+	public static function getState(v:I64):Ptr {
+		if (!hasAnyProxy) return Ptr.nil();
+		if (Val.isObj(v)) {
+			var o = Val.asPtr(v);
+			if ((Mem.getU16(o, -2) & 1) == 0) return Ptr.nil();
+			var st = Rt.objGetOwn(o, symProxyState);
+			return Val.isArr(st) ? Val.asPtr(st) : Ptr.nil();
+		}
+		if (Val.isFn(v)) {
+			var f = Val.asPtr(v);
+			if (Mem.getI32(f, Val.FN_PROTO_ID) == -(B_PROXY_CALL + 1)) {
+				var st = Mem.getI64(f, Val.FN_HOME);
+				return Val.isArr(st) ? Val.asPtr(st) : Ptr.nil();
+			}
+		}
+		return Ptr.nil();
+	}
+
+	static inline function keyToVal(key:Ptr):I64 {
+		return Heap.isSymPtr(key) ? Val.ofSym(key) : Val.ofStr(key);
+	}
+
+	static function makeProxy(target:I64, handler:I64):{proxy:I64, state:I64} {
+		// [0]=target, [1]=handler, [2]=revoked(0/1)
+		var st = Heap.newArr(3, 3, Val.ELEM_VAL, Rt.arrProto);
+		Heap.arrSet(st, 0, target);
+		Heap.arrSet(st, 1, handler);
+		Heap.arrSet(st, 2, Val.ofInt(0));
+		var stVal = Val.ofArr(st);
+		hasAnyProxy = true;
+		if (Val.isFn(target)) {
+			var arity = Mem.getI32(Val.asPtr(target), Val.FN_ARITY);
+			return { proxy: Rt.makeBoundNative(B_PROXY_CALL, arity, stVal), state: stVal };
+		}
+		var o = Heap.newObj(Rt.objProto);
+		Heap.objToDict(o);
+		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+		Rt.objSetOwn(o, symProxyState, stVal);
+		return { proxy: Val.ofObj(o), state: stVal };
+	}
+
+	static function checkRevoked(st:Ptr):Bool {
+		if (Val.asInt(Heap.arrGet(st, 2)) != 0) {
+			Rt.throwError("TypeError", "Cannot perform operation on a proxy that has been revoked");
+			return true;
+		}
+		return false;
+	}
+
+	public static function trapGet(proxy:I64, key:Ptr, recv:I64):I64 {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Val.EXC();
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sGet);
+		if (Rt.hasExc) return Val.EXC();
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.getPropWithRecv(target, recv, key);
+		if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'get' on proxy: trap is not a function");
+		var a3 = Mem.stack(24);
+		Mem.setI64(a3, 0, target);
+		Mem.setI64(a3, 8, keyToVal(key));
+		Mem.setI64(a3, 16, recv);
+		return Rt.callJsFn(trap, handler, a3, 3);
+	}
+
+	public static function trapSet(proxy:I64, key:Ptr, val:I64, recv:I64):I64 {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Val.EXC();
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sSet);
+		if (Rt.hasExc) return Val.EXC();
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.setProp(target, key, val);
+		if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'set' on proxy: trap is not a function");
+		var a4 = Mem.stack(32);
+		Mem.setI64(a4, 0, target);
+		Mem.setI64(a4, 8, keyToVal(key));
+		Mem.setI64(a4, 16, val);
+		Mem.setI64(a4, 24, recv);
+		var r = Rt.callJsFn(trap, handler, a4, 4);
+		return r == Val.EXC() ? Val.EXC() : val;
+	}
+
+	public static function trapHas(proxy:I64, key:I64):Bool {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return false;
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sHas);
+		if (Rt.hasExc) return false;
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.inOp(key, target);
+		if (!Val.isFn(trap)) { Rt.throwError("TypeError", "'has' on proxy: trap is not a function"); return false; }
+		var kp = Rt.toPropKey(key);
+		if (Rt.hasExc) return false;
+		var a2 = Mem.stack(16);
+		Mem.setI64(a2, 0, target);
+		Mem.setI64(a2, 8, keyToVal(kp));
+		var r = Rt.callJsFn(trap, handler, a2, 2);
+		return r == Val.EXC() ? false : Rt.truthy(r);
+	}
+
+	public static function trapDelete(proxy:I64, key:I64):I64 {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Val.EXC();
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sDelProp);
+		if (Rt.hasExc) return Val.EXC();
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.delElem(target, key);
+		if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'deleteProperty' on proxy: trap is not a function");
+		var kp = Rt.toPropKey(key);
+		if (Rt.hasExc) return Val.EXC();
+		var a2 = Mem.stack(16);
+		Mem.setI64(a2, 0, target);
+		Mem.setI64(a2, 8, keyToVal(kp));
+		var r = Rt.callJsFn(trap, handler, a2, 2);
+		return r == Val.EXC() ? Val.EXC() : Val.ofBool(Rt.truthy(r));
+	}
+
+	public static function trapOwnKeys(proxy:I64):Ptr {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sOwnKeys);
+		if (Rt.hasExc) return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return ownKeysAll(target);
+		if (!Val.isFn(trap)) { Rt.throwError("TypeError", "'ownKeys' on proxy: trap is not a function"); return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto); }
+		var a1 = Mem.stack(8);
+		Mem.setI64(a1, 0, target);
+		var r = Rt.callJsFn(trap, handler, a1, 1);
+		if (r == Val.EXC() || Rt.hasExc) return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
+		if (Val.isArr(r)) return Val.asPtr(r);
+		return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
+	}
+
+	public static function trapGetProto(proxy:I64):I64 {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Val.EXC();
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sGetProto);
+		if (Rt.hasExc) return Val.EXC();
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.getPrototypeOf(target);
+		if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'getPrototypeOf' on proxy: trap is not a function");
+		var a1 = Mem.stack(8);
+		Mem.setI64(a1, 0, target);
+		return Rt.callJsFn(trap, handler, a1, 1);
+	}
+
+	public static function trapSetProto(proxy:I64, proto:I64):I64 {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Val.EXC();
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sSetProto);
+		if (Rt.hasExc) return Val.EXC();
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.setPrototypeOf(target, proto, true);
+		if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'setPrototypeOf' on proxy: trap is not a function");
+		var a2 = Mem.stack(16);
+		Mem.setI64(a2, 0, target);
+		Mem.setI64(a2, 8, proto);
+		var r = Rt.callJsFn(trap, handler, a2, 2);
+		if (r == Val.EXC()) return Val.EXC();
+		if (!Rt.truthy(r)) return Rt.throwError("TypeError", "'setPrototypeOf' on proxy: trap returned falsish");
+		return proxy;
+	}
+
+	public static function ownKeysAll(target:I64):Ptr {
+		var ks = Rt.getOwnKeysArr(target, true);
+		var syms = Rt.getOwnSymsArr(target);
+		var nk = Mem.getI32(ks, Val.ARR_LEN);
+		var ns = Mem.getI32(syms, Val.ARR_LEN);
+		var out = Heap.newArr(nk + ns, nk + ns, Val.ELEM_VAL, Rt.arrProto);
+		var dd = Mem.getPtr(out, Val.ARR_DATA);
+		var kd = Mem.getPtr(ks, Val.ARR_DATA);
+		var sd = Mem.getPtr(syms, Val.ARR_DATA);
+		for (i in 0...nk) Mem.setI64(dd, i * 8, Mem.getI64(kd, i * 8));
+		for (i in 0...ns) Mem.setI64(dd, (nk + i) * 8, Mem.getI64(sd, i * 8));
+		return out;
+	}
+
+	static function isObjLike(v:I64):Bool return Val.isObj(v) || Val.isArr(v) || Val.isFn(v);
+
+	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
+		inline function argAt(i:Int):I64 return i < argc ? Mem.getI64(args, i * 8) : Val.UNDEF();
+		switch bid {
+			case B_PROXY_CTOR:
+				if (!Rt.isCtorCall) return Rt.throwError("TypeError", "Constructor Proxy requires 'new'");
+				var target = argAt(0), handler = argAt(1);
+				if (!isObjLike(target) || !isObjLike(handler)) return Rt.throwError("TypeError", "Cannot create proxy with a non-object as target or handler");
+				return makeProxy(target, handler).proxy;
+
+			case B_PROXY_REVOC:
+				var target = argAt(0), handler = argAt(1);
+				if (!isObjLike(target) || !isObjLike(handler)) return Rt.throwError("TypeError", "Cannot create proxy with a non-object as target or handler");
+				var p = makeProxy(target, handler);
+				var rev = Rt.makeBoundNative(B_PROXY_REVOKE, 0, p.state);
+				var o = Heap.newObj(Rt.objProto);
+				Rt.objSetOwn(o, Heap.internHx("proxy"), p.proxy);
+				Rt.objSetOwn(o, Heap.internHx("revoke"), rev);
+				return Val.ofObj(o);
+
+			case B_PROXY_REVOKE:
+				var stVal = !Rt.curBuiltinFn.isNull() ? Mem.getI64(Rt.curBuiltinFn, Val.FN_HOME) : Val.UNDEF();
+				if (Val.isArr(stVal)) {
+					var st = Val.asPtr(stVal);
+					Heap.arrSet(st, 2, Val.ofInt(1));
+					Heap.arrSet(st, 0, Val.NULL());
+					Heap.arrSet(st, 1, Val.NULL());
+				}
+				return Val.UNDEF();
+
+			case B_PROXY_CALL:
+				var stVal = !Rt.curBuiltinFn.isNull() ? Mem.getI64(Rt.curBuiltinFn, Val.FN_HOME) : Val.UNDEF();
+				if (!Val.isArr(stVal)) return Rt.throwError("TypeError", "Invalid proxy");
+				var st = Val.asPtr(stVal);
+				if (checkRevoked(st)) return Val.EXC();
+				var target = Heap.arrGet(st, 0);
+				var handler = Heap.arrGet(st, 1);
+				var argArr = Heap.newArr(argc, argc, Val.ELEM_VAL, Rt.arrProto);
+				for (i in 0...argc) Heap.arrSet(argArr, i, Mem.getI64(args, i * 8));
+				if (Rt.isCtorCall) {
+					var trap = Rt.getProp(handler, sConstruct);
+					if (Rt.hasExc) return Val.EXC();
+					if (trap == Val.UNDEF() || trap == Val.NULL()) return Vm.callNew(target, args, argc);
+					if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'construct' on proxy: trap is not a function");
+					var a3 = Mem.stack(24);
+					Mem.setI64(a3, 0, target);
+					Mem.setI64(a3, 8, Val.ofArr(argArr));
+					Mem.setI64(a3, 16, Val.ofFn(Rt.curBuiltinFn));
+					var prevC = Rt.isCtorCall;
+					Rt.isCtorCall = false;
+					var r = Rt.callJsFn(trap, handler, a3, 3);
+					Rt.isCtorCall = prevC;
+					if (r == Val.EXC()) return Val.EXC();
+					if (!isObjLike(r)) return Rt.throwError("TypeError", "'construct' on proxy: trap returned non-object");
+					return r;
+				} else {
+					var trap = Rt.getProp(handler, sApply);
+					if (Rt.hasExc) return Val.EXC();
+					if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.callJsFn(target, self, args, argc);
+					if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'apply' on proxy: trap is not a function");
+					var a3 = Mem.stack(24);
+					Mem.setI64(a3, 0, target);
+					Mem.setI64(a3, 8, self);
+					Mem.setI64(a3, 16, Val.ofArr(argArr));
+					return Rt.callJsFn(trap, handler, a3, 3);
+				}
+
+			// ---- Reflect ----
+			case B_REF_GET:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.get called on non-object");
+				var kp = Rt.toPropKey(argAt(1)); if (Rt.hasExc) return Val.EXC();
+				var recv = argc > 2 ? argAt(2) : t;
+				return Rt.getPropWithRecv(t, recv, kp);
+
+			case B_REF_SET:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.set called on non-object");
+				var kp = Rt.toPropKey(argAt(1)); if (Rt.hasExc) return Val.EXC();
+				var val = argAt(2);
+				var recv = argc > 3 ? argAt(3) : t;
+				if (isProxy(t)) {
+					var st = getState(t);
+					if (checkRevoked(st)) return Val.EXC();
+					var handler = Heap.arrGet(st, 1);
+					var trap = Rt.getProp(handler, sSet);
+					if (Rt.hasExc) return Val.EXC();
+					if (Val.isFn(trap)) {
+						var a4 = Mem.stack(32);
+						Mem.setI64(a4, 0, Heap.arrGet(st, 0));
+						Mem.setI64(a4, 8, keyToVal(kp));
+						Mem.setI64(a4, 16, val);
+						Mem.setI64(a4, 24, recv);
+						var r = Rt.callJsFn(trap, handler, a4, 4);
+						return r == Val.EXC() ? Val.EXC() : Val.ofBool(Rt.truthy(r));
+					}
+					t = Heap.arrGet(st, 0);
+				}
+				var r = Rt.setProp(t, kp, val);
+				return r == Val.EXC() ? Val.EXC() : Val.TRUE();
+
+			case B_REF_HAS:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.has called on non-object");
+				return Val.ofBool(Rt.inOp(argAt(1), t));
+
+			case B_REF_DEL:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.deleteProperty called on non-object");
+				return Rt.delElem(t, argAt(1));
+
+			case B_REF_OWNKEYS:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.ownKeys called on non-object");
+				return Val.ofArr(isProxy(t) ? trapOwnKeys(t) : ownKeysAll(t));
+
+			case B_REF_GETPROTO:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.getPrototypeOf called on non-object");
+				return Rt.getPrototypeOf(t);
+
+			case B_REF_SETPROTO:
+				var t = argAt(0), p = argAt(1);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.setPrototypeOf called on non-object");
+				var r = Rt.setPrototypeOf(t, p, false);
+				if (r == Val.EXC()) { Rt.hasExc = false; return Val.FALSE(); }
+				return Val.TRUE();
+
+			case B_REF_DEFPROP:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.defineProperty called on non-object");
+				var kp = Rt.toPropKey(argAt(1)); if (Rt.hasExc) return Val.EXC();
+				var r = Rt.defineOwnProp(t, kp, argAt(2));
+				if (r == Val.EXC()) { Rt.hasExc = false; return Val.FALSE(); }
+				return Val.TRUE();
+
+			case B_REF_GETDESC:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.getOwnPropertyDescriptor called on non-object");
+				var kp = Rt.toPropKey(argAt(1)); if (Rt.hasExc) return Val.EXC();
+				return Rt.getOwnDescObj(t, kp);
+
+			case B_REF_ISEXT:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.isExtensible called on non-object");
+				return Val.ofBool(!Val.isObj(t) || (Rt.getObjFlags(Val.asPtr(t)) & 1) == 0);
+
+			case B_REF_PREVEXT:
+				var t = argAt(0);
+				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.preventExtensions called on non-object");
+				if (Val.isObj(t)) Rt.setObjFlags(Val.asPtr(t), Rt.getObjFlags(Val.asPtr(t)) | 1);
+				return Val.TRUE();
+
+			case B_REF_APPLY:
+				var fn = argAt(0), thisArg = argAt(1), list = argAt(2);
+				if (!Val.isFn(fn)) return Rt.throwError("TypeError", "Reflect.apply target is not a function");
+				if (!isObjLike(list)) return Rt.throwError("TypeError", "CreateListFromArrayLike called on non-object");
+				var len = Val.isArr(list) ? Mem.getI32(Val.asPtr(list), Val.ARR_LEN) : Rt.toInt32(Rt.getProp(list, Rt.sLength));
+				if (Rt.hasExc) return Val.EXC();
+				var buf = len <= 16 ? Mem.stack(128) : LibC.malloc((len * 8 : I64));
+				for (i in 0...len) {
+					var el = Val.isArr(list) ? Heap.arrGet(Val.asPtr(list), i) : Rt.getElemIC(list, Val.ofInt(i), Ptr.nil());
+					if (Rt.hasExc) { if (len > 16) LibC.free(buf); return Val.EXC(); }
+					Mem.setI64(buf, i * 8, el);
+				}
+				var r = Rt.callJsFn(fn, thisArg, buf, len);
+				if (len > 16) LibC.free(buf);
+				return r;
+
+			case B_REF_CONSTRUCT:
+				var fn = argAt(0), list = argAt(1);
+				var nt = argc > 2 ? argAt(2) : fn;
+				if (!Val.isFn(fn) || !Val.isFn(nt)) return Rt.throwError("TypeError", "Reflect.construct target is not a constructor");
+				if (!isObjLike(list)) return Rt.throwError("TypeError", "CreateListFromArrayLike called on non-object");
+				var len = Val.isArr(list) ? Mem.getI32(Val.asPtr(list), Val.ARR_LEN) : Rt.toInt32(Rt.getProp(list, Rt.sLength));
+				if (Rt.hasExc) return Val.EXC();
+				var buf = len <= 16 ? Mem.stack(128) : LibC.malloc((len * 8 : I64));
+				for (i in 0...len) {
+					var el = Val.isArr(list) ? Heap.arrGet(Val.asPtr(list), i) : Rt.getElemIC(list, Val.ofInt(i), Ptr.nil());
+					if (Rt.hasExc) { if (len > 16) LibC.free(buf); return Val.EXC(); }
+					Mem.setI64(buf, i * 8, el);
+				}
+				var r = Vm.callNewWithTarget(fn, buf, len, nt);
+				if (len > 16) LibC.free(buf);
+				return r;
+
+			case _:
+				return Val.UNDEF();
+		}
+	}
+}
