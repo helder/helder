@@ -149,6 +149,8 @@ class SsaOp {
 	public static inline var SELECT              = 116; // a = cond(BOOL), b = trueVal, c = falseVal -> rep (GPR: VAL/I32/PTR/BOOL)
 	public static inline var FLOOR_F64           = 117; // a = F64 -> F64 (frintm / roundsd)
 	public static inline var STR_FROM_CC         = 118; // a = I32, deoptId -> VAL (ASCII 0..127 fast path)
+	public static inline var GUARD_FN_PROPS_SHAPE = 119; // a = fn(VAL), imm = propsShapeId, deoptId -> PTR(Obj*)
+	public static inline var LOAD_FN_PROTO        = 120; // a = fn(VAL), deoptId -> VAL(ctorProto)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -188,7 +190,8 @@ class SsaOp {
 			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
-			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC;
+			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC
+			|| op == GUARD_FN_PROPS_SHAPE || op == LOAD_FN_PROTO;
 	}
 
 	public static function hasResult(op:Int):Bool {
@@ -1421,6 +1424,19 @@ class SsaBuilder {
 								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
 								cv.imm64 = pval;
 								cur[ra] = cv.id;
+							} else if (sid == -6 && sl >= 0) {
+								var psid = Mem.getI64(ic, Val.PIC_WAYS + 8).toInt();
+								if (psid > 0) {
+									var g = fn.addInst(b, SsaOp.GUARD_FN_PROPS_SHAPE, SsaRep.PTR);
+									g.a = objV; g.imm = psid; g.deoptId = deoptAt(pc);
+									var ld = fn.addInst(b, SsaOp.LOAD_SLOT, SsaRep.VAL);
+									ld.a = g.id; ld.imm = sl;
+									cur[ra] = ld.id;
+								} else {
+									var gp = fn.addInst(b, SsaOp.GET_PROP_IC, SsaRep.VAL);
+									gp.a = objV; gp.imm = c;
+									cur[ra] = gp.id;
+								}
 							} else {
 								var gp = fn.addInst(b, SsaOp.GET_PROP_IC, SsaRep.VAL);
 								gp.a = objV; gp.imm = c;
@@ -1495,6 +1511,10 @@ class SsaBuilder {
 								gl.a = objV;
 								cur[ra] = gl.id;
 							}
+						} else if (nameKey == Rt.sPrototype && cnt == 0 && !p.hasDeoptedPc1(pc)) {
+							var lp = fn.addInst(b, SsaOp.LOAD_FN_PROTO, SsaRep.VAL);
+							lp.a = objV; lp.deoptId = deoptAt(pc);
+							cur[ra] = lp.id;
 						} else if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4) {
 							b.term = SsaTerm.DEOPT;
 							b.termDeopt = deoptAt(pc);

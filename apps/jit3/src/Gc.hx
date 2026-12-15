@@ -110,9 +110,9 @@ class Gc {
 			a.pair(true, 0, 1, hxmc.a64.Asm.SP, 32, 2);
 			a.ret();
 
-			// Slow path: save all remaining caller-saved GPRs + d0..d7 + x16 + x30, call hGrowRemBuf()
+			// Slow path: save all remaining caller-saved GPRs + d0..d7 + d16..d31 + x16 + x30, call hGrowRemBuf()
 			a.bind(slowL);
-			a.pair(false, 4, 5, hxmc.a64.Asm.SP, -192, 1);
+			a.pair(false, 4, 5, hxmc.a64.Asm.SP, -320, 1);
 			a.pair(false, 6, 7, hxmc.a64.Asm.SP, 16, 0);
 			a.pair(false, 8, 9, hxmc.a64.Asm.SP, 32, 0);
 			a.pair(false, 10, 11, hxmc.a64.Asm.SP, 48, 0);
@@ -120,12 +120,14 @@ class Gc {
 			a.pair(false, 14, 15, hxmc.a64.Asm.SP, 80, 0);
 			a.pair(false, 16, 30, hxmc.a64.Asm.SP, 96, 0);
 			for (i in 0...8) a.b.u32(0xFD000000 | ((((112 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // str d(i)
+			for (i in 0...16) a.b.u32(0xFD000000 | ((((176 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | (16 + i)); // str d(16+i)
 			var cb = Callback.addr(hGrowRemBuf).toI64();
 			a.movz(true, 17, (cb & (0xFFFF : I64)).toInt(), 0);
 			a.movk(true, 17, ((cb >>> 16) & (0xFFFF : I64)).toInt(), 1);
 			a.movk(true, 17, ((cb >>> 32) & (0xFFFF : I64)).toInt(), 2);
 			a.movk(true, 17, ((cb >>> 48) & (0xFFFF : I64)).toInt(), 3);
 			a.blr(17);
+			for (i in 0...16) a.b.u32(0xFD400000 | ((((176 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | (16 + i)); // ldr d(16+i)
 			for (i in 0...8) a.b.u32(0xFD400000 | ((((112 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // ldr d(i)
 			a.pair(true, 16, 30, hxmc.a64.Asm.SP, 96, 0);
 			a.pair(true, 14, 15, hxmc.a64.Asm.SP, 80, 0);
@@ -133,7 +135,7 @@ class Gc {
 			a.pair(true, 10, 11, hxmc.a64.Asm.SP, 48, 0);
 			a.pair(true, 8, 9, hxmc.a64.Asm.SP, 32, 0);
 			a.pair(true, 6, 7, hxmc.a64.Asm.SP, 16, 0);
-			a.pair(true, 4, 5, hxmc.a64.Asm.SP, 192, 2);
+			a.pair(true, 4, 5, hxmc.a64.Asm.SP, 320, 2);
 			a.bLabel(storeL);
 			a.finish(0, "wbStub");
 			return JitMem.emitRawBytes(a.b.b, a.b.len);

@@ -923,6 +923,28 @@ class SsaX64 {
 				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
+			case SsaOp.GUARD_FN_PROPS_SHAPE:
+				var r = getGpr(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(r, 6); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RCX, r);
+				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_PROPS));
+				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+				a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+				a.aluRI(Asm.CMP, 4, Asm.RDX, ins.imm); a.jcc(CC.NE, deopt);
+				putGpr(ins.id, Asm.RCX);
+
+			case SsaOp.LOAD_FN_PROTO:
+				var r = getGpr(ins.a, Asm.RAX);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(r, 6); a.jcc(CC.NE, deopt);
+				untagPtr(Asm.RCX, r);
+				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+				movI64(Asm.RDX, Val.NULL());
+				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX); a.jcc(CC.E, deopt);
+				putGpr(ins.id, Asm.RCX);
+
 			case SsaOp.GUARD_BOUNDS:
 				var ri = getGpr(ins.a, Asm.RAX);
 				var rl = getGpr(ins.b, Asm.RCX);

@@ -24,7 +24,7 @@ class SsaA64 {
 	static var CALLEE_GPRS_LEAF = [23, 24, 25, 26, 27, 28, 21];
 	static var CALLER_GPRS = [8, 9, 10, 11, 12, 13, 14, 15];
 	static var CALLEE_FPRS = [8, 9, 10, 11, 12, 13, 14, 15];
-	static var CALLER_FPRS = [2, 3, 4, 5, 6, 7];
+	static var CALLER_FPRS = [2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
 
 	var fn:SsaFunc;
 	var a:Asm;
@@ -67,6 +67,7 @@ class SsaA64 {
 	var lastSelectCondId:Int = -1;
 	var fastEntry:Bool = false;
 	var fastEntryLabel:Int = -1;
+	var usedCallerFprs:Array<Int>;
 
 	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
@@ -308,17 +309,21 @@ class SsaA64 {
 	}
 
 	function callHelperPreserveCaller(hid:Int) {
-		a.pair(false, 8, 9, Asm.SP, -112, 1);
+		var nF = usedCallerFprs.length;
+		var bytes = (64 + nF * 8 + 15) & ~15;
+		a.addSubI(2, true, Asm.SP, Asm.SP, bytes);
+		a.pair(false, 8, 9, Asm.SP, 0, 0);
 		a.pair(false, 10, 11, Asm.SP, 16, 0);
 		a.pair(false, 12, 13, Asm.SP, 32, 0);
 		a.pair(false, 14, 15, Asm.SP, 48, 0);
-		for (i in 2...8) strD(i, Asm.SP, 64 + (i - 2) * 8);
+		for (i in 0...nF) strD(usedCallerFprs[i], Asm.SP, 64 + i * 8);
 		callHelper(hid);
-		for (i in 2...8) ldrD(i, Asm.SP, 64 + (i - 2) * 8);
-		a.pair(true, 14, 15, Asm.SP, 48, 0);
-		a.pair(true, 12, 13, Asm.SP, 32, 0);
+		for (i in 0...nF) ldrD(usedCallerFprs[i], Asm.SP, 64 + i * 8);
+		a.pair(true, 8, 9, Asm.SP, 0, 0);
 		a.pair(true, 10, 11, Asm.SP, 16, 0);
-		a.pair(true, 8, 9, Asm.SP, 112, 2);
+		a.pair(true, 12, 13, Asm.SP, 32, 0);
+		a.pair(true, 14, 15, Asm.SP, 48, 0);
+		a.addSubI(0, true, Asm.SP, Asm.SP, bytes);
 	}
 
 	function checkExc() {
@@ -408,6 +413,14 @@ class SsaA64 {
 		excLabel = a.newLabel();
 		fastEntry = p.argCount <= 4 && !p.virtualArgs;
 		fastEntryLabel = a.newLabel();
+		var usedFprSet = new Map<Int, Bool>();
+		for (i in 0...fn.insts.length) {
+			if (!fn.insts[i].dead && fn.insts[i].rep == SsaRep.F64) {
+				var r = fn.loc[i];
+				if (r >= 0 && CALLER_FPRS.indexOf(r) >= 0) usedFprSet.set(r, true);
+			}
+		}
+		usedCallerFprs = [for (r in CALLER_FPRS) if (usedFprSet.exists(r)) r];
 
 		// Standard entry (FM_ENTRY): load this + arg0..argCount-1 from regs[] into x2..x6, then fall through to fastEntry!
 		if (fastEntry) {
@@ -1042,6 +1055,34 @@ class SsaA64 {
 				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
 				a.bcond(Asm.NE, deopt);
 
+			case SsaOp.GUARD_FN_PROPS_SHAPE:
+				var r = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(r, 6); a.bcond(Asm.NE, deopt);
+				a.logicI(0, true, 16, r, -1, 0xFFFF);
+				ldr64(16, 16, Val.FN_PROPS);
+				a.cbz(true, 16, deopt);
+				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
+				if (ins.imm >= 0 && ins.imm < 4096) a.cmpI(false, 17, ins.imm);
+				else { a.movI(false, 1, ins.imm, 0); a.cmpR(false, 17, 1); }
+				a.bcond(Asm.NE, deopt);
+				a.movR(true, d, 16);
+				putGpr(ins.id, d);
+
+			case SsaOp.LOAD_FN_PROTO:
+				var r = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				checkTag(r, 6); a.bcond(Asm.NE, deopt);
+				a.logicI(0, true, 16, r, -1, 0xFFFF);
+				ldr64(16, 16, Val.FN_CTOR_PROTO);
+				a.cbz(true, 16, deopt);
+				movI64(17, Val.NULL());
+				a.cmpR(true, 16, 17); a.bcond(Asm.EQ, deopt);
+				a.movR(true, d, 16);
+				putGpr(ins.id, d);
+
 			case SsaOp.GUARD_BOUNDS:
 				var ri = getGpr(ins.a, 0);
 				var rl = getGpr(ins.b, 1);
@@ -1409,23 +1450,10 @@ class SsaA64 {
 				putGpr(ins.id, d);
 				cold.push(() -> {
 					a.bind(slow);
-					// Preserve caller-saved GPRs x8..x15 and FPRs d2..d7 across pure-leaf H_STRICT_EQ
-					a.addSubI(2, true, Asm.SP, Asm.SP, 112);
-					a.pair(false, 8, 9, Asm.SP, 0, 0);
-					a.pair(false, 10, 11, Asm.SP, 16, 0);
-					a.pair(false, 12, 13, Asm.SP, 32, 0);
-					a.pair(false, 14, 15, Asm.SP, 48, 0);
-					for (fi in 0...6) strD(2 + fi, Asm.SP, 64 + fi * 8);
 					if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
 					else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
 					else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
-					callHelper(JitA64.H_STRICT_EQ);
-					for (fi in 0...6) ldrD(2 + fi, Asm.SP, 64 + fi * 8);
-					a.pair(true, 8, 9, Asm.SP, 0, 0);
-					a.pair(true, 10, 11, Asm.SP, 16, 0);
-					a.pair(true, 12, 13, Asm.SP, 32, 0);
-					a.pair(true, 14, 15, Asm.SP, 48, 0);
-					a.addSubI(0, true, Asm.SP, Asm.SP, 112);
+					callHelperPreserveCaller(JitA64.H_STRICT_EQ);
 					if (!isEq) { a.cmpI(false, 0, 0); a.cset(false, d, Asm.EQ); }
 					else if (d != 0) a.movR(false, d, 0);
 					a.bLabel(eqDone);
@@ -3384,22 +3412,10 @@ class SsaA64 {
 					a.bind(fallDone);
 					cold.push(() -> {
 						a.bind(slow);
-						a.addSubI(2, true, Asm.SP, Asm.SP, 112);
-						a.pair(false, 8, 9, Asm.SP, 0, 0);
-						a.pair(false, 10, 11, Asm.SP, 16, 0);
-						a.pair(false, 12, 13, Asm.SP, 32, 0);
-						a.pair(false, 14, 15, Asm.SP, 48, 0);
-						for (fi in 0...6) strD(2 + fi, Asm.SP, 64 + fi * 8);
 						if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
 						else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
 						else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
-						callHelper(JitA64.H_STRICT_EQ);
-						for (fi in 0...6) ldrD(2 + fi, Asm.SP, 64 + fi * 8);
-						a.pair(true, 8, 9, Asm.SP, 0, 0);
-						a.pair(true, 10, 11, Asm.SP, 16, 0);
-						a.pair(true, 12, 13, Asm.SP, 32, 0);
-						a.pair(true, 14, 15, Asm.SP, 48, 0);
-						a.addSubI(0, true, Asm.SP, Asm.SP, 112);
+						callHelperPreserveCaller(JitA64.H_STRICT_EQ);
 						a.cbz(false, 0, trueTarget, isEq); // if isEq: cbnz -> trueTarget; else cbz -> trueTarget
 						a.bLabel(fallDone);
 					});

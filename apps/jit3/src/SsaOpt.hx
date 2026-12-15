@@ -863,7 +863,8 @@ class SsaOpt {
 								eligible = canHoistGuard;
 								needsGuardDeopt = true;
 
-							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_OBJ_SHAPES | SsaOp.GUARD_FN_PID | SsaOp.GUARD_CTOR_SHAPE:
+							case SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_OBJ_SHAPES | SsaOp.GUARD_FN_PID | SsaOp.GUARD_CTOR_SHAPE
+								| SsaOp.GUARD_FN_PROPS_SHAPE | SsaOp.LOAD_FN_PROTO:
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
@@ -1216,6 +1217,10 @@ class SsaOpt {
 						key = "iof:" + shapeEp + ":" + ins.a + ":" + ins.b;
 					case SsaOp.GUARD_OBJ_SHAPE:
 						key = "gs:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+					case SsaOp.GUARD_FN_PROPS_SHAPE:
+						key = "gfps:" + shapeEp + ":" + ins.a + ":" + ins.imm;
+					case SsaOp.LOAD_FN_PROTO:
+						key = "lfp:" + shapeEp + ":" + ins.a;
 					case SsaOp.GUARD_OBJ_SHAPES:
 						var gk = shapeEp + ":" + ins.a;
 						var domList = objGuards.get(gk);
