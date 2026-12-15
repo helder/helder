@@ -41,13 +41,13 @@ class SsaSra {
 		// 3. Nested fixed-point escape analysis over all instructions, Phis, terminators
 		var escaped:Map<Int, Bool> = new Map();
 		var storeDeps:Array<{container:Int, val:Int}> = [];
-		inline function candOf(vid:Int):Int {
+		function candOf(vid:Int):Int {
 			if (vid < 0) return -1;
 			if (isCand.exists(vid)) return vid;
 			if (guardToAlloc.exists(vid)) return guardToAlloc.get(vid);
 			return -1;
 		}
-		inline function markEsc(vid:Int) {
+		function markEsc(vid:Int) {
 			var c = candOf(vid);
 			if (c >= 0) escaped.set(c, true);
 		}
@@ -169,7 +169,7 @@ class SsaSra {
 		}
 		if (allPhis.length == 0) return false;
 
-		inline function baseOf(vid:Int):Int {
+		function baseOf(vid:Int):Int {
 			if (vid < 0) return -1;
 			var ins = fn.insts[vid];
 			if (ins != null && ins.op == SsaOp.GUARD_OBJ_SHAPE) return ins.a;
@@ -210,13 +210,13 @@ class SsaSra {
 
 		// Escape analysis across allocs + candPhis
 		var escaped:Map<Int, Bool> = new Map();
-		inline function candOf(vid:Int):Int {
+		function candOf(vid:Int):Int {
 			if (vid < 0) return -1;
 			if (isAlloc.exists(vid) || isPhiCand.exists(vid)) return vid;
 			if (guardToCand.exists(vid)) return guardToCand.get(vid);
 			return -1;
 		}
-		inline function markEsc(vid:Int) {
+		function markEsc(vid:Int) {
 			var c = candOf(vid);
 			if (c >= 0) escaped.set(c, true);
 		}
@@ -285,7 +285,7 @@ class SsaSra {
 		// Build connected components of surviving PHIs + their incoming allocs
 		var visited:Map<Int, Bool> = new Map();
 		var adj:Map<Int, Array<Int>> = new Map();
-		inline function addEdge(u:Int, v:Int) {
+		function addEdge(u:Int, v:Int) {
 			if (!adj.exists(u)) adj.set(u, []);
 			adj.get(u).push(v);
 			if (!adj.exists(v)) adj.set(v, []);
@@ -611,7 +611,7 @@ class SsaSra {
 		var deoptSnaps:Map<Int, {slots:Array<Int>, ctorThis:Bool, virtRefs:Array<{vo:SsaVirtObj, fi:Int}>, sid:Int, shPtr:I64, fields:Array<Int>}> = new Map();
 
 		var undefId = -1;
-		inline function getUndef():Int {
+		function getUndef():Int {
 			if (undefId < 0) {
 				var u = new SsaInst(fn.insts.length, SsaOp.CONST_VAL, SsaRep.VAL, defBlk);
 				fn.insts.push(u);

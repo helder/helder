@@ -418,6 +418,8 @@ class SsaOpt {
 						if (ins.imm2 > 0) L.killMask |= KILL_SHAPE;
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
 						L.killMask |= KILL_ARR_META;
+					case SsaOp.GUARD_BOUNDS:
+						if (ins.imm == 1) L.killMask |= KILL_ARR_META;
 					case SsaOp.STORE_GLOB:
 						L.killMask |= KILL_GLOB;
 					case SsaOp.STORE_UPVAL:
@@ -1014,6 +1016,8 @@ class SsaOpt {
 						if (ins.imm2 > 0) km |= KILL_SHAPE;
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
 						km |= KILL_ARR_META | KILL_ELEM;
+					case SsaOp.GUARD_BOUNDS:
+						if (ins.imm == 1) km |= KILL_ARR_META;
 					case SsaOp.STORE_GLOB:
 						km |= KILL_GLOB;
 					case SsaOp.STORE_UPVAL:
@@ -1256,8 +1260,10 @@ class SsaOpt {
 						key = "ge:" + shapeEp + ":" + ins.imm;
 						noResultGuard = true;
 					case SsaOp.GUARD_BOUNDS:
-						key = "gb:" + ins.a + ":" + ins.b;
-						noResultGuard = true;
+						if (ins.imm == 0) {
+							key = "gb:" + ins.a + ":" + ins.b;
+							noResultGuard = true;
+						}
 					case SsaOp.LOAD_ARR_LEN:
 						var av = fn.insts[ins.a].op == SsaOp.GUARD_ARR ? fn.insts[ins.a].a : ins.a;
 						key = "al:" + arrEp + ":" + av;
@@ -1322,6 +1328,8 @@ class SsaOpt {
 					case SsaOp.ARR_PUSH_FAST | SsaOp.ARR_POP_FAST:
 						arrEp = ++nextEpoch;
 						elemEp = ++nextEpoch;
+					case SsaOp.GUARD_BOUNDS:
+						if (ins.imm == 1) arrEp = ++nextEpoch;
 					case SsaOp.STORE_GLOB:
 						globEp = ++nextEpoch;
 						putScoped("lg:" + globEp + ":" + ins.imm, ins.a);
@@ -1498,7 +1506,7 @@ class SsaOpt {
 							var groupKeys:Array<String> = [];
 							var bb = fn.blocks[bodyBlk];
 							for (ins in bb.insts) {
-								if (ins.dead || ins.op != SsaOp.GUARD_BOUNDS) continue;
+								if (ins.dead || ins.op != SsaOp.GUARD_BOUNDS || ins.imm != 0) continue;
 								var lenId = ins.b;
 								if (L.body.exists(fn.insts[lenId].blk)) continue; // len must be loop-invariant
 								// Skip if already eliminated by exact identity Pattern 2
@@ -1612,7 +1620,7 @@ class SsaOpt {
 			var b = fn.blocks[bid];
 			var changed = false;
 			for (ins in b.insts) {
-				if (ins.dead || ins.op != SsaOp.GUARD_BOUNDS) continue;
+				if (ins.dead || ins.op != SsaOp.GUARD_BOUNDS || ins.imm != 0) continue;
 				var idxId = ins.a;
 				var lenId = ins.b;
 				var idxIns = fn.insts[idxId];

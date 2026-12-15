@@ -184,7 +184,7 @@ class SsaInline {
 
 		// Helper to create UNDEF constant in entryBlk once if needed
 		var undefId = -1;
-		inline function getUndef():Int {
+		function getUndef():Int {
 			if (undefId < 0) {
 				var u = fn.addInst(entryBlk, SsaOp.CONST_VAL, SsaRep.VAL);
 				u.imm64 = Val.UNDEF();
@@ -232,7 +232,7 @@ class SsaInline {
 			}
 		}
 
-		inline function mapVal(id:Int):Int return (id >= 0 && id < valMap.length) ? valMap[id] : -1;
+		function mapVal(id:Int):Int return (id >= 0 && id < valMap.length) ? valMap[id] : -1;
 
 		// 3. Clone all callee SsaDeopts and chain them to `callIns.callPostDeopt`!
 		var deoptMap = [for (_ in 0...calleeFn.deopts.length) -1];
@@ -248,7 +248,7 @@ class SsaInline {
 			nd.ctorThisValId = cd.parentDeoptId >= 0 ? mapVal(cd.ctorThisValId) : ctorThisVal;
 			deoptMap[cd.id] = ndId;
 		}
-		inline function mapDeopt(id:Int):Int return (id >= 0 && id < deoptMap.length) ? deoptMap[id] : -1;
+		function mapDeopt(id:Int):Int return (id >= 0 && id < deoptMap.length) ? deoptMap[id] : -1;
 
 		// 4. Wire operands, deoptIds, block preds/succs, and terminators!
 		var retEdges:Array<{bid:Int, val:Int}> = [];

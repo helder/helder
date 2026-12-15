@@ -1374,7 +1374,7 @@ class SsaBuilder {
 							cur[ra] = boxIfNeeded(al.id);
 						} else {
 						var objV = boxIfNeeded(rawObj);
-						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
+						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS);
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							if (sid > 0 && sl >= 0) {
@@ -1398,7 +1398,7 @@ class SsaBuilder {
 								gp.a = objV; gp.imm = c;
 								cur[ra] = gp.id;
 							}
-						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
+						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
 							var sids:Array<Int> = [];
 							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var firstVal = Mem.getI64(ic, Val.PIC_WAYS + 8);
@@ -1514,7 +1514,7 @@ class SsaBuilder {
 						var ic = p.propIcs.add(c * Val.PIC_SIZE);
 						var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 						var specialized = false;
-						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
+						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS);
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + 8);
@@ -1533,7 +1533,7 @@ class SsaBuilder {
 								st.imm64 = dstSh.toI64();
 								specialized = true;
 							}
-						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && (!p.hasDeoptedPc(pc) || p.deoptCount < 5)) {
+						} else if (cnt >= 2 && cnt <= Val.PIC_MAX_WAYS && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
 							var sids:Array<Int> = [];
 							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var ok = firstSl >= 0;
@@ -1672,22 +1672,26 @@ class SsaBuilder {
 						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
 						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
 						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
-						if ((mono >= 0 && !p.hasDeoptedPc1(pc)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
+						var appendOk = (mono == Val.ELEM_INT || mono == Val.ELEM_VAL) && p.hasDeoptedPc1(pc) && !p.hasDeoptedPc(pc);
+						if ((mono >= 0 && (!p.hasDeoptedPc1(pc) || appendOk)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
 							var idx = ensureI32(readVal(rb), pc);
+							var iv = -1, fv = -1;
+							if (appendOk && mono == Val.ELEM_INT) iv = ensureI32(readVal(rv), pc);
 							var ln = fn.addInst(b, SsaOp.LOAD_ARR_LEN, SsaRep.I32);
 							ln.a = g.id;
 							var gb = fn.addInst(b, SsaOp.GUARD_BOUNDS, SsaRep.VAL);
 							gb.a = idx; gb.b = ln.id; gb.deoptId = deoptAt(pc);
+							if (appendOk) { gb.imm = 1; gb.c = g.id; }
 							var dp = fn.addInst(b, SsaOp.LOAD_ARR_DATA, SsaRep.PTR);
 							dp.a = g.id;
 							if (mono == Val.ELEM_INT || mono == Val.ELEM_I32) {
-								var iv = ensureI32(readVal(rv), pc);
+								if (iv < 0) iv = ensureI32(readVal(rv), pc);
 								var st = fn.addInst(b, SsaOp.STORE_ARR_I32, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = iv;
 							} else if (mono == Val.ELEM_DBL || mono == Val.ELEM_HOLEY_DBL || mono == Val.ELEM_F64 || multiMask == dblMask) {
-								var fv = ensureF64(readVal(rv), pc);
+								fv = ensureF64(readVal(rv), pc);
 								var st = fn.addInst(b, SsaOp.STORE_ARR_F64, SsaRep.VAL);
 								st.a = dp.id; st.b = idx; st.c = fv;
 							} else if (multiMask == intHoleyMask) {

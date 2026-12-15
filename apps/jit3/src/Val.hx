@@ -1308,6 +1308,30 @@ class Heap {
 	}
 
 	public static function concatStr3(a:I64, b:I64, c:I64):Ptr {
+		if (Val.isStr(a) && Val.isStr(b) && Val.isStr(c)) {
+			var pa = Val.asPtr(a), pb = Val.asPtr(b), pc = Val.asPtr(c);
+			if (((Mem.getI32(pa, Val.STR_FLAGS) | Mem.getI32(pb, Val.STR_FLAGS) | Mem.getI32(pc, Val.STR_FLAGS)) & Val.STR_FLAG_UTF16) == 0) {
+				var la = Mem.getI32(pa, Val.STR_LEN);
+				var lb = Mem.getI32(pb, Val.STR_LEN);
+				var lc = Mem.getI32(pc, Val.STR_LEN);
+				var s = allocStr(la + lb + lc);
+				var dst = s.add(Val.STR_DATA);
+				var sa = pa.add(Val.STR_DATA);
+				var i = 0;
+				while (i + 8 <= la) { Mem.setI64(dst, i, Mem.getI64(sa, i)); i += 8; }
+				while (i < la) { Mem.setI8(dst, i, Mem.getU8(sa, i)); i++; }
+				var sb = pb.add(Val.STR_DATA);
+				i = 0;
+				while (i + 8 <= lb) { Mem.setI64(dst, la + i, Mem.getI64(sb, i)); i += 8; }
+				while (i < lb) { Mem.setI8(dst, la + i, Mem.getU8(sb, i)); i++; }
+				var sc = pc.add(Val.STR_DATA);
+				var off = la + lb;
+				i = 0;
+				while (i + 8 <= lc) { Mem.setI64(dst, off + i, Mem.getI64(sc, i)); i += 8; }
+				while (i < lc) { Mem.setI8(dst, off + i, Mem.getU8(sc, i)); i++; }
+				return s;
+			}
+		}
 		var la = strPieceLen(a);
 		if (la < 0) return Ptr.nil();
 		var lb = strPieceLen(b);

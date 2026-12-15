@@ -159,7 +159,7 @@ class IrOp {
 	public static inline var WITH_GET_REF   = 140; // if (has(r[a], r[b])) { r[a+1] = get(r[a], r[b]); goto c; }
 	public static inline var EVAL_CALL      = 141; // r[a] = eval_or_call(r[a], args=r[a+1..a+b])
 
-	public static inline function isJumpOp(op:Int):Bool {
+	public static function isJumpOp(op:Int):Bool {
 		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
 	}
 }
@@ -246,13 +246,13 @@ class Proto {
 	public var icReoptCount:Int = 0;
 	public var inlinedInto:Array<Int> = null;
 
-	public inline function addInlinedInto(callerPid:Int) {
+	public function addInlinedInto(callerPid:Int) {
 		if (callerPid == id) return;
 		if (inlinedInto == null) inlinedInto = [callerPid];
 		else if (inlinedInto.length < 8 && inlinedInto.indexOf(callerPid) < 0) inlinedInto.push(callerPid);
 	}
 
-	public inline function markDbl(pc:Int) {
+	public function markDbl(pc:Int) {
 		if (sawDbl == null) {
 			sawDbl = new Array<Bool>();
 			sawDbl.resize(insLen);
@@ -261,11 +261,11 @@ class Proto {
 		if (pc >= 0 && pc < sawDbl.length) sawDbl[pc] = true;
 	}
 
-	public inline function hasSawDbl(pc:Int):Bool {
+	public function hasSawDbl(pc:Int):Bool {
 		return sawDbl != null && pc >= 0 && pc < sawDbl.length && sawDbl[pc];
 	}
 
-	public inline function markDeoptPc(pc:Int) {
+	public function markDeoptPc(pc:Int) {
 		if (deoptedPcs == null) {
 			deoptedPcs = new Array<Int>();
 			deoptedPcs.resize(insLen);
@@ -274,11 +274,11 @@ class Proto {
 		if (pc >= 0 && pc < deoptedPcs.length) deoptedPcs[pc]++;
 	}
 
-	public inline function hasDeoptedPc(pc:Int):Bool {
+	public function hasDeoptedPc(pc:Int):Bool {
 		return deoptedPcs != null && pc >= 0 && pc < deoptedPcs.length && deoptedPcs[pc] >= 2;
 	}
 
-	public inline function hasDeoptedPc1(pc:Int):Bool {
+	public function hasDeoptedPc1(pc:Int):Bool {
 		return deoptedPcs != null && pc >= 0 && pc < deoptedPcs.length && deoptedPcs[pc] >= 1;
 	}
 
@@ -395,7 +395,7 @@ class Ir {
 		catchAt[0] = [];
 		var maxSp = 0;
 
-		inline function enqueue(tpc:Int, d:Int, cm:Array<Int>) {
+		function enqueue(tpc:Int, d:Int, cm:Array<Int>) {
 			if (tpc >= 0 && tpc <= qlen && depth[tpc] < 0) {
 				var dd = d < 0 ? 0 : d;
 				depth[tpc] = dd;
@@ -524,7 +524,7 @@ class Ir {
 		var callIcCount = 0;
 		var elemIcCount = 0;
 
-		inline function emit(op:Int, a:Int, b:Int, c:Int):Int {
+		function emit(op:Int, a:Int, b:Int, c:Int):Int {
 			var idx = w0s.length;
 			w0s.push((op & 0xFF) | ((a & 0xFFF) << 8) | ((b & 0xFFF) << 20));
 			w1s.push(c);
@@ -571,12 +571,12 @@ class Ir {
 		var jumpFixups:Array<{irPc:Int, qTarget:Int}> = [];
 		var switchFixups:Array<{tbl:SwitchTable, qTargets:Array<Int>, qDefault:Int}> = [];
 
-		inline function emitJump(op:Int, a:Int, b:Int, qTarget:Int) {
+		function emitJump(op:Int, a:Int, b:Int, qTarget:Int) {
 			var ip = emit(op, a, b, 0);
 			jumpFixups.push({irPc: ip, qTarget: qTarget});
 		}
 
-		inline function cmpKindToJmp(kind:Int, jumpIfTrue:Bool, isK:Bool):Int {
+		function cmpKindToJmp(kind:Int, jumpIfTrue:Bool, isK:Bool):Int {
 			// kind: 0=lt, 1=lte, 2=gt, 3=gte, 4=strict_eq, 5=strict_neq
 			// Preserves exact IEEE-754 NaN semantics via NLT/NLTE/NGT/NGTE when !jumpIfTrue!
 			return if (isK) {

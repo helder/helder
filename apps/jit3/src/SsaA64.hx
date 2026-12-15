@@ -1030,8 +1030,28 @@ class SsaA64 {
 			case SsaOp.GUARD_BOUNDS:
 				var ri = getGpr(ins.a, 0);
 				var rl = getGpr(ins.b, 1);
-				a.cmpR(false, ri, rl);
-				a.bcond(Asm.HS, deoptLabels[ins.deoptId]);
+				if (ins.imm == 1 && ins.c >= 0) {
+					var chk = a.newLabel(), ok = a.newLabel();
+					a.cmpR(false, ri, rl);
+					a.bcond(Asm.HS, chk);
+					a.bind(ok);
+					var dl = deoptLabels[ins.deoptId];
+					var cId = ins.c;
+					cold.push(() -> {
+						a.bind(chk);
+						a.bcond(Asm.NE, dl);
+						var raPtr = getGpr(cId, 2);
+						a.ldst(true, 4, false, false, 16, raPtr, Val.ARR_CAP);
+						a.cmpR(false, rl, 16);
+						a.bcond(Asm.HS, dl);
+						a.addSubI(0, false, 16, rl, 1);
+						a.ldst(false, 4, false, false, 16, raPtr, Val.ARR_LEN);
+						a.bLabel(ok);
+					});
+				} else {
+					a.cmpR(false, ri, rl);
+					a.bcond(Asm.HS, deoptLabels[ins.deoptId]);
+				}
 
 			case SsaOp.GUARD_RANGE:
 				// args = [init, bound, baseInit, len], imm = minOff, imm2 = maxOff, imm64 = isIncl(1/0)

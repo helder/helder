@@ -905,8 +905,28 @@ class SsaX64 {
 			case SsaOp.GUARD_BOUNDS:
 				var ri = getGpr(ins.a, Asm.RAX);
 				var rl = getGpr(ins.b, Asm.RCX);
-				a.aluRR(Asm.CMP, 4, ri, rl);
-				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
+				if (ins.imm == 1 && ins.c >= 0) {
+					var chk = a.newLabel(), ok = a.newLabel();
+					a.aluRR(Asm.CMP, 4, ri, rl);
+					a.jcc(CC.AE, chk);
+					a.bind(ok);
+					var dl = deoptLabels[ins.deoptId];
+					var cId = ins.c;
+					cold.push(() -> {
+						a.bind(chk);
+						a.jcc(CC.NE, dl);
+						var raPtr = getGpr(cId, Asm.RDX);
+						a.aluRM(Asm.CMP, 4, rl, new M(raPtr, Val.ARR_CAP));
+						a.jcc(CC.AE, dl);
+						a.movRR(4, Asm.R11, rl);
+						a.aluRI(Asm.ADD, 4, Asm.R11, 1);
+						a.store(4, new M(raPtr, Val.ARR_LEN), Asm.R11);
+						a.jmp(ok);
+					});
+				} else {
+					a.aluRR(Asm.CMP, 4, ri, rl);
+					a.jcc(CC.AE, deoptLabels[ins.deoptId]);
+				}
 
 			case SsaOp.GUARD_RANGE:
 				// args = [init, bound, baseInit, len], imm = minOff, imm2 = maxOff, imm64 = isIncl(1/0)
