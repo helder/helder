@@ -2595,7 +2595,10 @@ class SsaBuilder {
 class SsaRegAlloc {
 	public static inline var LOC_REMAT = -0x40000000;
 
-	public static function run(fn:SsaFunc, calleeGprs:Array<Int>, callerGprs:Array<Int>, calleeFprs:Array<Int>, callerFprs:Array<Int>) {
+	// twoAddress (x86-64): an op whose operand dies at it may take that operand's register
+	// for its result, which a two-operand ISA otherwise copies first (see coalesceSrc).
+	public static function run(fn:SsaFunc, calleeGprs:Array<Int>, callerGprs:Array<Int>, calleeFprs:Array<Int>, callerFprs:Array<Int>,
+			twoAddress:Bool = false) {
 		var nv = fn.insts.length;
 		var start = [for (_ in 0...nv) 0x3FFFFFFF];
 		var end   = [for (_ in 0...nv) -1];
@@ -2665,6 +2668,7 @@ class SsaRegAlloc {
 					if (start[ins.id] > p) start[ins.id] = p;
 					if (end[ins.id] < p) end[ins.id] = p;
 					if (maxDepth[ins.id] < d) maxDepth[ins.id] = d;
+					weight[ins.id] += bw; // spilled, its definition is a store
 				}
 				function useAt(vid:Int, up:Int) {
 					if (vid >= 0) {
@@ -2783,7 +2787,54 @@ class SsaRegAlloc {
 		var usedCalleeG:Map<Int, Bool> = new Map();
 		var usedCalleeF:Map<Int, Bool> = new Map();
 
+		var isFprPool = false;
+
+		// Whether value `x` is read by instruction `ins`'s deopt snapshot (frames included).
+		function inSnapshot(ins:SsaInst, x:Int):Bool {
+			var di = ins.deoptId;
+			while (di >= 0) {
+				var d = fn.deopts[di];
+				if (d.vals.indexOf(x) >= 0 || d.fnValId == x || d.ctorThisValId == x) return true;
+				if (d.virtObjs != null) for (vo in d.virtObjs) if (vo.ntValId == x || vo.fieldVals.indexOf(x) >= 0) return true;
+				di = d.parentDeoptId;
+			}
+			return false;
+		}
+
+		// The operand of v's instruction whose register v may take (-1: none): one whose last
+		// use is that instruction, of an op the x64 emitter computes in place (it reads every
+		// other operand first, or b from its own register). An op that can deopt after writing
+		// its result only takes an operand its deopt snapshot does not read. Commutative ops
+		// may take b's register instead.
+		function coalesceSrc(v:Int, active:Array<Int>):Int {
+			var ins = fn.insts[v];
+			var s = start[v];
+			var commutative = false, deoptsAfter = false;
+			switch ins.op {
+				case SsaOp.ADD_I32 | SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.MUL_I32 | SsaOp.ADD_F64 | SsaOp.MUL_F64:
+					commutative = true;
+				case SsaOp.SUB_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32 | SsaOp.BOX_I32 | SsaOp.UNBOX_I32
+					| SsaOp.LOAD_SLOT | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_DATA | SsaOp.SUB_F64 | SsaOp.DIV_F64 | SsaOp.SQRT_F64
+					| SsaOp.MIN_I32 | SsaOp.MAX_I32:
+				case SsaOp.ADD_I32_OVF | SsaOp.MUL_I32_OVF:
+					commutative = true;
+					deoptsAfter = true;
+				case SsaOp.SUB_I32_OVF | SsaOp.NEG_I32_OVF | SsaOp.GUARD_OBJ_SHAPE | SsaOp.GUARD_OBJ_SHAPES | SsaOp.GUARD_ARR:
+					deoptsAfter = true;
+				case _:
+					return -1;
+			}
+			function ok(x:Int):Bool {
+				return x >= 0 && end[x] == s && fn.loc[x] >= 0 && (fn.insts[x].rep == SsaRep.F64) == isFprPool
+					&& active.indexOf(x) >= 0 && !(deoptsAfter && inSnapshot(ins, x));
+			}
+			if (ok(ins.a)) return ins.a;
+			if (commutative && ins.b != ins.a && ok(ins.b)) return ins.b;
+			return -1;
+		}
+
 		function allocPool(isFpr:Bool, callee:Array<Int>, caller:Array<Int>, usedCallee:Map<Int, Bool>) {
+			isFprPool = isFpr;
 			var order:Array<Int> = [];
 			for (v in 0...nv) {
 				if (fn.insts[v].dead || end[v] < start[v] || !SsaOp.hasResult(fn.insts[v].op)) continue;
@@ -2816,6 +2867,18 @@ class SsaRegAlloc {
 
 				var chosen = -1;
 				var canUseCallerAroundOuterCall = crossesCall[v] && hotDepth[v] > maxCallDepth[v];
+				if (twoAddress) {
+					var cs = coalesceSrc(v, active);
+					if (cs >= 0) {
+						var r = fn.loc[cs];
+						if (!crossesCall[v] || callee.indexOf(r) >= 0 || canUseCallerAroundOuterCall) {
+							active.remove(cs);
+							fn.loc[v] = r;
+							active.push(v);
+							continue;
+						}
+					}
+				}
 				if (!crossesCall[v] && freeCaller.length > 0) {
 					chosen = freeCaller.pop();
 				} else if (freeCallee.length > 0) {
@@ -2829,17 +2892,20 @@ class SsaRegAlloc {
 					fn.loc[v] = chosen;
 					active.push(v);
 				} else {
-					// Spill strictly shallower hotDepth active interval (deopt-only = -1!), else furthest-ending eligible active interval
+					// Spill whichever of v and the eligible active intervals costs least per
+					// position it frees: loop-weighted defs and uses (8^depth each; deopt-only uses
+					// weigh 0) over the interval's length, then the furthest-ending.
+					inline function density(x:Int):Float return weight[x] / (end[x] - start[x] + 2.0);
 					var bestIdx = -1;
-					var bestD = hotDepth[v];
+					var bestW = density(v);
 					var bestEnd = end[v];
 					for (i in 0...active.length) {
 						var av = active[i];
 						var r = fn.loc[av];
 						if (crossesCall[v] && !canUseCallerAroundOuterCall && callee.indexOf(r) < 0) continue;
-						var ad = hotDepth[av];
-						if (ad < bestD || (ad == bestD && end[av] > bestEnd)) {
-							bestD = ad;
+						var aw = density(av);
+						if (aw < bestW || (aw == bestW && end[av] > bestEnd)) {
+							bestW = aw;
 							bestEnd = end[av];
 							bestIdx = i;
 						}

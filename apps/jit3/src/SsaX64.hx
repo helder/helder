@@ -44,7 +44,7 @@ class SsaX64 {
 		var ssa = SsaBuilder.build(p);
 		if (ssa == null) return Ptr.nil();
 		var w = isWindows();
-		SsaRegAlloc.run(ssa, CALLEE_GPRS, w ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV, CALLEE_FPRS, w ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV);
+		SsaRegAlloc.run(ssa, CALLEE_GPRS, w ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV, CALLEE_FPRS, w ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV, true);
 		SsaBuilder.dumpFuncSsa(ssa);
 		var c = new SsaX64(ssa, w);
 		return c.emit();
@@ -694,7 +694,11 @@ class SsaX64 {
 		var d = gdst(ins.id);
 		var bi = fn.insts[ins.b];
 		var lb = fn.loc[ins.b];
-		if (bi.op == SsaOp.CONST_I32 && op >= 0) {
+		if (lb == d && ins.a != ins.b) {
+			// commutative op whose result took b's register (SsaRegAlloc.coalesceSrc): d = b <op> a
+			var ra = getGpr(ins.a, Asm.RCX);
+			if (op >= 0) a.aluRR(op, 4, d, ra) else a.imulRR(4, d, ra);
+		} else if (bi.op == SsaOp.CONST_I32 && op >= 0) {
 			getGprIn(ins.a, d);
 			a.aluRI(op, 4, d, bi.imm);
 		} else if (bi.op == SsaOp.CONST_I32) {
@@ -1109,8 +1113,10 @@ class SsaX64 {
 
 			case SsaOp.MUL_I32_OVF:
 				var d = gdst(ins.id);
-				var r2 = getGpr(ins.b, Asm.RCX);
-				getGprIn(ins.a, d);
+				// x in d's register (b's when the result took it: SsaRegAlloc.coalesceSrc), times y
+				var bInD = fn.loc[ins.b] == d && ins.a != ins.b;
+				var r2 = getGpr(bInD ? ins.a : ins.b, Asm.RCX);
+				getGprIn(bInD ? ins.b : ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
 				a.movRR(4, Asm.RDX, d);
 				a.imulRR(4, d, r2);
@@ -1216,7 +1222,11 @@ class SsaX64 {
 				var sseOp = switch ins.op { case SsaOp.ADD_F64: 0x58; case SsaOp.SUB_F64: 0x5C; case SsaOp.MUL_F64: 0x59; case _: 0x5E; };
 				var xd = xdst(ins.id);
 				var lb = fn.loc[ins.b];
-				if (lb < 0 && lb != SsaRegAlloc.LOC_REMAT) {
+				if (lb >= 0 && Asm.XMM0 + lb == xd && ins.a != ins.b) {
+					// add/mul whose result took b's register (SsaRegAlloc.coalesceSrc): d = b <op> a
+					var f1 = getFpr(ins.a, Asm.XMM0 + 1);
+					a.sdRR(sseOp, xd, f1);
+				} else if (lb < 0 && lb != SsaRegAlloc.LOC_REMAT) {
 					var f1 = getFpr(ins.a, xd);
 					a.movsdRR(xd, f1);
 					a.sdRM(sseOp, xd, new M(Asm.RBP, spillOff(lb)));
