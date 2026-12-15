@@ -18,8 +18,12 @@ import hxmc.unsafe.Ptr;
 @:hxmc.unsafe(gc)
 class SsaX64 {
 	static inline var R_REGS = Asm.RBX;
+	// TAG_INT (0xFFFF << 48), set in the prologue: an int box is `or r, R13`, an int check
+	// `cmp r, R13`. Never allocated. Saved and restored like T1 does, so the prologue may set it
+	// whoever the caller is (JIT code and the entry trampoline already hold the same value).
+	static inline var R_TINT = Asm.R13;
 
-	static var CALLEE_GPRS = [Asm.R12, Asm.R13, Asm.R14, Asm.R15];
+	static var CALLEE_GPRS = [Asm.R12, Asm.R14, Asm.R15];
 	static var CALLER_GPRS_SYSV = [Asm.R8, Asm.R9, Asm.R10, Asm.RSI, Asm.RDI];
 	static var CALLER_GPRS_WIN  = [Asm.R8, Asm.R9, Asm.R10];
 	static var CALLEE_FPRS:Array<Int> = [];
@@ -65,13 +69,10 @@ class SsaX64 {
 
 	function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
 	function boxIntTag(r:Int) {
-		movI64(Asm.R11, Val.TAG_INT());
-		a.aluRR(Asm.OR, 8, r, Asm.R11);
+		a.aluRR(Asm.OR, 8, r, R_TINT);
 	}
 	function cmpTint(r:Int) {
-		var sc = r == Asm.R11 ? Asm.RAX : Asm.R11;
-		movI64(sc, Val.TAG_INT());
-		a.aluRR(Asm.CMP, 8, r, sc);
+		a.aluRR(Asm.CMP, 8, r, R_TINT);
 	}
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
@@ -344,7 +345,8 @@ class SsaX64 {
 
 		// ---- Prologue ----
 		// Save RBP, RBX, plus ONLY actually-used callee GPRs (R12/R13/R14/R15)!
-		var usedCallee = fn.usedCalleeGprs;
+		// R13 is written below (TAG_INT), so it is saved like an allocated callee register.
+		var usedCallee = fn.usedCalleeGprs.concat([R_TINT]);
 		var nPushed = 1 + usedCallee.length + (win ? 2 : 0);
 		this.slotBase = -(nPushed + 1) * 8;
 		a.push(Asm.RBP);
@@ -360,6 +362,7 @@ class SsaX64 {
 		var baseLocals = (win ? 64 : 32) + spillBytes;
 		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
+		movI64(R_TINT, Val.TAG_INT());
 
 		if (win) {
 			a.movRR(8, R_REGS, Asm.RCX);
@@ -1454,8 +1457,7 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				var notInt = a.newLabel(), notDbl = a.newLabel(), notSpec = a.newLabel(), notStr = a.newLabel(), ret0 = a.newLabel(), ret1 = a.newLabel(), done = a.newLabel();
 				// Fast 1: INT (>= TAG_INT)
-				movI64(Asm.RCX, Val.TAG_INT());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
+				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT);
 				a.jcc(CC.B, notInt);
 				a.testRR(4, Asm.RAX, Asm.RAX);
 				a.jcc(CC.E, ret0);
@@ -2337,9 +2339,8 @@ class SsaX64 {
 				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
 				var eqCC = ins.imm == 1 ? CC.E : CC.NE;
 				// Fast 1: both INT (>= TAG_INT)
-				movI64(Asm.RDX, Val.TAG_INT());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX); a.jcc(CC.B, notBothInt);
-				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX); a.jcc(CC.B, notBothInt);
+				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, notBothInt);
+				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, notBothInt);
 				a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
 				a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.RCX);
 				a.cmovRR(eqCC, 4, Asm.RDX, Asm.R11);
@@ -2350,12 +2351,12 @@ class SsaX64 {
 				movI64(Asm.R11, Val.TAG_MIN());
 				var aIsDbl = a.newLabel(), aGotF = a.newLabel(), bIsDbl = a.newLabel(), bGotF = a.newLabel();
 				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.B, aIsDbl);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX); a.jcc(CC.B, notBothNum);
+				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, notBothNum);
 				a.cvtsi2sd(4, Asm.XMM0, Asm.RAX); a.jmp(aGotF);
 				a.bind(aIsDbl); a.movqXR(Asm.XMM0, Asm.RAX);
 				a.bind(aGotF);
 				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.R11); a.jcc(CC.B, bIsDbl);
-				a.aluRR(Asm.CMP, 8, Asm.RCX, Asm.RDX); a.jcc(CC.B, notBothNum);
+				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, notBothNum);
 				a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX); a.jmp(bGotF);
 				a.bind(bIsDbl); a.movqXR(Asm.XMM0 + 1, Asm.RCX);
 				a.bind(bGotF);
@@ -2572,8 +2573,7 @@ class SsaX64 {
 							getGprIn(ins.args[i], Asm.RAX);
 							if (fn.insts[ins.args[i]].rep == SsaRep.I32) {
 								a.movRR(4, Asm.RAX, Asm.RAX);
-								movI64(Asm.RDX, Val.TAG_INT());
-								a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
+								a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
 							}
 							a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
 						}
