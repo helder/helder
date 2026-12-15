@@ -1585,15 +1585,17 @@ class Ir {
 				}
 				var inlN = (k > 0 && k <= 2) ? 2 : (k > 4 ? 8 : 4);
 				Mem.setI32(p.ins, i * 8 + 4, inlN);
-			} else if (iop == IrOp.LOAD_THIS) {
+			} else if (iop == IrOp.LOAD_THIS || (iop == IrOp.MOV && thisAliases.indexOf(ib) >= 0)) {
 				if (thisAliases.indexOf(ia) < 0) thisAliases.push(ia);
 			} else if (iop == IrOp.SET_PROP && thisAliases.indexOf(ia) >= 0) {
 				thisSetProps++;
 			} else if (iop == IrOp.CALL || iop == IrOp.CALL_METHOD || iop == IrOp.CALL_SUPER) {
 				hasThisCall = true;
+			} else if (ia != p.thisReg && thisAliases.indexOf(ia) >= 0 && iop != IrOp.DEF_PROP && iop != IrOp.SET_ELEM && iop != IrOp.JMP_T && iop != IrOp.JMP_F && iop != IrOp.RET) {
+				thisAliases.remove(ia);
 			}
 		}
-		p.ctorInlineN = (p.isDerivedCtor || hasThisCall || thisSetProps > 4) ? 8 : (thisSetProps > 0 && thisSetProps <= 2 ? 2 : 4);
+		p.ctorInlineN = (p.isDerivedCtor || hasThisCall || thisSetProps > 4) ? 8 : 4;
 
 		return p;
 	}

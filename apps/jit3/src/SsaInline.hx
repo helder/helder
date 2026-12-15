@@ -1,6 +1,7 @@
 import Ir;
 import SsaIr;
 import SsaOpt;
+import SsaSra;
 import Val;
 import hxmc.I64;
 import hxmc.unsafe.Mem;
@@ -17,13 +18,25 @@ class SsaInline {
 	static inline var MAX_POLY_INS      = 80;
 	static inline var MAX_POLY_SUM      = 220;
 	static inline var MAX_TOTAL_SSA     = 1500;
+	static inline var MAX_LOOP_LEAF_SSA = 2200;
+
+	static function liveInstCount(fn:SsaFunc):Int {
+		var c = 0;
+		for (bid in fn.rpo) {
+			var blk = fn.blocks[bid];
+			for (phi in blk.phis) if (!phi.dead) c++;
+			for (ins in blk.insts) if (!ins.dead) c++;
+		}
+		return c;
+	}
 
 	public static function run(fn:SsaFunc) {
 		var didAny = false;
 		for (round in 0...MAX_ROUNDS) {
-			if (fn.insts.length >= MAX_TOTAL_SSA) break;
+			var liveCount = liveInstCount(fn);
+			if (liveCount >= MAX_LOOP_LEAF_SSA) break;
 			var changed = false;
-			// Prioritize hot inner loops first so cold setup blocks don't exhaust MAX_TOTAL_SSA!
+			// Prioritize hot inner loops first so cold setup blocks don't exhaust budget!
 			var loopDepth = [for (_ in 0...fn.blocks.length) 0];
 			for (bid in fn.rpo) {
 				var blk = fn.blocks[bid];
@@ -40,7 +53,9 @@ class SsaInline {
 				return d != 0 ? d : fn.blocks[a].rpoIdx - fn.blocks[b].rpoIdx;
 			});
 			for (bid in workBlks) {
-				if (fn.insts.length >= MAX_TOTAL_SSA) break;
+				if (liveCount >= MAX_LOOP_LEAF_SSA) break;
+				var inLoop = loopDepth[bid] > 0;
+				if (!inLoop && liveCount >= MAX_TOTAL_SSA) continue;
 				var b = fn.blocks[bid];
 				var i = 0;
 				while (i < b.insts.length) {
@@ -66,8 +81,10 @@ class SsaInline {
 									if (initPid >= 0 && initPid < Ir.protos.length) {
 										var initP = Ir.protos[initPid];
 										var initFn = Rt.getProp(cproto, cp.forwardInitKey);
-										if (Val.isFn(initFn) && Mem.getI32(Val.asPtr(initFn), Val.FN_PROTO_ID) == initPid && canInline(fn, ip, initP, true, MAX_MONO_INS)) {
+										if (Val.isFn(initFn) && Mem.getI32(Val.asPtr(initFn), Val.FN_PROTO_ID) == initPid && canInline(fn, ip, initP, true, MAX_MONO_INS, liveCount, inLoop)) {
+											var prevLen = fn.insts.length;
 											if (inlineMono(fn, b, i, ins, initP, true, tpid, cproto, initFn)) {
+												liveCount += fn.insts.length - prevLen;
 												didAny = true;
 												changed = true;
 												break;
@@ -75,8 +92,10 @@ class SsaInline {
 										}
 									}
 								}
-							} else if (canInline(fn, ip, cp, isCtor, MAX_MONO_INS)) {
+							} else if (canInline(fn, ip, cp, isCtor, MAX_MONO_INS, liveCount, inLoop)) {
+								var prevLen = fn.insts.length;
 								if (inlineMono(fn, b, i, ins, cp, isCtor)) {
+									liveCount += fn.insts.length - prevLen;
 									didAny = true;
 									changed = true;
 									break; // b was split; remaining insts moved to B_post (handled next round)
@@ -95,12 +114,15 @@ class SsaInline {
 									for (prev in cps) if (prev.id == pk) { dup = true; break; }
 									if (dup) { ok = false; break; }
 									var cpk = Ir.protos[pk];
-									if (!canInline(fn, ip, cpk, false, MAX_POLY_INS)) { ok = false; break; }
+									if (!canInline(fn, ip, cpk, false, MAX_POLY_INS, liveCount, inLoop)) { ok = false; break; }
 									sumIns += cpk.insLen;
 									cps.push(cpk);
 								}
-								if (ok && sumIns <= MAX_POLY_SUM && fn.insts.length + sumIns * 4 <= MAX_TOTAL_SSA) {
+								var polyCap = (inLoop && sumIns <= 60) ? MAX_LOOP_LEAF_SSA : MAX_TOTAL_SSA;
+								if (ok && sumIns <= MAX_POLY_SUM && liveCount + sumIns * 4 <= polyCap) {
+									var prevLen = fn.insts.length;
 									if (inlinePolymorphic(fn, b, i, ins, cps)) {
+										liveCount += fn.insts.length - prevLen;
 										didAny = true;
 										changed = true;
 										break;
@@ -112,17 +134,22 @@ class SsaInline {
 					i++;
 				}
 			}
-			if (changed) SsaOpt.recomputeRpo(fn) else break;
+			if (changed) {
+				SsaOpt.recomputeRpo(fn);
+				SsaBuilder.refineTypes(fn);
+				if (SsaSra.run(fn)) SsaBuilder.refineTypes(fn);
+			} else break;
 		}
 		if (didAny) SsaOpt.recomputeRpo(fn);
 	}
 
-	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int):Bool {
+	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int, liveCount:Int, inLoop:Bool):Bool {
 		if (cp == null || cp.id == fn.p.id || cp.id == callerP.id) return false;
 		if (cp.closureVars.length > 0 || cp.deoptCount >= 9) return false;
 		var lim = fn.p.insLen > 160 ? 55 : maxIns;
 		if (cp.insLen < 1 || cp.insLen > lim) return false;
-		if (fn.insts.length + cp.insLen * 4 > MAX_TOTAL_SSA) return false;
+		var cap = (inLoop && cp.insLen <= 30) ? MAX_LOOP_LEAF_SSA : MAX_TOTAL_SSA;
+		if (liveCount + cp.insLen * 4 > cap) return false;
 		return SsaBuilder.canCompileForInline(cp);
 	}
 

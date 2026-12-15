@@ -759,6 +759,13 @@ class Rt {
 			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
 			var inlN = (pid >= 0 && pid < Ir.protos.length) ? Ir.protos[pid].ctorInlineN : 4;
 			Heap.markProto(val, false, inlN);
+			if (Val.isObj(val)) {
+				var po = Val.asPtr(val);
+				var rsh = Mem.getPtr(po, Val.OBJ_OVERFLOW);
+				if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getI32(rsh, Val.SH_INLINE_N) < inlN) {
+					Mem.setPtr(po, Val.OBJ_OVERFLOW, Heap.newRootShape(inlN));
+				}
+			}
 			Mem.setI64(f, Val.FN_CTOR_PROTO, val);
 			Heap.writeBarrierVal(f, val);
 			Heap.bumpEpoch();

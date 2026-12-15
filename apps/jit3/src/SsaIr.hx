@@ -1966,7 +1966,7 @@ class SsaBuilder {
 		}
 	}
 
-	static function refineTypes(fn:SsaFunc) {
+	public static function refineTypes(fn:SsaFunc) {
 		var changed = true;
 		var iter = 0;
 		while (changed && iter < 8) {
@@ -2124,7 +2124,7 @@ class SsaBuilder {
 		return cur;
 	}
 
-	static function unwrapDeoptBoxes(fn:SsaFunc) {
+	public static function unwrapDeoptBoxes(fn:SsaFunc) {
 		for (d in fn.deopts) {
 			for (i in 0...d.vals.length) {
 				if (d.vals[i] >= 0) d.vals[i] = unwrapDeoptVal(fn, d.vals[i]);
@@ -2142,7 +2142,7 @@ class SsaBuilder {
 		}
 	}
 
-	static function dce(fn:SsaFunc) {
+	public static function dce(fn:SsaFunc) {
 		var n = fn.insts.length;
 		var used = [for (_ in 0...n) false];
 		var work:Array<Int> = [];
