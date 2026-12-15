@@ -263,6 +263,7 @@ class SsaInline {
 
 		// 4. Wire operands, deoptIds, block preds/succs, and terminators!
 		var retEdges:Array<{bid:Int, val:Int}> = [];
+		var throwEdges:Array<Int> = [];
 		var allRetUndef = true;
 
 		for (cbid in calleeFn.rpo) {
@@ -316,6 +317,7 @@ class SsaInline {
 				nb.termT0 = postBlk.id;
 				nb.succs = [postBlk.id];
 				retEdges.push({bid: nb.id, val: rv});
+				if (endsInThrow(cb)) throwEdges.push(retEdges.length - 1);
 			} else {
 				nb.term = cb.term;
 				nb.termCmp = cb.termCmp;
@@ -330,7 +332,31 @@ class SsaInline {
 			}
 		}
 
+		// A callee block that ends in `throw` never reaches its RET: the H_THROW helper always
+		// returns EXC and checkExc leaves through the exception exit. Wiring its dummy `undefined`
+		// into the call's return value would merge it with real results (blocking SRA of returned
+		// allocations and polluting the result's type), so give it no successor instead. Keep the
+		// edge when every return is a throw, so `post` stays reachable as before.
+		if (throwEdges.length > 0 && throwEdges.length < retEdges.length) {
+			var kept:Array<{bid:Int, val:Int}> = [];
+			for (k in 0...retEdges.length) {
+				var e = retEdges[k];
+				if (throwEdges.indexOf(k) < 0) { kept.push(e); continue; }
+				var tb = fn.blocks[e.bid];
+				tb.term = SsaTerm.RET;
+				tb.termA = e.val;
+				tb.termT0 = -1;
+				tb.succs = [];
+			}
+			retEdges = kept;
+		}
 		return {entryBid: entryBid, retEdges: retEdges, allRetUndef: allRetUndef};
+	}
+
+	static function endsInThrow(cb:SsaBlock):Bool {
+		var i = cb.insts.length - 1;
+		while (i >= 0 && (cb.insts[i].dead || cb.insts[i].op == SsaOp.CONST_VAL)) i--;
+		return i >= 0 && cb.insts[i].op == SsaOp.UNARY_VAL_HELPER && cb.insts[i].imm == JitA64.H_THROW;
 	}
 
 	// Split block `b` at instruction index `idx` into `b` (pre) and a newly created `postBlk`.

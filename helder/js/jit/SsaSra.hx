@@ -15,6 +15,18 @@ import hxmc.I64;
 @:hxmc.unsafe(gc)
 class SsaSra {
 	public static function run(fn:SsaFunc):Bool {
+		// A replaced container turns loads of its fields into the inner allocations themselves:
+		// guards and escapes of those inners are only visible to a fresh analysis.
+		var any = false;
+		for (round in 0...32) {
+			var k = runOnce(fn);
+			if (k > 0) any = true;
+			if (k != 2) break;
+		}
+		return any;
+	}
+
+	static function runOnce(fn:SsaFunc):Int {
 		// 1. Find candidate allocations (NEW_OBJ_H and ALLOC_CTOR_OBJ)
 		var cands:Array<Int> = [];
 		var isCand:Map<Int, Bool> = new Map();
@@ -28,7 +40,7 @@ class SsaSra {
 				}
 			}
 		}
-		if (cands.length == 0) return false;
+		if (cands.length == 0) return 0;
 
 		// 2. Map GUARD_OBJ_SHAPE(allocId, sid) -> allocId
 		var guardToAlloc:Map<Int, Int> = new Map();
@@ -135,6 +147,7 @@ class SsaSra {
 			for (aid in survivors) {
 				if (tryReplaceOne(fn, aid, idom, guardToAlloc)) {
 					anyReplaced = true;
+					for (dep in storeDeps) if (dep.container == aid) return 2;
 				}
 			}
 		}
@@ -143,7 +156,7 @@ class SsaSra {
 		if (tryReplacePhiClusters(fn, idom)) {
 			anyReplaced = true;
 		}
-		return anyReplaced;
+		return anyReplaced ? 1 : 0;
 	}
 
 	static function tryReplacePhiClusters(fn:SsaFunc, idom:Array<Int>):Bool {
@@ -610,6 +623,40 @@ class SsaSra {
 		var deadStores:Array<Int> = [];
 		// Pending Phis to add if analysis succeeds: { blk, slot, args }
 		var pendingPhis:Array<{blk:Int, phi:SsaInst}> = [];
+		var loopFixes:Array<{blk:Int, sid:Int, sh:I64, phis:Array<SsaInst>, entry:Array<Int>}> = [];
+		// Slots of `aid` stored anywhere in the natural loop of header `h`.
+		function storedInLoop(h:Int):Array<Bool> {
+			var inBody = new Map<Int, Bool>();
+			inBody.set(h, true);
+			var work:Array<Int> = [];
+			for (p in fn.blocks[h].preds) if (exitFld[p] == null && fn.blocks[p].rpoIdx >= 0 && !inBody.exists(p)) { inBody.set(p, true); work.push(p); }
+			while (work.length > 0) {
+				var x = work.pop();
+				for (p in fn.blocks[x].preds) if (!inBody.exists(p) && fn.blocks[p].rpoIdx >= 0) { inBody.set(p, true); work.push(p); }
+			}
+			var st = [for (_ in 0...Val.OBJ_INLINE_N) false];
+			for (bb in inBody.keys()) for (si in fn.blocks[bb].insts)
+				if (!si.dead && si.op == SsaOp.STORE_SLOT && guardToAlloc.get(si.a) == aid && si.imm >= 0 && si.imm < Val.OBJ_INLINE_N) st[si.imm] = true;
+			return st;
+		}
+		var clearEntry:Array<Int> = [];
+		function isRef(v:Int):Bool return v >= 0 && (v == aid || guardToAlloc.get(v) == aid);
+		function refsOne(d:SsaDeopt):Bool {
+			if (isRef(d.fnValId) || isRef(d.ctorThisValId)) return true;
+			for (v in d.vals) if (isRef(v)) return true;
+			if (d.virtObjs != null) for (vo in d.virtObjs) {
+				if (isRef(vo.ntValId)) return true;
+				for (v in vo.fieldVals) if (isRef(v)) return true;
+			}
+			return false;
+		}
+		function chainRefs(did:Int):Bool {
+			while (did >= 0) {
+				if (refsOne(fn.deopts[did])) return true;
+				did = fn.deopts[did].parentDeoptId;
+			}
+			return false;
+		}
 		// Pending deopt snapshots: deoptId -> { slots, ctorThis, virtRefs, sid, shPtr, fields }
 		var deoptSnaps:Map<Int, {slots:Array<Int>, ctorThis:Bool, virtRefs:Array<{vo:SsaVirtObj, fi:Int}>, sid:Int, shPtr:I64, fields:Array<Int>}> = new Map();
 
@@ -687,6 +734,25 @@ class SsaSra {
 			if (!allStoresInDefBlk) break;
 		}
 
+		// Is `defBlk` inside a loop? Carrying an object through a loop header turns one pointer into
+		// several loop-live values (its fields, and for deopts its constructor); that only pays when
+		// the allocation itself repeats. Otherwise a loop header still ends the walk.
+		var defInLoop = false;
+		for (h in fn.rpo) {
+			if (defInLoop) break;
+			if (!SsaOpt.dominates(idom, h, defBlk)) continue;
+			var body = new Map<Int, Bool>();
+			var work:Array<Int> = [];
+			for (p in fn.blocks[h].preds) if (fn.blocks[p].rpoIdx >= 0 && SsaOpt.dominates(idom, h, p)) { body.set(p, true); work.push(p); }
+			if (work.length == 0) continue;
+			body.set(h, true);
+			while (work.length > 0) {
+				var x = work.pop();
+				for (p in fn.blocks[x].preds) if (!body.exists(p) && fn.blocks[p].rpoIdx >= 0) { body.set(p, true); work.push(p); }
+			}
+			if (body.exists(defBlk)) defInLoop = true;
+		}
+
 		// Walk blocks in RPO order, tracking state through all blocks dominated by `defBlk`
 		var seenDef = false;
 		for (bid in fn.rpo) {
@@ -713,12 +779,16 @@ class SsaSra {
 			} else {
 				// Merge block: every reachable pred must already have been processed (no loop back-edge mutation!)
 				var activePreds:Array<Int> = [];
+				var backPreds = 0;
 				for (p in b.preds) {
 					if (fn.blocks[p].rpoIdx < 0) continue;
 					if (exitFld[p] == null) {
-						// Loop header where `aid` is live across a back-edge!
-						// Only safe if the loop does NOT mutate any slot of `aid` (checked below: bail cleanly!)
-						return false;
+						// Loop header where `aid` is live across a back-edge: its state there is not known
+						// yet. Give every present slot a loop phi; the back-edge args are filled in (and
+						// the shape at the back-edge checked) once the loop body has been walked.
+						if (!defInLoop) return false;
+						backPreds++;
+						continue;
 					}
 					activePreds.push(p);
 				}
@@ -729,13 +799,29 @@ class SsaSra {
 					if (exitSid[activePreds[pi]] != curSid || exitSh[activePreds[pi]] != curSh) return false;
 				}
 				curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+				var loopPhis:Array<SsaInst> = backPreds > 0 ? [for (_ in 0...Val.OBJ_INLINE_N) null] : null;
+				var loopStored = backPreds > 0 ? storedInLoop(bid) : null;
 				for (sl in 0...Val.OBJ_INLINE_N) {
 					var firstV = exitFld[activePreds[0]][sl];
 					var same = true;
 					for (pi in 1...activePreds.length) {
 						if (exitFld[activePreds[pi]][sl] != firstV) { same = false; break; }
 					}
-					if (same) {
+					if (backPreds > 0) {
+						// Slots absent on entry must stay absent (same shape) around the loop; slots the
+						// loop never stores keep their entry value (checked when the loop is closed).
+						if (firstV < 0 && same) continue;
+						if (same && !loopStored[sl]) { curF[sl] = firstV; continue; }
+						var phi = new SsaInst(fn.insts.length, SsaOp.PHI, SsaRep.VAL, bid);
+						fn.insts.push(phi);
+						phi.args = [for (p in b.preds) {
+							var fv = exitFld[p] != null ? exitFld[p][sl] : -1;
+							fv >= 0 ? fv : getUndef();
+						}];
+						pendingPhis.push({blk: bid, phi: phi});
+						loopPhis[sl] = phi;
+						curF[sl] = phi.id;
+					} else if (same) {
 						curF[sl] = firstV;
 					} else {
 						// Insert a VAL Phi in `b` merging all preds (in b.preds order!)
@@ -749,13 +835,21 @@ class SsaSra {
 						curF[sl] = phi.id;
 					}
 				}
+				if (backPreds > 0) loopFixes.push({blk: bid, sid: curSid, sh: curSh, phis: loopPhis, entry: curF.copy()});
+			}
+
+			// A block entry snapshot is rewritten like any other; only if it cannot be (it is shared with a
+			// point where the object differs) is it dropped at commit. LICM is its only reader and does
+			// without a preheader snapshot (it then hoists nothing that can deopt).
+			if (seenDef && curF != null && bid != defBlk && b.entryDeoptId >= 0 && chainRefs(b.entryDeoptId)) {
+				if (!recordDeoptChain(b.entryDeoptId, curSid, curSh, curF)) clearEntry.push(bid);
 			}
 
 			for (ins in b.insts) {
 				if (ins.dead) continue;
 				if (ins.id == aid) {
 					seenDef = true;
-					curSid = isCtor ? -1 : 1;
+					curSid = isCtor ? -1 : firstSid;
 					curSh = (0 : I64);
 					curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
 					continue;
@@ -767,6 +861,9 @@ class SsaSra {
 				if (ins.deoptId >= 0 && !(ins.op == SsaOp.GUARD_OBJ_SHAPE && ins.a == aid)) {
 					if (!recordDeoptChain(ins.deoptId, curSid, curSh, curF)) return false;
 				}
+				// A call that may still be inlined later chains its callee's snapshots to these.
+				if (ins.callPreDeopt >= 0 && !recordDeoptChain(ins.callPreDeopt, curSid, curSh, curF)) return false;
+				if (ins.callPostDeopt >= 0 && !recordDeoptChain(ins.callPostDeopt, curSid, curSh, curF)) return false;
 
 				if (ins.op == SsaOp.GUARD_OBJ_SHAPE && ins.a == aid) {
 					if (curSid == -1) {
@@ -806,6 +903,68 @@ class SsaSra {
 
 		if (!seenDef) return false;
 
+		// Every snapshot that still names the allocation must have been rewritten above: a stale
+		// reference would resume the interpreter with the (dead or GUARD_CTOR_SHAPE) value id.
+		var cleared = new Map<Int, Bool>();
+		for (cb in clearEntry) cleared.set(cb, true);
+		var liveD = new Map<Int, Bool>();
+		function markLive(did:Int) {
+			while (did >= 0 && !liveD.exists(did)) { liveD.set(did, true); did = fn.deopts[did].parentDeoptId; }
+		}
+		for (lb in fn.rpo) {
+			var blk = fn.blocks[lb];
+			if (!cleared.exists(lb)) markLive(blk.entryDeoptId);
+			markLive(blk.termDeopt);
+			for (li in blk.insts) if (!li.dead && li.id != aid && !(li.op == SsaOp.GUARD_OBJ_SHAPE && li.a == aid)) { markLive(li.deoptId); markLive(li.callPreDeopt); markLive(li.callPostDeopt); }
+		}
+		for (d in fn.deopts) {
+			if (deoptSnaps.exists(d.id) || !liveD.exists(d.id)) continue;
+			if (refsOne(d)) return false;
+		}
+
+		// Every remaining use of the allocation (or of a guard on it) must be one the walk rewrites;
+		// anything else (e.g. a store into a container that was not replaced) would read a dead value.
+		var handled = new Map<Int, Bool>();
+		handled.set(aid, true);
+		for (g in deadGuards) handled.set(g, true);
+		for (x in deadStores) handled.set(x, true);
+		for (x in loadRepl.keys()) handled.set(x, true);
+		for (x in foldConst.keys()) handled.set(x, true);
+		var gone = new Map<Int, Bool>();
+		gone.set(aid, true);
+		for (g in deadGuards) gone.set(g, true);
+		function usesGone(v:Int):Bool return v >= 0 && (gone.exists(v) || guardToAlloc.get(v) == aid);
+		for (ub in fn.rpo) {
+			var blk = fn.blocks[ub];
+			for (ph in blk.phis) if (!ph.dead && ph.args != null) for (a in ph.args) if (usesGone(a)) return false;
+			for (ui in blk.insts) {
+				if (ui.dead || handled.exists(ui.id)) continue;
+				if (usesGone(ui.a) || usesGone(ui.b) || usesGone(ui.c)) return false;
+				if (ui.args != null) for (a in ui.args) if (usesGone(a)) return false;
+			}
+			if (usesGone(blk.termA) || usesGone(blk.termB)) return false;
+		}
+
+		// Close loop phis: each back-edge must carry the header's shape; fill in its slot values.
+		for (lf in loopFixes) {
+			var lb = fn.blocks[lf.blk];
+			for (k in 0...lb.preds.length) {
+				var p = lb.preds[k];
+				if (fn.blocks[p].rpoIdx < 0) continue;
+				if (exitFld[p] == null) return false;
+				if (exitSid[p] != lf.sid || exitSh[p] != lf.sh) return false;
+				for (sl in 0...Val.OBJ_INLINE_N) {
+					var ph = lf.phis[sl];
+					if (ph == null) {
+						if (exitFld[p][sl] != lf.entry[sl]) return false;
+					} else {
+						var fv = exitFld[p][sl];
+						ph.args[k] = fv >= 0 ? fv : getUndef();
+					}
+				}
+			}
+		}
+
 		// Verify all deopt snapshots have a valid known shape if isCtor && fields > 0
 		for (did in deoptSnaps.keys()) {
 			var sn = deoptSnaps.get(did);
@@ -816,6 +975,7 @@ class SsaSra {
 		}
 
 		// ---- Commit Scalar Replacement! ----
+		for (cb in clearEntry) fn.blocks[cb].entryDeoptId = -1;
 		for (pp in pendingPhis) fn.blocks[pp.blk].phis.push(pp.phi);
 
 		var subst = [for (_ in 0...fn.insts.length) -1];

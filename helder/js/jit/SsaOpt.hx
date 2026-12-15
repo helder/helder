@@ -885,7 +885,6 @@ class SsaOpt {
 		var hd = fn.deopts[hb.entryDeoptId];
 		var hdProto = (hd.protoId >= 0 && hd.protoId < Ir.protos.length) ? Ir.protos[hd.protoId] : fn.p;
 		if (hdProto.hasDeoptedPc(hd.pc)) return -1;
-		if (hd.virtObjs != null) return -1; // keep preheader deopt simple when virtObjs live at header
 		// Map each phi in hb.phis -> its preheader incoming arg (args[0] since ph is hb.preds[0])
 		var phiPre:Map<Int, Int> = new Map();
 		for (phi in hb.phis) {
@@ -893,9 +892,11 @@ class SsaOpt {
 				phiPre.set(phi.id, phi.args[0]);
 			}
 		}
-		var newVals:Array<Int> = [];
-		for (vid in hd.vals) {
+		// Map a header value to its preheader value; every value MUST be defined outside L (strictly before ph)!
+		// -2 and below name scalar-replaced objects (rebuilt from virtObjs), which carry no value of their own.
+		function mapPre(vid:Int):Int {
 			var mv = vid;
+			if (mv <= -2 && hd.virtObjs != null) return mv;
 			if (mv >= 0) {
 				var ins0 = fn.insts[mv];
 				if ((ins0.op == SsaOp.BOX_I32 || ins0.op == SsaOp.BOX_F64 || ins0.op == SsaOp.BOX_BOOL) && phiPre.exists(ins0.a)) {
@@ -904,9 +905,29 @@ class SsaOpt {
 					mv = phiPre.get(mv);
 				}
 			}
-			// Every value in preheader deopt MUST be defined outside L (strictly before ph)!
 			if (mv < 0 || fn.insts[mv].dead || L.body.exists(fn.insts[mv].blk)) return -1;
+			return mv;
+		}
+		var newVals:Array<Int> = [];
+		for (vid in hd.vals) {
+			var mv = mapPre(vid);
+			if (mv == -1) return -1;
 			newVals.push(mv);
+		}
+		var newVos:Array<SsaVirtObj> = null;
+		if (hd.virtObjs != null) {
+			newVos = [];
+			for (vo in hd.virtObjs) {
+				var nt = vo.ntValId;
+				if (nt >= 0) { nt = mapPre(nt); if (nt == -1) return -1; }
+				var fv:Array<Int> = [];
+				for (f in vo.fieldVals) {
+					var mf = mapPre(f);
+					if (mf == -1) return -1;
+					fv.push(mf);
+				}
+				newVos.push(new SsaVirtObj(vo.matId, vo.deoptSlotIdx, vo.isCtor, nt, vo.shapePtr, vo.shapeId, fv));
+			}
 		}
 		var ndId = fn.addDeopt(hd.pc, hd.vregs.copy(), newVals);
 		var nd = fn.deopts[ndId];
@@ -916,6 +937,7 @@ class SsaOpt {
 		nd.retVreg = hd.retVreg;
 		nd.isCtor = hd.isCtor;
 		nd.ctorThisValId = hd.ctorThisValId;
+		nd.virtObjs = newVos;
 		return ndId;
 	}
 
