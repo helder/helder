@@ -47,6 +47,7 @@ class Rt {
 	public static var abProto:I64 = (0 : I64);
 	public static var dvProto:I64 = (0 : I64);
 	public static var isCtorCall:Bool = false;
+	public static var curBuiltinFn:Ptr = Ptr.nil();
 
 	// Well-known symbols (Ptr Sym*)
 	public static var symIterator:Ptr = Ptr.nil();
@@ -722,6 +723,7 @@ class Rt {
 			}
 		}
 		RegExpRt.traceRoots(markVal, markPtr);
+		PromiseRt.traceRoots(markVal, markPtr);
 		if (hasExc) markVal(excVal);
 		markPtr(sLength); markPtr(sPrototype); markPtr(sConstructor);
 		markPtr(sMessage); markPtr(sName); markPtr(sValue); markPtr(sDone);
@@ -759,6 +761,13 @@ class Rt {
 
 	public static function makeNativeFn(builtinId:Int, arity:Int):I64 {
 		return Val.ofFn(Heap.newFn(-(builtinId + 1), arity, Ptr.nil(), Ptr.nil(), Val.NULL()));
+	}
+
+	public static function makeBoundNative(builtinId:Int, arity:Int, stateVal:I64):I64 {
+		var f = Heap.newFn(-(builtinId + 1), arity, Ptr.nil(), Ptr.nil(), Val.NULL());
+		Mem.setI64(f, Val.FN_HOME, stateVal);
+		Heap.writeBarrierVal(f, stateVal);
+		return Val.ofFn(f);
 	}
 
 	public static function init() {
@@ -1212,6 +1221,7 @@ class Rt {
 		Ir.setGlobal("performance", Val.ofObj(perfObj));
 
 		RegExpRt.init();
+		PromiseRt.init();
 		evalFnVal = makeNativeFn(B_EVAL, 1);
 		Ir.setGlobal("eval", evalFnVal);
 	}
@@ -3865,6 +3875,7 @@ class Rt {
 	}
 
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
+		if (bid >= 200 && bid <= 219) return PromiseRt.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:
 				var out = new StringBuf();
@@ -5260,8 +5271,15 @@ class Rt {
 				var recv = argAt(args, argc, 0);
 				var n = argc > 1 ? argc - 1 : 0;
 				if (Val.isFn(self)) {
-					var pid = Mem.getI32(Val.asPtr(self), Val.FN_PROTO_ID);
-					if (pid < 0) return callBuiltin(-(pid + 1), recv, n > 0 ? args.add(8) : Ptr.nil(), n);
+					var fptr = Val.asPtr(self);
+					var pid = Mem.getI32(fptr, Val.FN_PROTO_ID);
+					if (pid < 0) {
+						var prevFn = curBuiltinFn;
+						curBuiltinFn = fptr;
+						var br = callBuiltin(-(pid + 1), recv, n > 0 ? args.add(8) : Ptr.nil(), n);
+						curBuiltinFn = prevFn;
+						return br;
+					}
 				}
 				return callJsFn(self, recv, n > 0 ? args.add(8) : Ptr.nil(), n);
 			case B_FN_APPLY:

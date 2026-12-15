@@ -98,7 +98,11 @@ class Vm {
 		var fn = Val.asPtr(fnVal);
 		var pid = Mem.getI32(fn, Val.FN_PROTO_ID);
 		if (pid < 0) {
-			return Rt.callBuiltin(-(pid + 1), self, args, argc);
+			var prevFn = Rt.curBuiltinFn;
+			Rt.curBuiltinFn = fn;
+			var br = Rt.callBuiltin(-(pid + 1), self, args, argc);
+			Rt.curBuiltinFn = prevFn;
+			return br;
 		}
 		var prevNt = getNewTarget();
 		setNewTarget(Val.UNDEF());
@@ -119,8 +123,11 @@ class Vm {
 		var pid = Mem.getI32(fn, Val.FN_PROTO_ID);
 		if (pid < 0) {
 			var prevCtor = Rt.isCtorCall;
+			var prevFn = Rt.curBuiltinFn;
 			Rt.isCtorCall = true;
+			Rt.curBuiltinFn = fn;
 			var br = Rt.callBuiltin(-(pid + 1), Val.UNDEF(), args, argc);
+			Rt.curBuiltinFn = prevFn;
 			Rt.isCtorCall = prevCtor;
 			return br;
 		}

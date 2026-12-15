@@ -1,5 +1,6 @@
 import helder.js.Gc;
 import helder.js.Ir;
+import helder.js.PromiseRt;
 import helder.js.Rt;
 import helder.js.Val;
 import helder.js.Vm;
@@ -73,6 +74,7 @@ class Main {
 
 		var fn = Heap.newFn(proto.id, 0, proto.meta, Ptr.nil(), Val.NULL());
 		var r = Vm.execJs(fn, proto.id, Val.UNDEF(), Ptr.nil(), 0, false);
+		if (r != Val.EXC() && !Rt.hasExc) PromiseRt.drainMicrotasks();
 
 		var totalMs = (haxe.Timer.stamp() - t0) * 1000.0;
 		var status = 0;
