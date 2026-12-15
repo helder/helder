@@ -1099,20 +1099,20 @@ class SsaOpt {
 			// Which I32 values may have to tell -0 from +0 (an int32 0 stands for both): a use that is not a
 			// bitwise op, comparison or int branch; a phi; a deopt snapshot whose register later code can
 			// still read without truncating (SsaBuilder.zeroSignObs); or +, -, * and boxing whose result does.
-			var zeroObsCache = new Map<Int, Array<Array<Bool>>>();
-			for (d in fn.deopts) {
+						for (d in fn.deopts) {
 				var dp = d.protoId >= 0 && d.protoId < Ir.protos.length ? Ir.protos[d.protoId] : (d.protoId < 0 ? fn.p : null);
-				var zo:Array<Array<Bool>> = null;
+				var zo:Array<Int> = null;
+				var zw = 0;
 				if (dp != null && (dp == fn.p || dp.id == d.protoId) && d.vregs != null && d.vregs.length == d.vals.length
 					&& d.pc >= 0 && d.pc <= dp.insLen) {
-					if (!zeroObsCache.exists(dp.id)) zeroObsCache.set(dp.id, SsaBuilder.zeroSignObs(dp));
-					zo = zeroObsCache.get(dp.id);
+					zo = SsaBuilder.zeroSignObs(dp);
+					zw = SsaBuilder.regWords(dp);
 				}
 				for (i in 0...d.vals.length) {
 					var dv = d.vals[i];
 					if (dv < 0 || dv >= nv) continue;
 					var vr = zo != null ? d.vregs[i] : -1;
-					if (vr >= 0 && vr < zo[d.pc].length && !zo[d.pc][vr]) continue;
+					if (vr >= 0 && vr < dp.numRegs && !SsaBuilder.bitAt(zo, zw, d.pc, vr)) continue;
 					negZeroObs[dv] = true;
 				}
 				if (d.fnValId >= 0 && d.fnValId < nv) negZeroObs[d.fnValId] = true;

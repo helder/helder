@@ -268,6 +268,10 @@ class Proto {
 	public var icDirtyHits:Int = 0;
 	public var icReoptCount:Int = 0;
 	public var inlinedInto:Array<Int> = null;
+	// Tier-2 per-pc register bitsets, computed once from the (immutable) bytecode: live-in registers, and
+	// registers whose zero sign can still be observed ([] when unknown). See SsaBuilder.liveIn/zeroSignObs.
+	public var ssaLiveIn:Array<Int> = null;
+	public var ssaZeroObs:Array<Int> = null;
 
 	public function addInlinedInto(callerPid:Int) {
 		if (callerPid == id) return;
