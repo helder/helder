@@ -52,6 +52,7 @@ class Rt {
 	public static var fnProto:I64  = (0 : I64);
 	public static var strProto:I64 = (0 : I64);
 	public static var numProto:I64 = (0 : I64);
+	public static var boolProto:I64 = (0 : I64);
 	public static var errProto:I64 = (0 : I64);
 	public static var typeErrProto:I64 = (0 : I64);
 	public static var rangeErrProto:I64 = (0 : I64);
@@ -385,6 +386,8 @@ class Rt {
 	public static inline var B_URIERR_CTOR    = 286;
 	public static inline var B_AGGERR_CTOR    = 287;
 	public static inline var B_ERR_TOSTR      = 288;
+	public static inline var B_BOOL_TOSTR     = 289;
+	public static inline var B_BOOL_VALUEOF   = 290;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -411,20 +414,31 @@ class Rt {
 	// bits). An accessor's value is a cell holding its [getter, setter] pair: no property's value is a cell
 	// otherwise, so reading knows an accessor by its tag. An accessor or a read-only property makes its object
 	// a dictionary with its header bit 0 set, which sends inline caches and the JIT's fast paths here.
-	static var brandSyms:Map<String, Ptr> = new Map();
+	// a class's brand: a private symbol kept on its home object (the
+	// prototype, or the constructor for static methods) under symBrand, so
+	// it lives and dies with the class
+	static var symBrand:Ptr = Ptr.nil();
 
 	public static function brandSymFor(homeVal:I64, create:Bool):Ptr {
-		if (!Val.isPtr(homeVal)) return Ptr.nil();
-		var k = Std.string(homeVal);
-		var existing = brandSyms.get(k);
-		if (existing != null) return existing;
+		var home = create ? objBackingPtr(homeVal) : privHolder(homeVal);
+		if (home.isNull()) return Ptr.nil();
+		var existing = objGetOwnRaw(home, symBrand);
+		if (existing != Val.HOLE()) return Val.asPtr(existing);
 		if (!create) return Ptr.nil();
 		var sym = Heap.newSym(Heap.internHx("#brand"), Ptr.nil(), true);
-		brandSyms.set(k, sym);
+		objSetOwnRaw(home, symBrand, Val.ofSym(sym));
 		return sym;
 	}
 
-	static function objBackingPtr(objVal:I64):Ptr {
+	// where a value's private names live (null when it has none yet)
+	public static function privHolder(v:I64):Ptr {
+		if (Val.isObj(v)) return Val.asPtr(v);
+		if (Val.isFn(v)) return Mem.getPtr(Val.asPtr(v), Val.FN_PROPS);
+		if (Val.isArr(v)) return Mem.getPtr(Val.asPtr(v), Val.ARR_PROPS);
+		return Ptr.nil();
+	}
+
+	public static function objBackingPtr(objVal:I64):Ptr {
 		if (Val.isObj(objVal)) return Val.asPtr(objVal);
 		if (Val.isFn(objVal)) return fnEnsureProps(Val.asPtr(objVal));
 		if (Val.isArr(objVal)) {
@@ -842,7 +856,11 @@ class Rt {
 	}
 
 	public static function defineOwnPropDesc(objVal:I64, key:Ptr, d:FullDesc):I64 {
-		if (Val.isFn(objVal)) fnMaterialize(Val.asPtr(objVal), key);
+		if (Val.isFn(objVal)) {
+			var f = Val.asPtr(objVal);
+			if (key == sPrototype && fnHasProtoProp(f)) return fnDefinePrototype(objVal, f, d);
+			fnMaterialize(f, key);
+		}
 		var o = objBackingPtr(objVal);
 		if (o.isNull()) return throwError("TypeError", "Object.defineProperty called on non-object");
 		var hasGet = d.hasG, hasSet = d.hasS, hasVal = d.hasV, hasW = d.hasW, hasE = d.hasE, hasC = d.hasC;
@@ -932,16 +950,13 @@ class Rt {
 					objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
 					return Val.ofObj(out);
 				}
-				if (key == sPrototype) {
-					var cp = fnGetCtorProto(fp);
-					if (cp != Val.UNDEF()) {
-						var out = Heap.newObj(objProto);
-						objSetOwn(out, sValue, cp);
-						objSetOwn(out, Heap.internHx("writable"), Val.TRUE());
-						objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
-						objSetOwn(out, Heap.internHx("configurable"), Val.FALSE());
-						return Val.ofObj(out);
-					}
+				if (key == sPrototype && fnHasProtoProp(fp)) {
+					var out = Heap.newObj(objProto);
+					objSetOwn(out, sValue, fnGetCtorProto(fp));
+					objSetOwn(out, Heap.internHx("writable"), Val.ofBool(!fnProtoReadOnly(fp)));
+					objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
+					objSetOwn(out, Heap.internHx("configurable"), Val.FALSE());
+					return Val.ofObj(out);
 				}
 			}
 		}
@@ -1063,7 +1078,7 @@ class Rt {
 		markVal(arrCtorVal);
 		markVal(fnProto);
 		markVal(strProto);
-		markVal(numProto);
+		markVal(numProto); markVal(boolProto);
 		markVal(errProto);
 		markVal(typeErrProto);
 		markVal(rangeErrProto);
@@ -1087,9 +1102,8 @@ class Rt {
 		markPtr(symToPrimitive); markPtr(symHasInstance); markPtr(symSpecies);
 		markPtr(symIsConcatSpreadable); markPtr(symMatch); markPtr(symReplace);
 		markPtr(symSearch); markPtr(symSplit); markPtr(symUnscopables);
-		markPtr(symIterState);
+		markPtr(symIterState); markPtr(symBrand);
 		for (sp in symReg) markPtr(sp);
-		for (sym in brandSyms) if (!sym.isNull()) markPtr(sym);
 		RegExpRt.traceRoots(markVal, markPtr);
 		PromiseRt.traceRoots(markVal, markPtr);
 		ProxyRt.traceRoots(markVal, markPtr);
@@ -1150,6 +1164,79 @@ class Rt {
 	// properties object's from then on (or gone). No function needs a properties object for them.
 	public static inline var FN_OWN_NAME = 0x10;
 	public static inline var FN_OWN_LENGTH = 0x20;
+
+	// ---- [[Construct]] and the prototype property ----
+	// A JS function's are its code's (Proto.isCtor, Proto.protoKind); a native's: FN_CTOR on the built-in
+	// constructors, set with their prototype (fnSetProp) or by markCtor; bound functions and callable
+	// proxies are what their target is. The prototype property is not enumerable or configurable, writable
+	// until FN_PROTO_RO (a class's, a built-in's); its value is FN_CTOR_PROTO, made when first used, and
+	// FN_PROTO_MADE says FN_CTOR_PROTO holds it even where it is null (the JIT reads null as not made).
+	public static inline var FN_CTOR = 0x40;
+	public static inline var FN_PROTO_RO = 0x80;
+	public static inline var FN_PROTO_MADE = 0x100;
+
+	public static function isConstructor(v:I64):Bool {
+		if (!Val.isFn(v)) return false;
+		var f = Val.asPtr(v);
+		var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+		if (pid >= 0) return pid < Ir.protos.length && Ir.protos[pid].isCtor;
+		var bid = -pid - 1;
+		if (bid == B_BOUND_CALL || bid == ProxyRt.B_PROXY_CALL) {
+			var st = Mem.getI64(f, Val.FN_HOME);
+			return Val.isArr(st) && isConstructor(Heap.arrGet(Val.asPtr(st), 0));
+		}
+		// (host functions as they were: all constructible; WebIDL's operations are not, with the DOM's move)
+		if (bid == Host.B_HOST_CALL) return true;
+		return (Mem.getU16(f, -2) & FN_CTOR) != 0;
+	}
+
+	// a function as an error message names it: its name, else "Value"
+	public static function describeFn(v:I64):String {
+		if (!Val.isFn(v)) return "Value";
+		// (its own name as data, no getter run for a message)
+		var f = Val.asPtr(v);
+		var pr = Mem.getPtr(f, Val.FN_PROPS);
+		var n = fnVirtual(f, sName) ? fnVirtualValue(f, sName) : pr.isNull() ? Val.UNDEF() : objGetOwnRaw(pr, sName);
+		return Val.isStr(n) && Heap.strLen(Val.asPtr(n)) > 0 ? Heap.toHx(Val.asPtr(n)) : "Value";
+	}
+
+	// a built-in constructor's prototype: not writable (ECMA-262's "prototype" of each constructor)
+	public static function defineCtorProto(ctor:I64, proto:I64) {
+		fnSetProp(Val.asPtr(ctor), sPrototype, proto);
+		setFnProtoReadOnly(Val.asPtr(ctor));
+	}
+
+	public static inline function markCtor(fnVal:I64) {
+		var f = Val.asPtr(fnVal);
+		Mem.setI16(f, -2, Mem.getU16(f, -2) | FN_CTOR);
+	}
+
+	public static function fnHasProtoProp(f:Ptr):Bool {
+		if ((Mem.getU16(f, -2) & FN_PROTO_MADE) != 0) return true;
+		var cp = Mem.getI64(f, Val.FN_CTOR_PROTO);
+		if (cp != (0 : I64) && cp != Val.NULL()) return true;
+		var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+		return pid >= 0 && pid < Ir.protos.length && Ir.protos[pid].protoKind != Ir.PROTO_NONE;
+	}
+
+	static inline function fnProtoReadOnly(f:Ptr):Bool
+		return (Mem.getU16(f, -2) & FN_PROTO_RO) != 0;
+
+	public static inline function setFnProtoReadOnly(f:Ptr)
+		Mem.setI16(f, -2, Mem.getU16(f, -2) | FN_PROTO_RO | FN_PROTO_MADE);
+
+	// [[DefineOwnProperty]] of a function's prototype (ValidateAndApplyPropertyDescriptor on a property that
+	// is not configurable)
+	static function fnDefinePrototype(objVal:I64, f:Ptr, d:FullDesc):I64 {
+		if (d.hasC && d.c || d.hasE && d.e || d.hasG || d.hasS) return throwError("TypeError", "Cannot redefine property: prototype");
+		if (fnProtoReadOnly(f)) {
+			if (d.hasW && d.w || d.hasV && !sameValue(d.v, fnGetCtorProto(f))) return throwError("TypeError", "Cannot redefine property: prototype");
+			return objVal;
+		}
+		if (d.hasV) fnSetProp(f, sPrototype, d.v);
+		if (d.hasW && !d.w) setFnProtoReadOnly(f);
+		return objVal;
+	}
 	static var builtinNames:Array<String> = [];
 
 	public static inline function fnVirtual(f:Ptr, key:Ptr):Bool {
@@ -1506,7 +1593,7 @@ class Rt {
 
 		// Global Object
 		var objCtor = makeNativeFn(B_OBJ_CTOR, 1);
-		fnSetProp(Val.asPtr(objCtor), sPrototype, objProto);
+		defineCtorProto(objCtor, objProto);
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("keys"), nativeFn("keys", B_OBJ_KEYS, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("values"), nativeFn("values", B_OBJ_VALUES, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("entries"), nativeFn("entries", B_OBJ_ENTRIES, 1));
@@ -1533,7 +1620,7 @@ class Rt {
 
 		// Global Function
 		var fnCtor = makeNativeFn(B_FN_CTOR, 1);
-		fnSetProp(Val.asPtr(fnCtor), sPrototype, fnProto);
+		defineCtorProto(fnCtor, fnProto);
 		objSetOwn(Val.asPtr(fnProto), sConstructor, fnCtor);
 		markNonEnum(fnProto, sConstructor);
 		Ir.setGlobal("Function", fnCtor);
@@ -1556,6 +1643,7 @@ class Rt {
 		symSplit              = Heap.newSym(Heap.internHx("Symbol.split"), Ptr.nil());
 		symUnscopables        = Heap.newSym(Heap.internHx("Symbol.unscopables"), Ptr.nil());
 		symIterState          = Heap.newSym(Heap.internHx("#iter"), Ptr.nil());
+		symBrand              = Heap.newSym(Heap.internHx("#brand"), Ptr.nil(), true);
 		objSetOwn(Val.asPtr(symProto), symToStringTag, Val.ofStr(Heap.internHx("Symbol")));
 		// Wire [Symbol.iterator] on built-in prototypes & shared IteratorPrototype
 		defM(iterProto, "next", B_ITER_NEXT, 0);
@@ -1570,7 +1658,7 @@ class Rt {
 		objSetOwn(Val.asPtr(mapProto), symToStringTag, Val.ofStr(Heap.internHx("Map")));
 		objSetOwn(Val.asPtr(setProto), symToStringTag, Val.ofStr(Heap.internHx("Set")));
 		var symCtor = makeNativeFn(B_SYM_CTOR, 0);
-		fnSetProp(Val.asPtr(symCtor), sPrototype, symProto);
+		defineCtorProto(symCtor, symProto);
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("for"), nativeFn("for", B_SYM_FOR, 1));
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("keyFor"), nativeFn("keyFor", B_SYM_KEYFOR, 1));
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("iterator"), Val.ofSym(symIterator));
@@ -1590,20 +1678,20 @@ class Rt {
 		// Global Array
 		var arrCtor = makeNativeFn(B_ARR_CTOR, 1);
 		arrCtorVal = arrCtor;
-		fnSetProp(Val.asPtr(arrCtor), sPrototype, arrProto);
+		defineCtorProto(arrCtor, arrProto);
 		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("isArray"), nativeFn("isArray", B_ARR_ISARRAY, 1));
 		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("from"), nativeFn("from", B_ARR_FROM, 1));
 		Ir.setGlobal("Array", arrCtor);
 
 		// Global String
 		var strCtor = makeNativeFn(B_STR_CTOR, 1);
-		fnSetProp(Val.asPtr(strCtor), sPrototype, strProto);
+		defineCtorProto(strCtor, strProto);
 		fnSetProp(Val.asPtr(strCtor), Heap.internHx("fromCharCode"), nativeFn("fromCharCode", B_STR_FROMCC, 1));
 		Ir.setGlobal("String", strCtor);
 
 		// Global Number
 		var numCtor = makeNativeFn(B_NUM_CTOR, 1);
-		fnSetProp(Val.asPtr(numCtor), sPrototype, numProto);
+		defineCtorProto(numCtor, numProto);
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isNaN"), nativeFn("isNaN", B_NUM_ISNAN, 1));
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isFinite"), nativeFn("isFinite", B_NUM_ISFINITE, 1));
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isInteger"), nativeFn("isInteger", B_NUM_ISINT, 1));
@@ -1617,7 +1705,17 @@ class Rt {
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("NaN"), Val.CANON_NAN());
 		Ir.setGlobal("Number", numCtor);
 
-		Ir.setGlobal("Boolean", nativeFn("Boolean", B_BOOL_CTOR, 1));
+		// Boolean, and Boolean.prototype (a Boolean object whose value is false: wrapper objects are to come, so
+		// for now an object that thisBooleanValue knows)
+		var boolCtor = nativeFn("Boolean", B_BOOL_CTOR, 1);
+		boolProto = Val.ofObj(Heap.newObj(objProto));
+		defineCtorProto(boolCtor, boolProto);
+		objSetOwn(Val.asPtr(boolProto), sConstructor, boolCtor);
+		markNonEnum(boolProto, sConstructor);
+		defM(boolProto, "toString", B_BOOL_TOSTR, 0);
+		defM(boolProto, "valueOf", B_BOOL_VALUEOF, 0);
+		Heap.markProto(boolProto);
+		Ir.setGlobal("Boolean", boolCtor);
 		Ir.setGlobal("parseInt", nativeFn("parseInt", B_PARSE_INT, 2));
 		Ir.setGlobal("parseFloat", nativeFn("parseFloat", B_PARSE_FLOAT, 1));
 		Ir.setGlobal("isNaN", nativeFn("isNaN", B_NUM_ISNAN, 1));
@@ -1637,7 +1735,7 @@ class Rt {
 		var errCtor:I64 = (0 : I64);
 		inline function regErr(name:String, bid:Int, arity:Int, proto:I64) {
 			var c = makeNativeFn(bid, arity);
-			fnSetProp(Val.asPtr(c), sPrototype, proto);
+			defineCtorProto(c, proto);
 			setNativeName(c, name);
 			var pp = Val.asPtr(proto);
 			defineOwnRaw(pp, sConstructor, c, Val.A_HIDDEN);
@@ -1663,17 +1761,17 @@ class Rt {
 		Heap.markProto(abProto);
 		Heap.markProto(dvProto);
 		var abCtor = makeNativeFn(B_AB_CTOR, 1);
-		fnSetProp(Val.asPtr(abCtor), sPrototype, abProto);
+		defineCtorProto(abCtor, abProto);
 		fnSetProp(Val.asPtr(abCtor), Heap.internHx("isView"), nativeFn("isView", B_AB_ISVIEW, 1));
 		Ir.setGlobal("ArrayBuffer", abCtor);
 		var dvCtor = makeNativeFn(B_DV_CTOR, 1);
-		fnSetProp(Val.asPtr(dvCtor), sPrototype, dvProto);
+		defineCtorProto(dvCtor, dvProto);
 		Ir.setGlobal("DataView", dvCtor);
 
 		// %TypedArray%: not constructible itself; its prototype has the kinds' shared methods and the accessors
 		typedCtor = makeNativeFn(B_TA_ABSTRACT, 0);
 		setNativeName(typedCtor, "TypedArray");
-		fnSetProp(Val.asPtr(typedCtor), sPrototype, typedProto);
+		defineCtorProto(typedCtor, typedProto);
 		objSetOwn(Val.asPtr(typedProto), sConstructor, typedCtor);
 		markNonEnum(typedProto, sConstructor);
 		inline function taGetter(name:String, bid:Int, key:Ptr) {
@@ -1697,7 +1795,7 @@ class Rt {
 			markNonEnum(prv, sConstructor);
 			defineOwnRaw(pr, sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
 			Heap.markProto(prv);
-			fnSetProp(Val.asPtr(c), sPrototype, prv);
+			defineCtorProto(c, prv);
 			setNativeName(c, name);
 			defineOwnRaw(fnEnsureProps(Val.asPtr(c)), sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
 			Mem.setI64(Val.asPtr(c), Val.FN_PROTO, typedCtor);
@@ -1716,10 +1814,10 @@ class Rt {
 
 		// Map / Set / Date / performance
 		var mapCtor = makeNativeFn(B_MAP_CTOR, 0);
-		fnSetProp(Val.asPtr(mapCtor), sPrototype, mapProto);
+		defineCtorProto(mapCtor, mapProto);
 		Ir.setGlobal("Map", mapCtor);
 		var setCtor = makeNativeFn(B_SET_CTOR, 0);
-		fnSetProp(Val.asPtr(setCtor), sPrototype, setProto);
+		defineCtorProto(setCtor, setProto);
 		Ir.setGlobal("Set", setCtor);
 
 		// Date constructor & Date.prototype
@@ -1744,7 +1842,7 @@ class Rt {
 			markNonEnum(dateProto, dk);
 		}
 		var dateCtor = makeNativeFn(B_DATE_CTOR, 7);
-		fnSetProp(Val.asPtr(dateCtor), sPrototype, dateProto);
+		defineCtorProto(dateCtor, dateProto);
 		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("now"), nativeFn("now", B_DATE_NOW, 0));
 		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("parse"), nativeFn("parse", B_DATE_PARSE, 1));
 		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("UTC"), nativeFn("UTC", B_DATE_UTC, 7));
@@ -2023,19 +2121,25 @@ class Rt {
 		return props;
 	}
 
+	// a function's prototype property's value, made if it is not yet (undefined where it has none: fnHasProtoProp)
 	public static function fnGetCtorProto(f:Ptr):I64 {
 		var cp = Mem.getI64(f, Val.FN_CTOR_PROTO);
-		if (cp == Val.NULL() || cp == (0 : I64)) {
+		if (cp != Val.NULL() && cp != (0 : I64) || (Mem.getU16(f, -2) & FN_PROTO_MADE) != 0) return cp;
+		var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+		var kind = pid >= 0 && pid < Ir.protos.length ? Ir.protos[pid].protoKind : Ir.PROTO_NONE;
+		if (kind == Ir.PROTO_NONE) return Val.UNDEF();
+		if (kind == Ir.PROTO_GENERATOR || kind == Ir.PROTO_ASYNC_GENERATOR) {
+			// (no constructor property. Async generators' objects are, for now, generators': their own prototype is to come)
+			cp = Val.ofObj(Heap.newObj(PromiseRt.genProto));
+		} else {
 			var po = Heap.newObj(objProto);
 			objSetOwn(po, sConstructor, Val.ofFn(f));
 			cp = Val.ofObj(po);
 			markNonEnum(cp, sConstructor);
-			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
-			var inlN = (pid >= 0 && pid < Ir.protos.length) ? Ir.protos[pid].ctorInlineN : 4;
-			Heap.markProto(cp, false, inlN);
-			Mem.setI64(f, Val.FN_CTOR_PROTO, cp);
-			Heap.writeBarrier(f);
+			Heap.markProto(cp, false, Ir.protos[pid].ctorInlineN);
 		}
+		Mem.setI64(f, Val.FN_CTOR_PROTO, cp);
+		Heap.writeBarrier(f);
 		return cp;
 	}
 
@@ -2054,6 +2158,7 @@ class Rt {
 				if (rsh != Heap.rootShape) Heap.noteCtorRoot(rsh, pid);
 			}
 			Mem.setI64(f, Val.FN_CTOR_PROTO, val);
+			Mem.setI16(f, -2, Mem.getU16(f, -2) | FN_PROTO_MADE | (pid < 0 ? FN_CTOR : 0));
 			Heap.writeBarrierVal(f, val);
 			Heap.bumpEpoch();
 			return;
@@ -2073,7 +2178,7 @@ class Rt {
 		if (Val.isStr(a)) return strProto;
 		if (Val.isNum(a)) return numProto;
 		if (Val.isSym(a)) return symProto;
-		if (Val.isBool(a)) return objProto;
+		if (Val.isBool(a)) return boolProto;
 		return Val.NULL();
 	}
 
@@ -2216,7 +2321,7 @@ class Rt {
 		}
 		if (t == Val.T_FN) {
 			var f = Val.asPtr(v);
-			if (key == sPrototype) return fnGetCtorProto(f);
+			if (key == sPrototype && fnHasProtoProp(f)) return fnGetCtorProto(f);
 			if ((key == sLength || key == sName) && fnVirtual(f, key)) return fnVirtualValue(f, key);
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			if (!pr.isNull()) {
@@ -2234,6 +2339,7 @@ class Rt {
 			return getPropWithRecv(symProto, recv, key);
 		}
 		if (Val.isNum(v)) return getPropWithRecv(numProto, recv, key);
+		if (Val.isBool(v)) return getPropWithRecv(boolProto, recv, key);
 		if (v == Val.UNDEF() || v == Val.NULL()) {
 			return throwError("TypeError", "Cannot read properties of " + (v == Val.NULL() ? "null" : "undefined") + " (reading '" + Heap.toHx(key) + "')");
 		}
@@ -2301,6 +2407,12 @@ class Rt {
 		if (t == Val.T_FN) {
 			// (a virtual name or length: not writable)
 			if (fnVirtual(Val.asPtr(v), key)) return val;
+			if (key == sPrototype) {
+				var f = Val.asPtr(v);
+				// (one that has none: an ordinary property)
+				if (!fnHasProtoProp(f)) { objSetOwn(fnEnsureProps(f), key, val); Heap.bumpEpoch(); return val; }
+				if (fnProtoReadOnly(f)) return val;
+			}
 			fnSetProp(Val.asPtr(v), key, val);
 			return val;
 		}
@@ -3065,8 +3177,9 @@ class Rt {
 				Mem.setI16(f, -2, Mem.getU16(f, -2) | (ik == sName ? FN_OWN_NAME : FN_OWN_LENGTH));
 				return Val.TRUE();
 			}
+			if (ik == sPrototype && fnHasProtoProp(f)) return Val.FALSE(); // (not configurable)
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
-			return pr.isNull() ? Val.TRUE() : delElem(Val.ofObj(pr), Val.ofStr(ik));
+			return pr.isNull() ? Val.TRUE() : delElem(Val.ofObj(pr), Val.isSym(key) ? key : Val.ofStr(ik));
 		}
 		if (Val.isArr(obj) && Val.isInt(key)) {
 			var a = Val.asPtr(obj);
@@ -3606,6 +3719,22 @@ class Rt {
 
 	// ---- SameValueZero, Map/Set Storage, & ES6 Iterator Protocol ----
 
+	// SameValue (ECMA-262 7.2.10): NaN is NaN, +0 is not -0
+	public static function sameValue(a:I64, b:I64):Bool {
+		if (Val.isNum(a) && Val.isNum(b)) {
+			var fa:Float = Val.isInt(a) ? Val.asInt(a) : Val.asDbl(a);
+			var fb:Float = Val.isInt(b) ? Val.asInt(b) : Val.asDbl(b);
+			if (fa != fa && fb != fb) return true;
+			if (fa == 0.0 && fb == 0.0) {
+				var ba = Val.isDbl(a) ? Mem.f64Bits(fa) : (0 : I64);
+				var bb = Val.isDbl(b) ? Mem.f64Bits(fb) : (0 : I64);
+				return (ba < (0 : I64)) == (bb < (0 : I64));
+			}
+			return fa == fb;
+		}
+		return strictEq(a, b);
+	}
+
 	public static inline function sameValueZero(a:I64, b:I64):Bool {
 		if (strictEq(a, b)) return true;
 		return Val.isDbl(a) && Val.isDbl(b) && Val.asDbl(a) != Val.asDbl(a) && Val.asDbl(b) != Val.asDbl(b);
@@ -3961,11 +4090,13 @@ class Rt {
 			var f = Val.asPtr(v);
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			var own = !pr.isNull() ? getOwnKeysArr(Val.ofObj(pr), includeNonEnum) : Heap.newArr(0, 0, Val.ELEM_VAL, arrProto);
-			// (the virtual length and name first, as a function is made with them; not enumerable)
-			if (!includeNonEnum || !fnVirtual(f, sLength) && !fnVirtual(f, sName)) return own;
-			var out = Heap.newArr(0, 2 + Mem.getI32(own, Val.ARR_LEN), Val.ELEM_VAL, arrProto);
+			// (the virtual length and name first, as a function is made with them, then its prototype; not enumerable)
+			var hasProto = fnHasProtoProp(f);
+			if (!includeNonEnum || !fnVirtual(f, sLength) && !fnVirtual(f, sName) && !hasProto) return own;
+			var out = Heap.newArr(0, 3 + Mem.getI32(own, Val.ARR_LEN), Val.ELEM_VAL, arrProto);
 			if (fnVirtual(f, sLength)) Heap.arrPush(out, Val.ofStr(sLength));
 			if (fnVirtual(f, sName)) Heap.arrPush(out, Val.ofStr(sName));
+			if (hasProto) Heap.arrPush(out, Val.ofStr(sPrototype));
 			for (i in 0...Mem.getI32(own, Val.ARR_LEN)) Heap.arrPush(out, Heap.arrGet(own, i));
 			return out;
 		}
@@ -3993,7 +4124,7 @@ class Rt {
 		}
 		if (Val.isFn(o)) {
 			var f = Val.asPtr(o);
-			if (k == sPrototype && Mem.getI32(f, Val.FN_PROTO_ID) >= 0) return true;
+			if (k == sPrototype && fnHasProtoProp(f)) return true;
 			if (fnVirtual(f, k)) return true;
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			return !pr.isNull() && objGetOwn(pr, k) != Val.HOLE();
@@ -6095,20 +6226,7 @@ class Rt {
 				if (hasExc) return Val.EXC();
 				return Val.ofBool(hasOwnProp(o, k));
 			case B_OBJ_IS:
-				var a = argAt(args, argc, 0);
-				var b = argAt(args, argc, 1);
-				if (Val.isNum(a) && Val.isNum(b)) {
-					var fa:Float = Val.isInt(a) ? Val.asInt(a) : Val.asDbl(a);
-					var fb:Float = Val.isInt(b) ? Val.asInt(b) : Val.asDbl(b);
-					if (fa != fa && fb != fb) return Val.TRUE();
-					if (fa == 0.0 && fb == 0.0) {
-						var ba = Val.isDbl(a) ? Mem.f64Bits(fa) : (0 : I64);
-						var bb = Val.isDbl(b) ? Mem.f64Bits(fb) : (0 : I64);
-						return Val.ofBool((ba < (0 : I64)) == (bb < (0 : I64)));
-					}
-					return Val.ofBool(fa == fb);
-				}
-				return Val.ofBool(strictEq(a, b));
+				return Val.ofBool(sameValue(argAt(args, argc, 0), argAt(args, argc, 1)));
 			case B_OBJ_HASOWNP:
 				var k = toPropKey(argAt(args, argc, 0));
 				if (hasExc) return Val.EXC();
@@ -6127,7 +6245,7 @@ class Rt {
 				if (Val.isFn(self)) {
 					var f = Val.asPtr(self);
 					// (name, length while virtual, and prototype: not enumerable)
-					if (fnVirtual(f, kp) || kp == sPrototype) return Val.FALSE();
+					if (fnVirtual(f, kp) || kp == sPrototype && fnHasProtoProp(f)) return Val.FALSE();
 					var pr = Mem.getPtr(f, Val.FN_PROPS);
 					return Val.ofBool(pr.isNull() || !isNonEnum(pr, kp));
 				}
@@ -6332,6 +6450,11 @@ class Rt {
 				return argc == 0 ? Val.ofInt(0) : Val.ofNum(toNum(Mem.getI64(args, 0)));
 			case B_BOOL_CTOR:
 				return Val.ofBool(truthy(argAt(args, argc, 0)));
+			case B_BOOL_TOSTR | B_BOOL_VALUEOF:
+				// (thisBooleanValue)
+				var b = Val.isBool(self) ? self : self == boolProto ? Val.FALSE() : Val.UNDEF();
+				if (b == Val.UNDEF()) return throwError("TypeError", "Boolean.prototype." + (bid == B_BOOL_TOSTR ? "toString" : "valueOf") + " requires that 'this' be a Boolean");
+				return bid == B_BOOL_VALUEOF ? b : Val.ofStr(Heap.internHx(b == Val.TRUE() ? "true" : "false"));
 			case B_PARSE_INT:
 				var sp = toStrPtr(argAt(args, argc, 0));
 				if (hasExc) return Val.EXC();

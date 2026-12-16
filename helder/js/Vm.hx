@@ -129,6 +129,7 @@ class Vm {
 		if (!Val.isFn(fnVal)) {
 			return Rt.throwError("TypeError", "Constructor is not a function");
 		}
+		if (!Rt.isConstructor(fnVal)) return Rt.throwError("TypeError", Rt.describeFn(fnVal) + " is not a constructor");
 		var fn = Val.asPtr(fnVal);
 		var pid = Mem.getI32(fn, Val.FN_PROTO_ID);
 		if (pid < 0) {
@@ -323,7 +324,7 @@ class Vm {
 		Heap.arrSet(st, 9, Val.UNDEF());
 		var stVal = Val.ofArr(st);
 		runResumable(st, Val.UNDEF(), 0, true);
-		return PromiseRt.makeGenObj(stVal);
+		return PromiseRt.makeGenObj(stVal, Val.ofFn(fn));
 	}
 
 	static function saveSuspendState(st:Ptr, status:Int, pc:Int, regs:Ptr, nregs:Int, catchPcs:Array<Int>, catchRegs:Array<Int>, catchTop:Int, regA:Int, regB:Int, yieldedVal:I64):Void {
@@ -1013,7 +1014,8 @@ class Vm {
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
 						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
-						Val.recordCic(cic, cf, cpid);
+						// (what is not a constructor throws: the JIT is not to call it as one)
+						if (Rt.isConstructor(callee)) Val.recordCic(cic, cf, cpid);
 						if (cpid >= 0 && !Ir.protos[cpid].forwardInitKey.isNull()) {
 							var cproto = Rt.fnGetCtorProto(cf);
 							var initFn = Rt.getProp(cproto, Ir.protos[cpid].forwardInitKey);
@@ -1139,9 +1141,16 @@ class Vm {
 						if (superVal == Val.NULL()) {
 							parentProto = Val.NULL();
 							ctorParent = Rt.fnProto;
-						} else if (Val.isFn(superVal)) {
-							parentProto = Rt.fnGetCtorProto(Val.asPtr(superVal));
+						} else if (Rt.isConstructor(superVal)) {
+							// (ClassDefinitionEvaluation: its prototype property, an object or null)
+							parentProto = Rt.getProp(superVal, Rt.sPrototype);
 							ctorParent = superVal;
+							if (!Rt.hasExc && !Val.isObj(parentProto) && !Val.isArr(parentProto) && !Val.isFn(parentProto) && parentProto != Val.NULL())
+								Rt.throwError("TypeError", "Class extends value does not have valid prototype property");
+							if (Rt.hasExc) {
+								if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+								return Val.EXC();
+							}
 						} else {
 							Rt.throwError("TypeError", "Class extends value is not a constructor or null");
 							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
@@ -1158,6 +1167,7 @@ class Vm {
 					if (Val.isFn(ctorVal)) {
 						var cf = Val.asPtr(ctorVal);
 						Mem.setI64(cf, Val.FN_CTOR_PROTO, pv);
+						Rt.setFnProtoReadOnly(cf);
 						Mem.setI64(cf, Val.FN_PROTO, ctorParent);
 						Heap.writeBarrier(cf);
 					}
@@ -1547,23 +1557,24 @@ class Vm {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
 					}
-					var o = Val.isObj(ov) ? Val.asPtr(ov) : (Val.isFn(ov) ? Mem.getPtr(Val.asPtr(ov), Val.FN_PROPS) : Mem.getPtr(Val.asPtr(ov), Val.ARR_PROPS));
-					var has = !o.isNull() && Val.isSym(kv) && Rt.objGetOwn(o, Val.asPtr(kv)) != Val.HOLE();
+					// (a private method's name holds the method: what it has is its class's brand)
+					var o = Rt.privHolder(ov);
+					var ks = Val.isSym(kv) ? Val.asPtr(kv) : Val.isFn(kv) ? Rt.brandSymFor(Mem.getI64(Val.asPtr(kv), Val.FN_HOME), false) : Ptr.nil();
+					var has = !o.isNull() && !ks.isNull() && Rt.objGetOwn(o, ks) != Val.HOLE();
 					Mem.setI64(regs, a * 8, Val.ofBool(has));
 
 				case IrOp.ADD_BRAND:
 					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
-					if (Val.isObj(ov)) {
-						var sym = Val.isSym(bv) ? Val.asPtr(bv) : Rt.brandSymFor(bv, true);
-						if (!sym.isNull()) Rt.objSetOwn(Val.asPtr(ov), sym, Val.TRUE());
-					}
+					var sym = Val.isSym(bv) ? Val.asPtr(bv) : Rt.brandSymFor(bv, true);
+					if (!sym.isNull() && (Val.isObj(ov) || Val.isFn(ov) || Val.isArr(ov))) Rt.objSetOwn(Rt.objBackingPtr(ov), sym, Val.TRUE());
 
 				case IrOp.CHECK_BRAND:
 					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
 					var sym = if (Val.isSym(bv)) Val.asPtr(bv)
 						else if (Val.isFn(bv)) Rt.brandSymFor(Mem.getI64(Val.asPtr(bv), Val.FN_HOME), false)
 						else Rt.brandSymFor(bv, false);
-					if (!Val.isObj(ov) || sym.isNull() || Rt.objGetOwn(Val.asPtr(ov), sym) == Val.HOLE()) {
+					var holder = Rt.privHolder(ov);
+					if (holder.isNull() || sym.isNull() || Rt.objGetOwn(holder, sym) == Val.HOLE()) {
 						Rt.throwError("TypeError", "Receiver must be an instance of the class that declares the private member");
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();

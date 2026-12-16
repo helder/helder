@@ -85,6 +85,7 @@ class ProxyRt {
 
 		// Global Proxy
 		var pCtor = Rt.makeNativeFn(B_PROXY_CTOR, 2);
+		Rt.markCtor(pCtor);
 		Rt.fnSetProp(Val.asPtr(pCtor), Heap.internHx("revocable"), Rt.nativeFn("revocable", B_PROXY_REVOC, 2));
 		Ir.setGlobal("Proxy", pCtor);
 
@@ -126,7 +127,7 @@ class ProxyRt {
 		Rt.objSetOwn(Val.asPtr(wmProto), Rt.symToStringTag, Val.ofStr(Heap.internHx("WeakMap")));
 		Heap.markProto(wmProto);
 		var wmCtor = Rt.makeNativeFn(B_WM_CTOR, 0);
-		Rt.fnSetProp(Val.asPtr(wmCtor), Rt.sPrototype, wmProto);
+		Rt.defineCtorProto(wmCtor, wmProto);
 		Ir.setGlobal("WeakMap", wmCtor);
 
 		defW(wsProto, "add", B_WS_ADD, 1);
@@ -135,7 +136,7 @@ class ProxyRt {
 		Rt.objSetOwn(Val.asPtr(wsProto), Rt.symToStringTag, Val.ofStr(Heap.internHx("WeakSet")));
 		Heap.markProto(wsProto);
 		var wsCtor = Rt.makeNativeFn(B_WS_CTOR, 0);
-		Rt.fnSetProp(Val.asPtr(wsCtor), Rt.sPrototype, wsProto);
+		Rt.defineCtorProto(wsCtor, wsProto);
 		Ir.setGlobal("WeakSet", wsCtor);
 	}
 
@@ -555,7 +556,8 @@ class ProxyRt {
 			case B_REF_CONSTRUCT:
 				var fn = argAt(0), list = argAt(1);
 				var nt = argc > 2 ? argAt(2) : fn;
-				if (!Val.isFn(fn) || !Val.isFn(nt)) return Rt.throwError("TypeError", "Reflect.construct target is not a constructor");
+				if (!Rt.isConstructor(fn)) return Rt.throwError("TypeError", "Reflect.construct target is not a constructor");
+				if (!Rt.isConstructor(nt)) return Rt.throwError("TypeError", "Reflect.construct newTarget is not a constructor");
 				if (!isObjLike(list)) return Rt.throwError("TypeError", "CreateListFromArrayLike called on non-object");
 				var len = Val.isArr(list) ? Mem.getI32(Val.asPtr(list), Val.ARR_LEN) : Rt.toInt32(Rt.getProp(list, Rt.sLength));
 				if (Rt.hasExc) return Val.EXC();

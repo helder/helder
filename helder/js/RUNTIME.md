@@ -111,7 +111,15 @@ neither side sees the other's later writes.
   nothing to arrays and functions, and `isFrozen` etc. answer wrongly for
   them; `setPrototypeOf(array)` ignores extensibility and resets
   `ARR_FLAGS`; no wrapper objects (`new String("x")` is a primitive); the
-  native `new` path drops `newTarget`; Boolean has no prototype.
+  native `new` path drops `newTarget`; ~~Boolean has no prototype~~
+  (Dec 16: `Boolean.prototype` with `toString`/`valueOf`; wrapper objects
+  still to come). Built-ins' static methods and `Math`'s members are
+  enumerable (they are defined with `objSetOwn`/`fnSetProp`). No
+  `%GeneratorFunction%`/`%AsyncGeneratorFunction%` prototypes, no
+  `%AsyncGeneratorPrototype%` (async generators' objects are generators').
+- ~~Every function was a constructor with a `prototype`~~ (fixed Dec 16:
+  `Rt.isConstructor`, `Proto.isCtor`/`protoKind`; the prototype property
+  not configurable, read-only for classes and built-ins).
 - **Missing methods**, among others: `Object.is/fromEntries/groupBy`,
   `Object.prototype.isPrototypeOf/propertyIsEnumerable/toLocaleString`,
   `Array.of`, `Array.prototype.at/copyWithin/findLast*/flatMap/toReversed/toSorted/toSpliced/with`,
@@ -138,6 +146,8 @@ neither side sees the other's later writes.
 | engine, with `%TypedArray%` | 19945 | 47.6% |
 | engine, with the error model | 23180 | 55.4% |
 | engine, with functions' name and length | 24511 | 58.5% |
+| engine, with `for_of_next`'s stack offset | 25287 | 60.4% |
+| engine, with [[Construct]], `prototype`, static private methods | 26548 | 63.4% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -359,6 +369,16 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: `for_of_next`'s stack offset (array-pattern rest and member
+  targets crashed: 60.4%). [[Construct]]: only plain functions, classes,
+  the built-in constructors, and bound functions and proxies of them;
+  the `prototype` property by function kind (none on arrows, methods,
+  async functions; generators' inherit `%GeneratorPrototype%` and their
+  objects inherit it), not configurable, read-only for classes and
+  built-ins; `class extends` reads it. Static private methods (the brand
+  on the class), `#m in o` for methods; a class's brand is kept on its
+  home object, not in a table keyed by address (63.4%). Host functions
+  stay constructible until the DOM moves.
 - Dec 16: functions' name and length as own properties (virtual until
   redefined), inferred names at compile time; methods defined, not
   assigned (58.5%).

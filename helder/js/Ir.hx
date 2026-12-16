@@ -225,6 +225,10 @@ class Proto {
 	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
 	public var funcKind:Int = 0; // 0=normal, 1=generator, 2=async, 3=async_generator
+	// its closures' [[Construct]] (ECMA-262 10.2.5 MakeConstructor: plain functions and classes), and the
+	// prototype property they are made with (made when first used: Rt.fnGetCtorProto)
+	public var isCtor:Bool = false;
+	public var protoKind:Int = 0; // Ir.PROTO_*
 	public var hasPriv:Bool = false;
 	public var ctorInlineN:Int = 4;
 	public var ctorRoots:Int = 0; // prototypes this code has had as a constructor (a root shape each): see Heap.rootOwner
@@ -343,6 +347,13 @@ class Ir {
 	// is GLOB_MANY. The other bits are in globalAttrs.
 	public static var globalSpecial(default, never):GlobalSpecial = new GlobalSpecial();
 	public static var globalAttrs:Array<Int> = []; // each global's GLOB_HIDDEN | GLOB_PERMANENT
+	// a function's prototype property as its code makes it (Proto.protoKind)
+	public static inline var PROTO_NONE = 0;            // none: arrows, methods, accessors, async functions
+	public static inline var PROTO_ORDINARY = 1;        // a new object whose constructor is the function
+	public static inline var PROTO_GENERATOR = 2;       // a new object inheriting %GeneratorPrototype%
+	public static inline var PROTO_ASYNC_GENERATOR = 3; // a new object inheriting %AsyncGeneratorPrototype%
+	public static inline var PROTO_CLASS = 4;           // the class's, made by its definition (DEF_CLASS)
+
 	public static inline var GLOB_ACCESSOR = Val.A_ACCESSOR; // (the same bits as an object property's attributes)
 	public static inline var GLOB_READONLY = Val.A_READONLY;
 	// (not a binding's concern, the rest of a data property's attributes, kept here rather than in Rt's side
@@ -500,6 +511,9 @@ class Ir {
 		p.funcKind = c.funcKind;
 		p.isClassCtor = c.isClassConstructor;
 		p.isArrow = c.isArrow;
+		p.isCtor = c.isConstructor || c.isClassConstructor;
+		p.protoKind = c.isClassConstructor ? PROTO_CLASS : c.funcKind == 1 ? PROTO_GENERATOR : c.funcKind == 3 ? PROTO_ASYNC_GENERATOR
+			: c.hasPrototype ? PROTO_ORDINARY : PROTO_NONE;
 		p.isScript = isScript;
 		p.closureVars = c.closureVars != null ? c.closureVars : [];
 
