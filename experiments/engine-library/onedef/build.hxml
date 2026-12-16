@@ -1,0 +1,5 @@
+# hxmc's encoders are on the class path, as the JS engine has them (-cp hxmc/hxmc/src)
+-cp .
+-cp ../../../hxmc/hxmc/src
+-cp ../../../hxmc/haxe/src
+-main OneDef

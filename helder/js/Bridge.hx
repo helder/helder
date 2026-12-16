@@ -126,7 +126,7 @@ class Bridge {
 		vmRoots = nextRoots;
 		// Clear user-added globals & lexical declarations from previous document
 		for (i in baseGlobalCount...Ir.globalNames.length) {
-			Ir.setGlobalSlot(i, Val.HOLE());
+			Rt.clearGlobalProperty(i);
 			Ir.globalDeclared[i] = -1;
 		}
 		// Immediately sweep unreachable DOM host wrappers so previous Document/Elements can be freed
@@ -526,6 +526,8 @@ class Bridge {
 			Ir.setGlobal("window", gv);
 			Ir.setGlobal("self", gv);
 			Ir.setGlobal("globalThis", gv);
+			// (`this` of scripts and of sloppy functions called without one: the window, as globalThis is)
+			Rt.globalThisVal = gv;
 			var names = globalObj.ownNames();
 			if (names != null) {
 				for (k in names) {

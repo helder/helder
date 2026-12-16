@@ -94,10 +94,10 @@ neither side sees the other's later writes.
 
 ### The new engine alone (what test262 `--engine` measures)
 
-- **No global object.** Globals are `Ir.globals` slots; `this` at the top
-  of a script is `undefined`, `globalThis` is not defined (the Bridge set
-  it to the *old* global object). A real global object whose properties
-  are the slots (as V8's property cells) is the first piece of work.
+- ~~**No global object.**~~ Done Dec 16: `Rt.globalObj`, its own
+  properties `Ir.globals`' slots (as V8's property cells), `this` and
+  `globalThis` as the spec has them. In the browser the window is still
+  the old object (`globalThis`, `window`, `self`) until the DOM moves.
 - **No BigInt** (no tag, no type), no `Iterator`, `WeakRef`,
   `FinalizationRegistry`, `AggregateError`, `EvalError`, `URIError`,
   `encodeURI*`/`decodeURI*`, `escape`/`unescape`, `structuredClone`,
@@ -133,6 +133,7 @@ neither side sees the other's later writes.
 | engine, Dec 16 baseline | 16566 | 39.6% |
 | engine, after step 2's first fixes | 16765 | 40.0% |
 | engine, with e76156a merged (Speedometer fixes) | 18021 | 43.0% |
+| engine, with the global object | 18372 | 43.9% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -157,6 +158,42 @@ generators: 1886), a Haxe null access inside the runtime (881), BigInt
 
 Engine-only, no old model: `helder/engine/ui`, `helder/pdf`,
 `helder/platform` (mentions in comments only).
+
+## Attributes in the object model
+
+The next engine step, before built-ins with accessors. Today a property's
+attributes live in string-keyed Haxe maps keyed by the object's address
+(`Rt.propDescMap`, `nonEnumMap`, `objFlagsMap`), and one global switch,
+`Rt.hasAnyAccessor`, tells the slow paths whether any accessor or
+read-only property exists anywhere. Its cost when on (the nine programs,
+instructions, forced on from startup): query_engine +38%, text_stats +7%,
+linalg_fft +4%, automata +3%. A real program turns it on with its first
+getter, and every built-in accessor (`%TypedArray%.prototype.byteLength`,
+`Map.prototype.size`, `RegExp.prototype.flags`, `Symbol.prototype.description`,
+...) would turn it on for all: today they are faked in `Rt.getProp` instead,
+and `propertyHelper.js` (most of test262's built-ins) fails on
+`%TypedArray%`'s missing accessors (8158 tests).
+
+The design (V8's: attributes are the object's own):
+
+- A property's attributes (not enumerable, not configurable, read-only,
+  accessor) are 4 bits of its key word: bits 48-51 of a shape's `SH_KEY`
+  (transitions keyed by key and attributes) and of a dictionary entry's
+  key. The JIT reads neither (its dictionary probe runs only on objects
+  whose header bit 0 is clear, which no object with attributes is).
+- Shaped objects carry not-enumerable and not-configurable (class
+  statics, errors' `name`/`message`, functions' properties keep their
+  shapes and the JIT's guards); read-only and accessor properties make the
+  object a dictionary, as today.
+- An accessor's value is its getter/setter pair.
+- Extensibility (`preventExtensions`, sealed, frozen) is a word of the
+  dictionary's header (spare at `[36]`); those objects are dictionaries.
+- The side tables and `hasAnyAccessor` are deleted; the slow paths test
+  each object's header bit and its key's bits on the way up the chain.
+
+Stages, each green: keys masked wherever read (`Val`'s shapes and
+dictionaries, `Gc`, `Rt`), no behaviour change; the attribute API over the
+bits; then the built-ins' accessors, `%TypedArray%` first.
 
 ## Compiled TypeScript on the engine
 
@@ -298,5 +335,9 @@ programs, `validate.mjs`), independently, on `jit3`.
   `ObjectDefineProperties`, `setPrototypeOf(fn, null)` (40.0%).
   Gate note for this machine: tests/browser's wheel-scroll check fails
   before and after.
+- Dec 16: the global object (43.9%); computed keys in object literals
+  are defines; GlobalDeclarationInstantiation's checks; eval's `this`
+  and strictness. The JIT session is asked for the matching JIT paths
+  (accessor/read-only globals, the define, `GLOBAL_DECL`).
 - Dec 16: `apps/jit3` is `apps/js` (`bin/helder-js`), `apps/jit2`'s corpus
   moved into it; `apps/js/test` matches node 24 on all 240 runs.

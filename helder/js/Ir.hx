@@ -220,6 +220,7 @@ class Proto {
 	public var isArrow:Bool;
 	public var hasCatch:Bool = false;
 	public var isScript:Bool = false;
+	public var isEvalCode:Bool = false; // eval's code: its declarations EvalDeclarationInstantiation's (Vm.globalDecl)
 	public var needsNewTarget:Bool = false;
 	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
@@ -334,7 +335,16 @@ class Ir {
 	public static var globalNames:Array<String> = [];
 	public static var globalDeclared:Array<Int> = []; // -1=undeclared, 0=var, 1=func, 2=let, 3=const
 	public static var globalNameMap:Map<String, Int> = new Map();
-	public static var globalStrs:Array<Ptr> = [];
+	public static var globalStrs:Array<Ptr> = []; // each slot's name, interned (Val.STR_GLOBAL: slot + 1); roots
+	// what reading or writing the slot as a binding must do beyond the slot (Rt.globalObj's attributes):
+	// GLOB_ACCESSOR (the property is an accessor: the slot is HOLE), GLOB_READONLY; 0 for a plain data property
+	public static var globalSpecial:Array<Int> = [];
+	public static inline var GLOB_ACCESSOR = 1;
+	public static inline var GLOB_READONLY = 2;
+	// (not a binding's concern, the rest of a data property's attributes, kept here rather than in Rt's side
+	// tables: not enumerable; not configurable)
+	public static inline var GLOB_HIDDEN = 4;
+	public static inline var GLOB_PERMANENT = 8;
 	public static var globals:Ptr = Ptr.nil(); // Val[globalCap], preceded by one write-state byte per global
 	public static var globalCap:Int = 0;
 
@@ -405,6 +415,7 @@ class Ir {
 		globalDeclared = [];
 		globalNameMap = new Map();
 		globalStrs = [];
+		globalSpecial = [];
 		globalCap = 4096;
 		globals = allocGlobals(globalCap);
 	}
@@ -431,7 +442,10 @@ class Ir {
 		}
 		globalNames.push(name);
 		globalDeclared.push(-1);
-		globalStrs.push(Heap.internHx(name));
+		var str = Heap.internHx(name);
+		Mem.setI32(str, Val.STR_GLOBAL, id + 1);
+		globalStrs.push(str);
+		globalSpecial.push(0);
 		globalNameMap.set(name, id);
 		return id;
 	}
