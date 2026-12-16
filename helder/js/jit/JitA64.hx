@@ -866,7 +866,10 @@ class JitA64 {
 		return Val.ofFn(Heap.newFn(childPid, p.argCount, p.meta, nup > 0 ? Heap.newUpvals(nup) : Ptr.nil(), Val.NULL()));
 	}
 	@:hxmc.callback static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
-	@:hxmc.callback static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));
+	@:hxmc.callback static function hInOp(k:I64, o:I64):I64 {
+		var r = Rt.inOp(k, o);
+		return Rt.hasExc ? Val.EXC() : Val.ofBool(r);
+	}
 	@:hxmc.callback static function hInstOf(v:I64, c:I64):I64 {
 		var r = Rt.instanceofOp(v, c);
 		return Rt.hasExc ? Val.EXC() : Val.ofBool(r);
@@ -2982,7 +2985,7 @@ class JitA64 {
 					a.bLabel(done);
 				});
 			case IrOp.IN_OP:
-				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); storeV(ra, 0);
+				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); checkExc(); storeV(ra, 0);
 				setKnownInt(ra, false);
 			case IrOp.INSTANCEOF:
 				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); checkExc(); storeV(ra, 0);
