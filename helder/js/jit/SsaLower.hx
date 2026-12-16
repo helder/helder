@@ -161,6 +161,18 @@ class SsaLower {
 			case SsaOp.STR_ADD3: strAdd3(g, ins);
 			case SsaOp.RX_EXEC_FAST: callValHelper(g, ins, JitA64.H_RX_EXEC, false);
 			case SsaOp.STR_REPLACE_FAST: callValHelper(g, ins, JitA64.H_STR_REPLACE, true);
+			case SsaOp.LOAD_SLOT: loadSlot(g, ins);
+			case SsaOp.STORE_SLOT: storeSlot(g, ins);
+			case SsaOp.LOAD_GLOB: loadGlob(g, ins);
+			case SsaOp.STORE_GLOB: storeGlob(g, ins);
+			case SsaOp.LOAD_UPVAL: loadUpval(g, ins);
+			case SsaOp.STORE_UPVAL: storeUpval(g, ins);
+			case SsaOp.NEW_CELL_H: newCell(g, ins);
+			case SsaOp.LOAD_CELL: loadCell(g, ins);
+			case SsaOp.STORE_CELL: storeCell(g, ins);
+			case SsaOp.VIRTUAL_ARGS: virtualArgs(g, ins);
+			case SsaOp.ARGS_LEN: argsLen(g, ins);
+			case SsaOp.ARGS_GET: argsGet(g, ins);
 			default: return false;
 		}
 		return true;
@@ -1381,5 +1393,152 @@ class SsaLower {
 		else g.callHelperArgs(hid, [Reg(x), Reg(y)]);
 		g.checkExc();
 		g.putGpr(ins.id, SsaGen.helperRet);
+	}
+
+	// Slot imm of the object a (an Obj*): inline, or in its overflow array
+	static inline function loadSlot(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var o = g.useRegFor(ins.a, d);
+		if (ins.imm < Val.OBJ_INLINE_N) {
+			g.loadPtr(d, o, Val.OBJ_INLINE + ins.imm * 8);
+		} else {
+			g.loadPtr(d, o, Val.OBJ_OVERFLOW);
+			g.loadPtr(d, d, (ins.imm - Val.OBJ_INLINE_N) * 8);
+		}
+		g.putGpr(ins.id, d);
+	}
+
+	// Slot imm of the object a = b, with the write barrier; imm2 > 0: a store that adds the slot, the
+	// object's shape becomes imm64 (of id imm2)
+	static inline function storeSlot(g:SsaGen, ins:SsaInst) {
+		var o = g.useReg(ins.a, SsaGen.scratchOp0), v = g.useReg(ins.b, SsaGen.scratchOp1);
+		var t = SsaGen.scratchPtr;
+		if (ins.imm < Val.OBJ_INLINE_N) {
+			g.storePtr(o, Val.OBJ_INLINE + ins.imm * 8, v);
+		} else {
+			g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+			g.storePtr(t, (ins.imm - Val.OBJ_INLINE_N) * 8, v);
+		}
+		if (ins.imm2 > 0) {
+			g.movePtrImm(t, ins.imm64);
+			g.storePtr(o, Val.OBJ_SHAPE, t);
+			g.store32Imm(o, Val.OBJ_SHAPE_ID, ins.imm2);
+		}
+		writeBarrier(g, o, ins.b, ins.a, v);
+	}
+
+	// Global imm (slot imm of the globals object), deopting on the hole unless imm2 == 1 (known set)
+	static inline function loadGlob(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.loadPtr(d, g.globalsReg(), ins.imm * 8);
+		if (ins.imm2 == 0) g.branchPtrImm(EQ, d, Val.HOLE(), g.deoptLabel(ins));
+		g.putGpr(ins.id, d);
+	}
+
+	// Global imm = a where the global's whole state byte (at GLOB_STATE_OFF - imm; the accessor and
+	// read-only bits are its high bits) is GLOB_MANY, else deopt (the interpreter's SET_GLOB). No
+	// write barrier: the globals are a root of every collection (Gc).
+	static inline function storeGlob(g:SsaGen, ins:SsaInst) {
+		var v = g.useReg(ins.a, SsaGen.scratchOp0);
+		var gl = g.globalsReg();
+		g.branch8(NE, gl, Ir.GLOB_STATE_OFF - ins.imm, Ir.GLOB_MANY, g.deoptLabel(ins));
+		g.storePtr(gl, ins.imm * 8, v);
+	}
+
+	// The cell of upvalue k of the function fnId (-1: this frame's), in scratchPtr
+	static inline function upvalCell(g:SsaGen, fnId:Int, k:Int):Int {
+		var p = SsaGen.scratchPtr;
+		var f = p;
+		if (fnId >= 0) g.untagKnown(p, g.useReg(fnId, p), 6);
+		else f = g.frameFnReg(p);
+		g.loadPtr(p, f, Val.FN_UPVALS);
+		g.loadPtr(p, p, k * 8);
+		return p;
+	}
+
+	// Upvalue imm of the function a (-1: this frame's)
+	static inline function loadUpval(g:SsaGen, ins:SsaInst) {
+		var p = upvalCell(g, ins.a, ins.imm);
+		var d = g.defReg(ins.id);
+		g.loadPtr(d, p, 0);
+		g.putGpr(ins.id, d);
+	}
+
+	// Upvalue imm of the function b (-1: this frame's) = a, with the write barrier on its cell
+	static inline function storeUpval(g:SsaGen, ins:SsaInst) {
+		var v = g.useReg(ins.a, SsaGen.scratchOp0);
+		var p = upvalCell(g, ins.b, ins.imm);
+		g.storePtr(p, 0, v);
+		writeBarrier(g, p, ins.a);
+	}
+
+	// A new cell holding a: bump-allocated from the young generation (H_CONST_HEAP_CTL: its bump pointer
+	// at HCTL_BUMP == 0, its limit at HCTL_LIMIT == 8), else by H_NEW_CELL (the caller-saved registers kept)
+	static inline function newCell(g:SsaGen, ins:SsaInst) {
+		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, t = SsaGen.scratchOp1;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadHelperSlot(ctl, JitA64.H_CONST_HEAP_CTL);
+		g.bumpAlloc(p, ctl, Val.GC_CELL_ALLOC, t, slow);
+		g.movePtrImm(t, ((Val.GC_CELL : I64) << 32) | (Val.GC_CELL_ALLOC : I64));
+		g.storePtr(p, 0, t);
+		g.storePtr(p, Val.GC_HDR, g.useReg(ins.a, t));
+		g.add64Imm(p, p, Val.GC_HDR);
+		var d = g.defReg(ins.id);
+		g.tagPtr(d, p, 7);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var aId = ins.a;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperSaving(JitA64.H_NEW_CELL, [Reg(g.useReg(aId, SsaGen.scratchOp0))]);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// The value in the cell a, a = b (with the write barrier)
+	static inline function loadCell(g:SsaGen, ins:SsaInst) {
+		var p = SsaGen.scratchOp1;
+		g.untagKnown(p, g.useReg(ins.a, p), 7);
+		var d = g.defReg(ins.id);
+		g.loadPtr(d, p, 0);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function storeCell(g:SsaGen, ins:SsaInst) {
+		var p = SsaGen.scratchOp1;
+		g.untagKnown(p, g.useReg(ins.a, p), 7);
+		var v = g.useReg(ins.b, SsaGen.scratchOp2);
+		g.storePtr(p, 0, v);
+		writeBarrier(g, p, ins.b, ins.a, v);
+	}
+
+	// `arguments` never made (its uses read the frame): undefined
+	static inline function virtualArgs(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.movePtrImm(d, Val.UNDEF());
+		g.putGpr(ins.id, d);
+	}
+
+	// arguments.length: the count in the frame's register vaLenReg (its low 32 bits)
+	static inline function argsLen(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.load32(d, g.frameRegsReg(d), g.fn.p.vaLenReg * 8);
+		g.putGpr(ins.id, d);
+	}
+
+	// arguments[a]: the frame's register vaBaseReg + a when a is below the count, else undefined
+	static inline function argsGet(g:SsaGen, ins:SsaInst) {
+		var i = g.useIndex(ins.a, SsaGen.scratchOp1);
+		var r = g.frameRegsReg(SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		var oob = g.newLabel(), done = g.newLabel();
+		g.branch32RM(HS, i, r, g.fn.p.vaLenReg * 8, oob);
+		g.loadPtrIndex(d, r, i, g.fn.p.vaBaseReg * 8);
+		g.jump(done);
+		g.bind(oob);
+		g.movePtrImm(d, Val.UNDEF());
+		g.bind(done);
+		g.putGpr(ins.id, d);
 	}
 }
