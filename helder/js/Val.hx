@@ -104,6 +104,9 @@ class Val {
 	public static inline var STR_LEN   = 0;
 	public static inline var STR_HASH  = 4;
 	public static inline var STR_FLAGS = 8;
+	// [12] of an interned string: the global slot + 1 of the name (Ir.internGlobal), 0 for none. The global
+	// object's own properties are those slots (Rt.globalObj), found from a key in one load.
+	public static inline var STR_GLOBAL = 12;
 	public static inline var STR_DATA  = 16;
 	public static inline var STR_FLAG_INTERN = 1;
 	public static inline var STR_FLAG_UTF16  = 2;

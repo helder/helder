@@ -432,6 +432,13 @@ class Rt {
 			p = Mem.getPtr(Val.asPtr(objVal), Val.ARR_PROPS);
 			if (p.isNull()) return;
 		} else return;
+		if (p == globalPtr) {
+			var g = globalSlotOf(key);
+			if (g >= 0) {
+				Ir.globalSpecial[g] |= Ir.GLOB_HIDDEN;
+				return;
+			}
+		}
 		Mem.setI16(p, -2, Mem.getU16(p, -2) | 1);
 		Heap.markSlabHasExt(p);
 		var addr = Std.string(p.toI64());
@@ -445,17 +452,34 @@ class Rt {
 
 	static function unmarkNonEnum(p:Ptr, key:Ptr) {
 		if ((Mem.getU16(p, -2) & 1) == 0) return;
+		if (p == globalPtr) {
+			var g = globalSlotOf(key);
+			if (g >= 0) {
+				Ir.globalSpecial[g] &= ~Ir.GLOB_HIDDEN;
+				return;
+			}
+		}
 		var sub = nonEnumMap.get(Std.string(p.toI64()));
 		if (sub != null) sub.remove(descKey(key));
 	}
 
 	static inline function getPropDesc(o:Ptr, key:Ptr):PropDesc {
 		if ((Mem.getU16(o, -2) & 1) == 0) return null;
+		var gs = o == globalPtr ? globalSlotOf(key) : -1;
+		if (gs >= 0 && (Ir.globalSpecial[gs] & Ir.GLOB_ACCESSOR) == 0) return globalDataDesc(gs);
 		var sub = propDescMap.get(Std.string(o.toI64()));
 		return sub != null ? sub.get(descKey(key)) : null;
 	}
 
 	static function setPropDesc(o:Ptr, key:Ptr, d:PropDesc) {
+		var gs = o == globalPtr ? globalSlotFor(key) : -1;
+		if (gs >= 0 && !d.isAcc) {
+			// (a data property of the global object: its attributes are its slot's bits)
+			var sub = propDescMap.get(Std.string(o.toI64()));
+			if (sub != null) sub.remove(descKey(key));
+			Ir.globalSpecial[gs] = (d.writable ? 0 : Ir.GLOB_READONLY) | (d.enumerable ? 0 : Ir.GLOB_HIDDEN) | (d.configurable ? 0 : Ir.GLOB_PERMANENT);
+			return;
+		}
 		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
 		Heap.markSlabHasExt(o);
 		if ((d.isAcc || !d.writable || !d.configurable) && Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) {
@@ -475,8 +499,22 @@ class Rt {
 		} else {
 			unmarkNonEnum(o, key);
 		}
-		if (d.isAcc || !d.writable) hasAnyAccessor = true;
+		// (the global object's read-only data properties need no flag: its header bit sends it to the slow paths)
+		if (d.isAcc || !d.writable && o != globalPtr) hasAnyAccessor = true;
 		if (Heap.isProtoObj(o)) Heap.bumpEpoch();
+		if (gs >= 0) {
+			// (an accessor of the global object: its slot HOLE, reads and writes of the binding take the slow path)
+			Ir.globalSpecial[gs] = Ir.GLOB_ACCESSOR | (d.enumerable ? 0 : Ir.GLOB_HIDDEN) | (d.configurable ? 0 : Ir.GLOB_PERMANENT);
+			Ir.setGlobalSlot(gs, Val.HOLE());
+		}
+	}
+
+	// a data property's attributes on the global object, from its slot's bits (null: all true but enumerability,
+	// which isNonEnum reads)
+	static function globalDataDesc(g:Int):PropDesc {
+		var bits = Ir.globalSpecial[g];
+		if ((bits & (Ir.GLOB_READONLY | Ir.GLOB_PERMANENT)) == 0) return null;
+		return new PropDesc(false, Val.UNDEF(), Val.UNDEF(), (bits & Ir.GLOB_READONLY) == 0, (bits & Ir.GLOB_HIDDEN) == 0, (bits & Ir.GLOB_PERMANENT) == 0);
 	}
 
 	public static inline function getObjFlags(o:Ptr):Int {
@@ -847,6 +885,8 @@ class Rt {
 		var fl = Mem.getU16(objPtr, -2);
 		if ((fl & RegExpRt.OBJ_FLAG_REGEXP) != 0 && key == RegExpRt.sLastIndex) return true;
 		if ((fl & 1) == 0) return false;
+		var h = objPtr == globalPtr ? globalHidden(key) : -1;
+		if (h >= 0) return h == 1;
 		var sub = nonEnumMap.get(Std.string(objPtr.toI64()));
 		return sub != null && sub.exists(descKey(key));
 	}
@@ -875,6 +915,9 @@ class Rt {
 	static var objProtoHasEnum:Bool = false;
 
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		if (globalObj != (0 : I64)) markVal(globalObj);
+		if (globalThisVal != (0 : I64)) markVal(globalThisVal);
+		for (s in Ir.globalStrs) markPtr(s);
 		markVal(objProto);
 		markVal(arrProto);
 		markVal(arrCtorVal);
@@ -1471,6 +1514,158 @@ class Rt {
 		ProxyRt.init();
 		evalFnVal = makeNativeFn(B_EVAL, 1);
 		Ir.setGlobal("eval", evalFnVal);
+		initGlobalObject();
+	}
+
+	// ---- The global object ----
+
+	// The global object (ECMA-262 9.1.1.4, the object record of the global environment). Its own string-keyed
+	// properties are Ir.globals' slots, the cells the interpreter and the JIT read a global binding from: one
+	// store, no copies. Only a name a global lexical declaration holds (let, const, class: not a property)
+	// keeps its property, if any, in the object's own dictionary. The object is in dictionary mode and flagged
+	// in its header (bit 0), so inline caches and the JIT's fast paths leave it to these slow paths.
+	// Attributes are every object's (side tables); Ir.globalSpecial mirrors what a binding's read or write needs.
+	public static var globalObj:I64 = (0 : I64);
+	public static var globalPtr:Ptr = Ptr.nil();
+	// `this` at the top of a script and of indirect eval, and in a sloppy function called without one: the
+	// global object, or the host's window proxy (Bridge sets it)
+	public static var globalThisVal:I64 = (0 : I64);
+
+	// the slot a key's property is in, -1 where it has none (a symbol, a name no code or property made, a
+	// global lexical declaration's)
+	public static inline function globalSlotOf(key:Ptr):Int {
+		if (Heap.isSymPtr(key)) return -1;
+		var g = Mem.getI32(key, Val.STR_GLOBAL) - 1;
+		if (g < 0 && (Mem.getI32(key, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) == 0) g = Mem.getI32(Heap.internStr(key), Val.STR_GLOBAL) - 1;
+		if (g < 0) return -1;
+		var k = Ir.globalDeclared[g];
+		return k == 2 || k == 3 ? -1 : g;
+	}
+
+	// the same, a slot made for a name that has none
+	static function globalSlotFor(key:Ptr):Int {
+		var g = globalSlotOf(key);
+		if (g >= 0 || Heap.isSymPtr(key)) return g;
+		var name = Heap.toHx(key);
+		var known = Ir.globalNameMap.get(name);
+		if (known != null) return -1;
+		return Ir.internGlobal(name);
+	}
+
+	// whether a slot-backed property of the global object is not enumerable (1) or is (0); -1: not a slot's
+	static function globalHidden(key:Ptr):Int {
+		var g = globalSlotOf(key);
+		return g < 0 ? -1 : (Ir.globalSpecial[g] & Ir.GLOB_HIDDEN) != 0 ? 1 : 0;
+	}
+
+	static function initGlobalObject() {
+		var o = Heap.newObj(objProto);
+		Heap.objToDict(o);
+		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+		Heap.markSlabHasExt(o);
+		globalPtr = o;
+		globalObj = Val.ofObj(o);
+		globalThisVal = globalObj;
+		Ir.setGlobal("globalThis", globalObj);
+		// (the built-ins: writable, configurable, not enumerable; undefined, NaN and Infinity none of these)
+		for (g in 0...Ir.globalNames.length) {
+			if (Mem.getI64(Ir.globals, g * 8) != Val.HOLE()) markNonEnum(globalObj, Ir.globalStrs[g]);
+		}
+		for (name in ["undefined", "NaN", "Infinity"]) {
+			setPropDesc(globalPtr, Heap.internHx(name), new PropDesc(false, Val.UNDEF(), Val.UNDEF(), false, false, false));
+		}
+	}
+
+	// a global slot's property gone (deleted, or a host's new document): its value and its attributes
+	public static function clearGlobalProperty(g:Int) {
+		Ir.setGlobalSlot(g, Val.HOLE());
+		Ir.globalSpecial[g] = 0;
+		var key = Ir.globalStrs[g];
+		var sub = propDescMap.get(Std.string(globalPtr.toI64()));
+		if (sub != null) sub.remove(descKey(key));
+		unmarkNonEnum(globalPtr, key);
+	}
+
+	// GlobalDeclarationInstantiation (ECMA-262 16.1.7) steps 3-8, before any binding is made: a lexical name
+	// a var, a function or a non-configurable global property has (SyntaxError); a function the global
+	// object cannot define (CanDeclareGlobalFunction: TypeError). Null where the script may run.
+	public static function checkGlobalDecls(slots:Array<Int>, kinds:Array<Int>, isEval:Bool):Null<I64> {
+		for (i in 0...slots.length) {
+			var g = slots[i], kind = kinds[i];
+			var name = Ir.globalNames[g];
+			var key = Ir.globalStrs[g];
+			var exists = Mem.getI64(Ir.globals, g * 8) != Val.HOLE() || (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0;
+			var d = exists ? getPropDesc(globalPtr, key) : null;
+			if (isEval && (kind == 0 || kind == 1) && (Ir.globalDeclared[g] == 2 || Ir.globalDeclared[g] == 3))
+				return throwError("SyntaxError", "Identifier '" + name + "' has already been declared");
+			if (kind == 2 || kind == 3) {
+				var prev = Ir.globalDeclared[g];
+				if (prev == 0 || prev == 1 || exists && d != null && !d.configurable && prev < 0)
+					return throwError("SyntaxError", "Identifier '" + name + "' has already been declared");
+			} else if (kind == 1 && exists && d != null && !d.configurable && (d.isAcc || !(d.writable && d.enumerable))) {
+				return throwError("TypeError", "Cannot redefine property: " + name);
+			}
+		}
+		return null;
+	}
+
+	// CreateDataPropertyOrThrow for a computed key of an object literal: a define, never a [[Set]] (no setter
+	// or read-only property of a prototype involved, `__proto__` an own property)
+	public static function defineElem(obj:I64, key:I64, val:I64):I64 {
+		if (Val.isObj(obj) && !(ProxyRt.hasAnyProxy && ProxyRt.isProxy(obj))) {
+			var k = toPropKey(key);
+			if (hasExc) return Val.EXC();
+			if (Heap.isSymPtr(k) || parseArrayIdx(k) < 0) {
+				var o = Val.asPtr(obj);
+				// (an object without attributes of its own: a plain own data property)
+				if ((Mem.getU16(o, -2) & 1) == 0) {
+					objSetOwn(o, k, val);
+					return val;
+				}
+				var d = new FullDesc();
+				d.hasV = true;
+				d.v = val;
+				d.hasW = d.w = d.hasE = d.e = d.hasC = d.c = true;
+				return defineOwnPropDesc(obj, k, d) == Val.EXC() ? Val.EXC() : val;
+			}
+		}
+		return setElemIC(obj, key, val, Ptr.nil());
+	}
+
+	// GlobalDeclarationInstantiation's CreateGlobalVarBinding / CreateGlobalFunctionBinding: a var keeps a
+	// property's attributes where it has one; a function makes it writable, enumerable, not configurable
+	public static function declareGlobalVar(g:Int, isFunction:Bool, configurable:Bool) {
+		var key = Ir.globalStrs[g];
+		var d = getPropDesc(globalPtr, key);
+		var existed = Mem.getI64(Ir.globals, g * 8) != Val.HOLE() || (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0;
+		if (existed && !isFunction) return;
+		if (existed && d != null && !d.configurable) return;
+		setPropDesc(globalPtr, key, new PropDesc(false, Val.UNDEF(), Val.UNDEF(), true, true, configurable));
+	}
+
+	// a global binding's read where its slot is HOLE: the property's getter, else a ReferenceError (unless
+	// `typeof`, which gives undefined)
+	public static function globalGetSlow(g:Int, forTypeof:Bool):I64 {
+		if ((Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0) {
+			var d = getPropDesc(globalPtr, Ir.globalStrs[g]);
+			return d != null && Val.isFn(d.get) ? callJsFn(d.get, globalThisVal, Ptr.nil(), 0) : Val.UNDEF();
+		}
+		return forTypeof ? Val.UNDEF() : throwError("ReferenceError", Ir.globalNames[g] + " is not defined");
+	}
+
+	// a global binding's write where the property is an accessor or read-only: the setter, else ignored (or a
+	// TypeError in strict code)
+	public static function globalSetSlow(g:Int, val:I64, strict:Bool):I64 {
+		if ((Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0) {
+			var d = getPropDesc(globalPtr, Ir.globalStrs[g]);
+			if (d != null && Val.isFn(d.set)) {
+				var buf = Mem.stack(8);
+				Mem.setI64(buf, 0, val);
+				var r = callJsFn(d.set, globalThisVal, buf, 1);
+				return r == Val.EXC() ? r : Val.UNDEF();
+			}
+		}
+		return strict ? throwError("TypeError", "Cannot assign to read only property '" + Ir.globalNames[g] + "' of object") : Val.UNDEF();
 	}
 
 	// ---- Property Operations & Polymorphic Inline Caches ----
@@ -1483,6 +1678,13 @@ class Rt {
 				if (idx >= 0) {
 					var er = Heap.objGetElemFast(o, idx);
 					if (er != Val.HOLE()) return er;
+				}
+			}
+			if (o == globalPtr) {
+				var g = globalSlotOf(key);
+				if (g >= 0) {
+					var v = Mem.getI64(Ir.globals, g * 8);
+					return v == Val.HOLE() && (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0 ? Val.UNDEF() : v;
 				}
 			}
 			return Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key);
@@ -1499,6 +1701,15 @@ class Rt {
 				var idx = Heap.parseSmallIdx(key);
 				if (idx >= 0) {
 					Heap.objSetElemFast(o, idx, val);
+					return -1;
+				}
+			}
+			if (o == globalPtr) {
+				var g = globalSlotFor(key);
+				if (g >= 0) {
+					// (an accessor's slot stays HOLE: reading the binding takes the slow path to its getter)
+					var nv = (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0 ? Val.HOLE() : val;
+					Ir.setGlobalSlot(g, nv);
 					return -1;
 				}
 			}
@@ -2621,6 +2832,13 @@ class Rt {
 					return Val.TRUE();
 				}
 			}
+			if (o == globalPtr) {
+				var g = globalSlotOf(ik);
+				if (g >= 0) {
+					clearGlobalProperty(g);
+					return Val.TRUE();
+				}
+			}
 			Heap.dictDel(Mem.getPtr(o, Val.OBJ_SHAPE), ik);
 			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 			return Val.TRUE();
@@ -3469,6 +3687,14 @@ class Rt {
 					var hole = Val.HOLE();
 					for (i in 0...ecap) {
 						if (Mem.getI64(el, i * 8) != hole) raw.push(Heap.internHx(Std.string(i)));
+					}
+				}
+				if (o == globalPtr) {
+					// (the slots' names in slot order: the order names were first seen, not always that of creation)
+					for (g in 0...Ir.globalNames.length) {
+						if (Mem.getI64(Ir.globals, g * 8) == Val.HOLE() && (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) == 0) continue;
+						var k = Ir.globalStrs[g];
+						if (globalSlotOf(k) == g) raw.push(k);
 					}
 				}
 				var d = Mem.getPtr(o, Val.OBJ_SHAPE);

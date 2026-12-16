@@ -170,16 +170,45 @@ class Vm {
 	public static function refuseEval():I64
 		return Rt.throwError("EvalError", "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the Content Security Policy.");
 
-	public static function evalCode(srcVal:I64, checked:Bool = false):I64 {
+	// A script's or global eval code's declarations, before it runs (GlobalDeclarationInstantiation,
+	// EvalDeclarationInstantiation): what may not be declared throws first, then each var and function is a
+	// property of the global object (a script's not configurable, eval's configurable), each lexical name a
+	// binding of its own. The JIT's GLOBAL_DECL is to call this too.
+	public static function globalDecl(p:Proto, declIdx:Int, regs:Ptr, upvals:Ptr):I64 {
+		var entries = p.globalDecls[declIdx];
+		var bad = Rt.checkGlobalDecls([for (e in entries) e.slot], [for (e in entries) e.kind], p.isEvalCode);
+		if (bad != null) return Val.EXC();
+		var globals = Ir.globals;
+		for (e in entries) {
+			// (eval's vars and functions are not a script's: a later let of the name is allowed)
+			if (!p.isEvalCode || e.kind != 0 && e.kind != 1) Ir.globalDeclared[e.slot] = e.kind;
+			if (e.kind == 0 || e.kind == 1) Rt.declareGlobalVar(e.slot, e.kind == 1, p.isEvalCode);
+			if (e.kind == 1 && e.childProtoId >= 0) {
+				Ir.noteGlobalWrite(e.slot);
+				Mem.setI64(globals, e.slot * 8, makeClosure(e.childProtoId, p, regs, upvals));
+			} else if (Mem.getI64(globals, e.slot * 8) == Val.HOLE()) {
+				// (let/const at top-level: initialized to undefined so put_var works)
+				Mem.setI64(globals, e.slot * 8, Val.UNDEF());
+			}
+		}
+		return Val.UNDEF();
+	}
+
+	// eval's code (PerformEval): indirect, global code with the global `this`; direct, with its caller's `this`
+	// and strict where its caller is. Eval code is strict by its caller or its own directive, and strict eval
+	// code's vars are its own, not the global object's. (A direct eval does not yet see its caller's scope.)
+	public static function evalCode(srcVal:I64, checked:Bool = false, direct:Bool = false, thisVal:I64 = (0 : I64), strictCaller:Bool = false):I64 {
 		if (!Val.isStr(srcVal)) return srcVal;
 		var src = Heap.toHx(Val.asPtr(srcVal));
 		if (!checked && canCompileStrings != null && !canCompileStrings(src)) return refuseEval();
-		var c = try helder.js.eval.Resolve.create(helder.js.eval.Parser.program(src, helder.js.eval.Parser.SCRIPT), src) catch (e:Dynamic) {
+		var kind = strictCaller ? helder.js.eval.Parser.STRICT_EVAL : helder.js.eval.Parser.EVAL;
+		var c = try helder.js.eval.Resolve.create(helder.js.eval.Parser.program(src, kind), src) catch (e:Dynamic) {
 			return Rt.throwError("SyntaxError", Std.string(e));
 		};
 		var ep = Ir.compile(c, true);
+		ep.isEvalCode = true;
 		var efn = Heap.newFn(ep.id, 0, ep.meta, Ptr.nil(), Val.NULL());
-		return execJs(efn, ep.id, Val.UNDEF(), Ptr.nil(), 0, false);
+		return execJs(efn, ep.id, direct ? thisVal : Rt.globalThisVal, Ptr.nil(), 0, false);
 	}
 
 	public static function execJs(fn:Ptr, pid:Int, self:I64, args:Ptr, argc:Int, isNew:Bool):I64 {
@@ -205,13 +234,7 @@ class Vm {
 		var fillEnd = toJit && p.localCount < nregs ? p.localCount : nregs;
 		for (i in copy...fillEnd) Mem.setI64(regs, i * 8, Val.UNDEF());
 		// Sloppy-mode `this` coercion: undefined/null -> globalThis (required by UMD/webpack bundles)
-		if (!isNew && !p.strict && !p.isArrow && (self == Val.UNDEF() || self == Val.NULL())) {
-			var gslot = Ir.globalNameMap.get("globalThis");
-			if (gslot != null) {
-				var gt = Mem.getI64(Ir.globals, gslot * 8);
-				if (gt != Val.HOLE() && gt != Val.UNDEF()) self = gt;
-			}
-		}
+		if (!isNew && !p.strict && !p.isArrow && (self == Val.UNDEF() || self == Val.NULL())) self = Rt.globalThisVal;
 		Mem.setI64(regs, p.thisReg * 8, self);
 		if (p.virtualArgs && argc <= 8) {
 			for (i in 0...argc) Mem.setI64(regs, (p.vaBaseReg + i) * 8, Mem.getI64(args, i * 8));
@@ -274,6 +297,7 @@ class Vm {
 		var copy = argc < p.argCount ? argc : p.argCount;
 		for (i in 0...copy) Mem.setI64(sd, i * 8, Mem.getI64(args, i * 8));
 		for (i in copy...nregs) Mem.setI64(sd, i * 8, Val.UNDEF());
+		if (!p.strict && !p.isArrow && (self == Val.UNDEF() || self == Val.NULL())) self = Rt.globalThisVal;
 		Mem.setI64(sd, p.thisReg * 8, self);
 
 		var st = Heap.newArr(11, 11, Val.ELEM_VAL, Rt.arrProto);
@@ -811,7 +835,7 @@ class Vm {
 					}
 
 				case IrOp.DEF_ARR_EL:
-					var r = Rt.setElemIC(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8), Ptr.nil());
+					var r = Rt.defineElem(Mem.getI64(regs, a * 8), Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8));
 					if (r == Val.EXC()) {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
@@ -869,33 +893,42 @@ class Vm {
 				case IrOp.GET_GLOB:
 					var v = Mem.getI64(globals, c * 8);
 					if (v == Val.HOLE()) {
-						Rt.throwError("ReferenceError", Ir.globalNames[c] + " is not defined");
-						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
-						return Val.EXC();
+						// (an accessor property of the global object, else a ReferenceError)
+						v = Rt.globalGetSlow(c, false);
+						if (v == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
 					}
 					Mem.setI64(regs, a * 8, v);
 
 				case IrOp.GET_GLOB_UNDEF:
 					var v = Mem.getI64(globals, c * 8);
-					Mem.setI64(regs, a * 8, v == Val.HOLE() ? Val.UNDEF() : v);
+					if (v == Val.HOLE()) {
+						v = Rt.globalGetSlow(c, true);
+						if (v == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+					}
+					Mem.setI64(regs, a * 8, v);
 
 				case IrOp.SET_GLOB:
-					Ir.noteGlobalWrite(c);
-					Mem.setI64(globals, c * 8, Mem.getI64(regs, a * 8));
+					if ((Ir.globalSpecial[c] & (Ir.GLOB_ACCESSOR | Ir.GLOB_READONLY)) != 0) {
+						// (an accessor or read-only property of the global object)
+						if (Rt.globalSetSlow(c, Mem.getI64(regs, a * 8), p.strict) == Val.EXC()) {
+							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+							return Val.EXC();
+						}
+					} else {
+						Ir.noteGlobalWrite(c);
+						Mem.setI64(globals, c * 8, Mem.getI64(regs, a * 8));
+					}
 
 				case IrOp.GLOBAL_DECL:
-					var entries = p.globalDecls[c];
-					for (e in entries) {
-						Ir.globalDeclared[e.slot] = e.kind;
-						if (e.kind == 1 && e.childProtoId >= 0) {
-							Ir.noteGlobalWrite(e.slot);
-							Mem.setI64(globals, e.slot * 8, makeClosure(e.childProtoId, p, regs, upvals));
-						} else if (e.kind == 0) {
-							if (Mem.getI64(globals, e.slot * 8) == Val.HOLE()) Mem.setI64(globals, e.slot * 8, Val.UNDEF());
-						} else {
-							// let/const at top-level: initialize to UNDEF so put_var works
-							if (Mem.getI64(globals, e.slot * 8) == Val.HOLE()) Mem.setI64(globals, e.slot * 8, Val.UNDEF());
-						}
+					if (globalDecl(p, c, regs, upvals) == Val.EXC()) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
 					}
 
 				case IrOp.NEW_CELL:
@@ -1249,7 +1282,7 @@ class Vm {
 						var arrV = Mem.getI64(regs, (a + 1) * 8);
 						if (callee == Rt.evalFnVal) {
 							var srcV = Val.isArr(arrV) && Mem.getI32(Val.asPtr(arrV), Val.ARR_LEN) > 0 ? Heap.arrGet(Val.asPtr(arrV), 0) : Val.UNDEF();
-							r = evalCode(srcV);
+							r = evalCode(srcV, false, true, p.isArrow ? Rt.globalThisVal : Mem.getI64(regs, p.thisReg * 8), p.strict);
 						} else if (Val.isArr(arrV)) {
 							var aa = Val.asPtr(arrV);
 							var an = Mem.getI32(aa, Val.ARR_LEN);
@@ -1261,7 +1294,7 @@ class Vm {
 							r = callValue(callee, Val.UNDEF(), Ptr.nil(), 0);
 						}
 					} else if (callee == Rt.evalFnVal) {
-						r = b > 0 ? evalCode(Mem.getI64(regs, (a + 1) * 8)) : Val.UNDEF();
+						r = b > 0 ? evalCode(Mem.getI64(regs, (a + 1) * 8), false, true, p.isArrow ? Rt.globalThisVal : Mem.getI64(regs, p.thisReg * 8), p.strict) : Val.UNDEF();
 					} else {
 						r = callValue(callee, Val.UNDEF(), regs.add((a + 1) * 8), b);
 					}
