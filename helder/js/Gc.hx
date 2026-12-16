@@ -130,7 +130,7 @@ class Gc {
 			a.pair(false, 16, 30, hxmc.a64.Asm.SP, 96, 0);
 			for (i in 0...8) a.b.u32(0xFD000000 | ((((112 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // str d(i)
 			for (i in 0...16) a.b.u32(0xFD000000 | ((((176 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | (16 + i)); // str d(16+i)
-			var cb = Callback.addr(hGrowRemBuf).toI64();
+			var cb = JitMem.codeAddr(Callback.addr(hGrowRemBuf).toI64());
 			a.movz(true, 17, (cb & (0xFFFF : I64)).toInt(), 0);
 			a.movk(true, 17, ((cb >>> 16) & (0xFFFF : I64)).toInt(), 1);
 			a.movk(true, 17, ((cb >>> 32) & (0xFFFF : I64)).toInt(), 2);
@@ -190,7 +190,7 @@ class Gc {
 			var xmmOff = isWin ? 32 : 0;
 			a.aluRI(hxmc.x64.Asm.SUB, 8, hxmc.x64.Asm.RSP, spSub);
 			for (i in 0...16) a.movsdMR(new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RSP, xmmOff + i * 8), i);
-			var cb = Callback.addr(hGrowRemBuf).toI64();
+			var cb = JitMem.codeAddr(Callback.addr(hGrowRemBuf).toI64());
 			a.movRI64(hxmc.x64.Asm.RAX, cb.toInt(), (cb >>> 32).toInt());
 			a.callR(hxmc.x64.Asm.RAX);
 			for (i in 0...16) a.movsdRM(i, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RSP, xmmOff + i * 8));

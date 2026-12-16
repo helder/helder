@@ -379,7 +379,7 @@ class JitA64 {
 	// their cold code like the write-barrier stub.
 	static function emitStrFlatStub():Ptr {
 		if (!JitMem.isAvailable()) return Ptr.nil();
-		var cb = Callback.addr(hStrFlat).toI64();
+		var cb = JitMem.codeAddr(Callback.addr(hStrFlat).toI64());
 		#if (hxmc.arch != "x86_64")
 		if (JitMem.isArm64()) {
 			var a = new hxmc.a64.Asm();

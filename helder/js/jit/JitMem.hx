@@ -233,8 +233,79 @@ class JitMem {
 
 	// Emits raw machine code bytes from haxe.io.Bytes (hxmc MIR backend) into W^X executable memory
 	// on both ARM64 (macOS MAP_JIT) and x86-64 (Linux/Windows/macOS).
+	// HELDER_CODE_HASH=1: each piece of code installed, as "code <n> <bytes> <hash>" on stderr, so a
+	// refactor of the backends can be checked byte-identical (same binary layout aside: run without ASLR).
+	static final codeHash = Sys.getEnv("HELDER_CODE_HASH") != null;
+	// HELDER_CODE_DUMP=<dir> with it: each piece's bytes too (as hashed: canonical), as <dir>/<n>.bin
+	static final codeDump = Sys.getEnv("HELDER_CODE_DUMP");
+	static var codeSeq = 0;
+
+	// The addresses of Haxe functions that code embeds (its stubs': the helpers are called through their
+	// table), which move with the binary's layout: the hash takes each as its index here.
+	static var codeAddrs:Array<I64> = [];
+
+	public static function codeAddr(p:I64):I64 {
+		if (!codeHash) return p;
+		// (a loop: Array<I64>.indexOf compares through Dyn, which takes the raw value for a reference)
+		for (q in codeAddrs) if (q == p) return p;
+		codeAddrs.push(p);
+		return p;
+	}
+
+	// the bytes with each address of codeAddrs replaced by its index: on x86-64 a 64-bit immediate, or a
+	// 32-bit one (an address below 4 GB); on ARM64 the 16-bit chunks of a movz, movk... chain
+	static function canonical(bytes:haxe.io.Bytes, byteLen:Int):haxe.io.Bytes {
+		var c = bytes.sub(0, byteLen);
+		for (k in 0...codeAddrs.length) {
+			var p = codeAddrs[k], lo = p.toInt(), hi = (p >>> 32).toInt();
+			if (isArm64()) {
+				var i = 0;
+				while (i + 8 <= byteLen) {
+					var w = c.getInt32(i);
+					// movz x/w, #(p & 0xFFFF) (hw 0), then movk of the next chunks to the same register
+					if ((w & 0x7FE00000) == 0x52800000 && ((w >>> 5) & 0xFFFF) == (lo & 0xFFFF)) {
+						var rd = w & 31, j = i + 4, hw = 1;
+						while (j + 4 <= byteLen && hw < 4) {
+							var m = c.getInt32(j);
+							var chunk = hw == 1 ? lo >>> 16 : hw == 2 ? hi & 0xFFFF : hi >>> 16;
+							if ((m & 0x7FE00000) != (0x72800000 | (hw << 21)) || (m & 31) != rd || ((m >>> 5) & 0xFFFF) != chunk) break;
+							c.setInt32(j, (m & ~(0xFFFF << 5)) | ((0xAD00 | k) << 5));
+							j += 4;
+							hw++;
+						}
+						if (hw > 1) c.setInt32(i, (w & ~(0xFFFF << 5)) | ((0xAD00 | k) << 5));
+						i = j;
+					} else i += 4;
+				}
+			} else {
+				var i = 0;
+				while (i + 4 <= byteLen) {
+					if (c.getInt32(i) == lo && (hi == 0 || i + 8 <= byteLen && c.getInt32(i + 4) == hi)) {
+						c.setInt32(i, 0x0AD00000 | k);
+						if (hi != 0) c.setInt32(i + 4, 0);
+						i += hi == 0 ? 4 : 8;
+					} else i++;
+				}
+			}
+		}
+		return c;
+	}
+
+	static function printCodeHash(bytes:haxe.io.Bytes, byteLen:Int) {
+		bytes = canonical(bytes, byteLen);
+		// (FNV-1a 32 twice: forwards from the standard basis, and backwards from another)
+		var h1 = 0x811c9dc5, h2 = 0x050c5d1f;
+		for (i in 0...byteLen) {
+			h1 = (h1 ^ bytes.get(i)) * 16777619;
+			h2 = (h2 ^ bytes.get(byteLen - 1 - i)) * 16777619;
+		}
+		if (codeDump != null) sys.io.File.saveBytes(codeDump + "/" + codeSeq + ".bin", bytes);
+		Sys.stderr().writeString("code " + (codeSeq++) + " " + byteLen + " " + StringTools.hex(h1, 8) + StringTools.hex(h2, 8) + "\n");
+	}
+
 	public static function emitRawBytes(bytes:haxe.io.Bytes, byteLen:Int):Ptr {
 		if (disabled || bytes == null || byteLen <= 0 || byteLen > bytes.length) return Ptr.nil();
+		if (codeHash) printCodeHash(bytes, byteLen);
 		var alignedOff = (curOff + 15) & ~15;
 		if (curBase.isNull() || alignedOff + byteLen > CHUNK_BYTES) {
 			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
