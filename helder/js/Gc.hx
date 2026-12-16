@@ -217,6 +217,7 @@ class Gc {
 			markCap = 16384;
 			markBuf = LibC.malloc((markCap * 8 : I64));
 		}
+		if (markRing.isNull()) markRing = LibC.malloc((MARK_RING * 8 : I64));
 		if (remCtl.isNull()) {
 			remCtl = LibC.malloc((24 : I64));
 			var rcap = 16384;
@@ -766,14 +767,43 @@ class Gc {
 		}
 	}
 
+	// Major marking pops objects in no address order, so each one is a likely cache miss. Popped
+	// objects wait in a small FIFO ring before they are scanned; their kind byte is read as they
+	// enter it, which starts the miss early. The marked set is the same, only the visit order moves.
+	static inline var MARK_RING = 8;
+	static var markRing:Ptr = Ptr.nil();
+	static var markTouch:Int = 0;
+
 	static function drainMarkStackMajor() {
 		var objProto = Rt.objProto;
 		var arrProto = Rt.arrProto;
 		var lastSh = Ptr.nil();
 		var lastCnt = 0;
-		while (markTop > 0) {
-			markTop--;
-			var p = Mem.getPtr(markBuf, markTop * 8);
+		var ring = markRing;
+		var rHead = 0;
+		var rCount = 0;
+		var touch = 0;
+		while (true) {
+			var p:Ptr;
+			if (markTop > 0) {
+				markTop--;
+				var q = Mem.getPtr(markBuf, markTop * 8);
+				touch += Mem.getU8(q, -4);
+				if (rCount < MARK_RING) {
+					Mem.setPtr(ring, ((rHead + rCount) & (MARK_RING - 1)) * 8, q);
+					rCount++;
+					continue;
+				}
+				p = Mem.getPtr(ring, rHead * 8);
+				Mem.setPtr(ring, rHead * 8, q);
+				rHead = (rHead + 1) & (MARK_RING - 1);
+			} else if (rCount > 0) {
+				p = Mem.getPtr(ring, rHead * 8);
+				rHead = (rHead + 1) & (MARK_RING - 1);
+				rCount--;
+			} else {
+				break;
+			}
 			var hdr = p.add(-Val.GC_HDR);
 			var kind = Mem.getU8(hdr, 4);
 			if (kind == Val.GC_OBJ) {
@@ -841,6 +871,7 @@ class Gc {
 				traceObjectFields(p);
 			}
 		}
+		markTouch += touch;
 	}
 
 	// Slab range of lastMarkedSlab as seen by markNewMinor (refreshed when markSlabHasMarked moves it).
