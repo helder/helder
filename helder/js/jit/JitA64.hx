@@ -193,7 +193,8 @@ class JitA64 {
 	public static inline var H_NEW_CLOSURE         = 89; // (childPid) -> Fn with an empty upvals array, for Tier 2 to fill
 	public static inline var H_OSR_T2              = 90; // (regs, fn, pid, loopPc) from a Tier-1 loop header: see hOsrT2
 	public static inline var H_DEOPT_CATCH         = 91; // (regs, fn, handlerPc, pid) an exception inside a try in Tier-2 code: see hDeoptCatch
-	public static inline var H_TOTAL               = 92;
+	public static inline var H_TO_INT32_VAL        = 92; // (v) ToInt32(v) as a value (H_TO_INT32 returns a raw int, for Tier 1)
+	public static inline var H_TOTAL               = 93;
 
 	// Tier 1 enters Tier 2 at a loop header once the loop has run this many times in one call
 	public static inline var OSR_T2_ITERS = 2000;
@@ -316,6 +317,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_NEW_CLOSURE * 8, Callback.addr(hNewClosure));
 		Mem.setPtr(helpersTable, H_OSR_T2 * 8, Callback.addr(hOsrT2));
 		Mem.setPtr(helpersTable, H_DEOPT_CATCH * 8, Callback.addr(hDeoptCatch));
+		Mem.setPtr(helpersTable, H_TO_INT32_VAL * 8, Callback.addr(hToInt32Val));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -508,6 +510,10 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
 	@:hxmc.callback @:hxmc.fast static function hPow(a:I64, b:I64):I64 { prof(5); return Val.ofNum(Math.pow(Rt.toNum(a), Rt.toNum(b))); }
 	@:hxmc.callback @:hxmc.fast static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
+	@:hxmc.callback @:hxmc.fast static function hToInt32Val(v:I64):I64 {
+		var r = Rt.toInt32(v);
+		return Rt.hasExc ? Val.EXC() : Val.ofInt(r);
+	}
 	@:hxmc.callback @:hxmc.fast static function hToNum(v:I64):I64 {
 		prof(7);
 		if (Val.isNum(v)) return v;

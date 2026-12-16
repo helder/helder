@@ -1528,8 +1528,9 @@ class SsaBuilder {
 							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
 							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
 							bh.imm = JitA64.H_DIV;
+							// (H_TO_INT32 returns a raw int: the boxed one here)
 							var tr = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
-							tr.a = bh.id; tr.imm = JitA64.H_TO_INT32;
+							tr.a = bh.id; tr.imm = JitA64.H_TO_INT32_VAL;
 							cur[ra] = tr.id;
 						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va) || isF64Hint(vb)) {
 							var fa = ensureF64(va, pc), fb = ensureF64(vb, pc);
