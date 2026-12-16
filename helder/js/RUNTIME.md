@@ -134,6 +134,8 @@ neither side sees the other's later writes.
 | engine, after step 2's first fixes | 16765 | 40.0% |
 | engine, with e76156a merged (Speedometer fixes) | 18021 | 43.0% |
 | engine, with the global object | 18372 | 43.9% |
+| engine, with attributes in the object model | 18377 | 43.9% |
+| engine, with `%TypedArray%` | 19945 | 47.6% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -355,6 +357,8 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: `%TypedArray%`, its prototype's accessors, a prototype per
+  kind (47.6%); typed arrays from the DOM get their kind's prototype.
 - Dec 16: attributes in the object model (stages 1-2): the side tables
   and `hasAnyAccessor` deleted; SetIntegrityLevel/TestIntegrityLevel per
   property. Startup -8.9% instructions, automata RSS -21%.

@@ -57,7 +57,15 @@ class Rt {
 	public static var rangeErrProto:I64 = (0 : I64);
 	public static var refErrProto:I64 = (0 : I64);
 	public static var syntaxErrProto:I64 = (0 : I64);
-	public static var typedProto:I64 = (0 : I64);
+	public static var typedProto:I64 = (0 : I64); // %TypedArray%.prototype
+	public static var typedCtor:I64 = (0 : I64); // %TypedArray%
+	// each kind's prototype (Uint8Array.prototype, ...), by element kind; and its constructor's name
+	public static var typedKindProtos:Array<I64> = [];
+	static final typedKindNames = ["", "", "", "", "", "", "Uint8Array", "Int32Array", "Float64Array", "Uint32Array", "Int8Array",
+		"Int16Array", "Uint16Array", "Float32Array", "Uint8ClampedArray"];
+
+	// the prototype a typed array of this element kind is made with
+	public static inline function typedProtoFor(kind:Int):I64 return kind < typedKindProtos.length ? typedKindProtos[kind] : typedProto;
 	public static var mapProto:I64 = (0 : I64);
 	public static var setProto:I64 = (0 : I64);
 	public static var dateProto:I64 = (0 : I64);
@@ -363,6 +371,13 @@ class Rt {
 	public static inline var B_MATH_HYPOT     = 276;
 	public static inline var B_MATH_UNARY     = 277;
 	public static inline var B_DATE_SET       = 278;
+	// %TypedArray% (ECMA-262 23.2): the abstract constructor, and its prototype's accessors
+	public static inline var B_TA_ABSTRACT    = 279;
+	public static inline var B_TA_GET_BUFFER  = 280;
+	public static inline var B_TA_GET_BYTELEN = 281;
+	public static inline var B_TA_GET_BYTEOFF = 282;
+	public static inline var B_TA_GET_LENGTH  = 283;
+	public static inline var B_TA_GET_TAG     = 284;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -1039,6 +1054,8 @@ class Rt {
 		markVal(refErrProto);
 		markVal(syntaxErrProto);
 		markVal(typedProto);
+		markVal(typedCtor);
+		for (p in typedKindProtos) markVal(p);
 		markVal(mapProto);
 		markVal(setProto);
 		markVal(dateProto);
@@ -1549,21 +1566,49 @@ class Rt {
 		fnSetProp(Val.asPtr(dvCtor), sPrototype, dvProto);
 		Ir.setGlobal("DataView", dvCtor);
 
-		inline function regTa(name:String, bid:Int, bpe:Int) {
+		// %TypedArray%: not constructible itself; its prototype has the kinds' shared methods and the accessors
+		typedCtor = makeNativeFn(B_TA_ABSTRACT, 0);
+		fnSetProp(Val.asPtr(typedCtor), sName, Val.ofStr(Heap.internHx("TypedArray")));
+		fnSetProp(Val.asPtr(typedCtor), sPrototype, typedProto);
+		objSetOwn(Val.asPtr(typedProto), sConstructor, typedCtor);
+		markNonEnum(typedProto, sConstructor);
+		inline function taGetter(name:String, bid:Int, key:Ptr) {
+			var g = makeNativeFn(bid, 0);
+			fnSetProp(Val.asPtr(g), sName, Val.ofStr(Heap.internHx("get " + name)));
+			defineAccessorFast(typedProto, key, g, Val.UNDEF(), false, true);
+		}
+		taGetter("buffer", B_TA_GET_BUFFER, sBuffer);
+		taGetter("byteLength", B_TA_GET_BYTELEN, sByteLength);
+		taGetter("byteOffset", B_TA_GET_BYTEOFF, sByteOffset);
+		taGetter("length", B_TA_GET_LENGTH, sLength);
+		taGetter("[Symbol.toStringTag]", B_TA_GET_TAG, symToStringTag);
+		typedKindProtos = [for (_ in 0...Val.ELEM_U8C + 1) typedProto];
+		// each kind: its constructor (whose [[Prototype]] is %TypedArray%) and its prototype (whose is
+		// %TypedArray%.prototype), BYTES_PER_ELEMENT on both
+		inline function regTa(name:String, bid:Int, bpe:Int, kind:Int) {
 			var c = makeNativeFn(bid, 3);
-			fnSetProp(Val.asPtr(c), sPrototype, typedProto);
-			fnSetProp(Val.asPtr(c), sBpe, Val.ofInt(bpe));
+			var pr = Heap.newObj(typedProto);
+			var prv = Val.ofObj(pr);
+			objSetOwn(pr, sConstructor, c);
+			markNonEnum(prv, sConstructor);
+			defineOwnRaw(pr, sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
+			Heap.markProto(prv);
+			fnSetProp(Val.asPtr(c), sPrototype, prv);
+			fnSetProp(Val.asPtr(c), sName, Val.ofStr(Heap.internHx(name)));
+			defineOwnRaw(fnEnsureProps(Val.asPtr(c)), sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
+			Mem.setI64(Val.asPtr(c), Val.FN_PROTO, typedCtor);
+			typedKindProtos[kind] = prv;
 			Ir.setGlobal(name, c);
 		}
-		regTa("Int32Array", B_TA_I32, 4);
-		regTa("Float64Array", B_TA_F64, 8);
-		regTa("Uint8Array", B_TA_U8, 1);
-		regTa("Uint8ClampedArray", B_TA_U8C, 1);
-		regTa("Uint32Array", B_TA_U32, 4);
-		regTa("Int8Array", B_TA_I8, 1);
-		regTa("Int16Array", B_TA_I16, 2);
-		regTa("Uint16Array", B_TA_U16, 2);
-		regTa("Float32Array", B_TA_F32, 4);
+		regTa("Int32Array", B_TA_I32, 4, Val.ELEM_I32);
+		regTa("Float64Array", B_TA_F64, 8, Val.ELEM_F64);
+		regTa("Uint8Array", B_TA_U8, 1, Val.ELEM_U8);
+		regTa("Uint8ClampedArray", B_TA_U8C, 1, Val.ELEM_U8C);
+		regTa("Uint32Array", B_TA_U32, 4, Val.ELEM_U32);
+		regTa("Int8Array", B_TA_I8, 1, Val.ELEM_I8);
+		regTa("Int16Array", B_TA_I16, 2, Val.ELEM_I16);
+		regTa("Uint16Array", B_TA_U16, 2, Val.ELEM_U16);
+		regTa("Float32Array", B_TA_F32, 4, Val.ELEM_F32);
 
 		// Map / Set / Date / performance
 		var mapCtor = makeNativeFn(B_MAP_CTOR, 0);
@@ -6498,12 +6543,12 @@ class Rt {
 						len = Std.int((total - off) / bpe);
 					}
 					var dptr = Mem.getPtr(ba, Val.ARR_DATA).add(off);
-					return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProto, a0, off, len * bpe));
+					return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProtoFor(kind), a0, off, len * bpe));
 				}
 				if (Val.isArr(a0)) {
 					var src = Val.asPtr(a0);
 					var len = Mem.getI32(src, Val.ARR_LEN);
-					var out = Heap.newArr(len, len, kind, typedProto);
+					var out = Heap.newArr(len, len, kind, typedProtoFor(kind));
 					for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(src, i));
 					return Val.ofArr(out);
 				}
@@ -6514,14 +6559,29 @@ class Rt {
 						var tmp = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
 						if (appendArr(Val.ofArr(tmp), a0) == Val.EXC()) return Val.EXC();
 						var len = Mem.getI32(tmp, Val.ARR_LEN);
-						var out = Heap.newArr(len, len, kind, typedProto);
+						var out = Heap.newArr(len, len, kind, typedProtoFor(kind));
 						for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(tmp, i));
 						return Val.ofArr(out);
 					}
 				}
 				var len = toInt32(a0);
 				if (len < 0) len = 0;
-				return Val.ofArr(Heap.newArr(len, len, kind, typedProto));
+				return Val.ofArr(Heap.newArr(len, len, kind, typedProtoFor(kind)));
+			case B_TA_ABSTRACT:
+				return throwError("TypeError", "Abstract class TypedArray not directly constructable");
+			case B_TA_GET_BUFFER | B_TA_GET_BYTELEN | B_TA_GET_BYTEOFF | B_TA_GET_LENGTH | B_TA_GET_TAG:
+				var isTa = Val.isArr(self) && Mem.getI32(Val.asPtr(self), Val.ARR_KIND) >= Val.ELEM_U8;
+				// (@@toStringTag answers undefined for anything else; the others require a typed array)
+				if (!isTa) return bid == B_TA_GET_TAG ? Val.UNDEF() : throwError("TypeError", "Method %TypedArray%.prototype getter called on incompatible receiver");
+				var a = Val.asPtr(self);
+				var kind = Mem.getI32(a, Val.ARR_KIND);
+				return switch bid {
+					case B_TA_GET_BUFFER: ensureArrBuffer(a);
+					case B_TA_GET_BYTELEN: Val.ofInt(Mem.getI32(a, Val.ARR_LEN) * Heap.elemSize(kind));
+					case B_TA_GET_BYTEOFF: Val.ofInt((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0 ? Mem.getI32(a, Val.ARR_BYTE_OFF) : 0);
+					case B_TA_GET_LENGTH: Val.ofInt(Mem.getI32(a, Val.ARR_LEN));
+					case _: Val.ofStr(Heap.internHx(typedKindNames[kind]));
+				};
 			case B_TA_SUBARRAY:
 				if (!Val.isArr(self)) return self;
 				var a = Val.asPtr(self);
@@ -6538,7 +6598,7 @@ class Rt {
 				var baseOff = Mem.getI32(a, Val.ARR_BYTE_OFF);
 				var newOff = baseOff + s * bpe;
 				var dptr = Mem.getPtr(a, Val.ARR_DATA).add(s * bpe);
-				return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProto, abVal, newOff, len * bpe));
+				return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProtoFor(kind), abVal, newOff, len * bpe));
 			case B_TA_SLICE:
 				if (!Val.isArr(self)) return self;
 				var a = Val.asPtr(self);
@@ -6550,7 +6610,7 @@ class Rt {
 				if (s > n) s = n; if (e > n) e = n;
 				var len = e > s ? e - s : 0;
 				var kind = Mem.getI32(a, Val.ARR_KIND);
-				var out = Heap.newArr(len, len, kind, typedProto);
+				var out = Heap.newArr(len, len, kind, typedProtoFor(kind));
 				for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(a, s + i));
 				return Val.ofArr(out);
 			case B_TA_SET:

@@ -364,7 +364,8 @@ class Bridge {
 			var jta:JsTypedArray = v;
 			var vk = hxTaKindToVm(jta.kind);
 			var len = jta.length();
-			var a = Heap.newArr(len, len, vk, Rt.arrProto);
+			// (its kind's prototype: a Uint8Array from the DOM is a Uint8Array, as on main's runtime)
+			var a = Heap.newArr(len, len, vk, Rt.typedProtoFor(vk));
 			var byteLen = len * Heap.elemSize(vk);
 			if (byteLen > 0 && jta.buffer != null && jta.buffer.data != null) {
 				var dst = Mem.getPtr(a, Val.ARR_DATA);
