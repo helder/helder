@@ -2054,10 +2054,12 @@ class SsaX64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.STORE_GLOB:
+				// inline only where the write state is GLOB_MANY (no attribute bits), else the interpreter's SET_GLOB
 				var rv = getGpr(ins.a, Asm.RAX);
 				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
+				a.aluMI(Asm.CMP, 1, JitX64.mem(Asm.RCX, Ir.GLOB_STATE_OFF - ins.imm), Ir.GLOB_MANY);
+				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 				a.store(8, JitX64.mem(Asm.RCX, ins.imm * 8), rv);
-				JitX64.markGlobStored(a, Asm.RCX, ins.imm);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
 			case SsaOp.GET_PROP_POLY:
