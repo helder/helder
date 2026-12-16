@@ -500,6 +500,7 @@ class Gc {
 	static function buildDirtySpansBitmap(slab:GcSlab) {
 		var baseI = slab.base.toI64();
 		var bm = slab.bitmap;
+		var touch = 0;
 		for (sp in slab.dirtySpans) {
 			var cur = sp.base;
 			var end = sp.isTail ? slab.used : sp.limit;
@@ -512,7 +513,7 @@ class Gc {
 			if (b1 > b0) Mem.zero(bm.add(b0), (b1 - b0 : I64));
 			var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
 			while (Mem.ult(cur.toI64(), end.toI64())) {
-				sweepTouch += touchAhead(cur, pfEnd);
+				touch += touchAhead(cur, pfEnd);
 				var sz = Mem.getI32(cur, 0);
 				if (sz <= 0) break;
 				if (Mem.getU8(cur, 4) != Val.GC_FREE) {
@@ -522,6 +523,7 @@ class Gc {
 				cur = cur.add(sz);
 			}
 		}
+		sweepTouch += touch;
 		slab.dirtyBmValid = true;
 	}
 
@@ -1098,11 +1100,50 @@ class Gc {
 
 	static var swPromoted:I64 = (0 : I64);
 
-	// The minor-GC walk of [cur, end) for a slab without external storage, as the general loop in
-	// sweep() does it: promote survivors, clear dead objects' bitmap bits (when bmValid), coalesce
-	// free runs. Outputs as sweepRangeMajor, plus swPromoted; swLive counts all live bytes.
+	// Dead object in a slab with external storage: free what it owns (the checks the general loop
+	// in sweep() makes before calling finalizeDeadObject).
 	@:noInline
-	static function sweepRangeMinor(cur:Ptr, end:Ptr, bm:Ptr, baseI:I64, bmValid:Bool):Ptr {
+	static function finalizeDeadExt(cur:Ptr, kind:Int) {
+		if (kind == Val.GC_OBJ) {
+			if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) finalizeDeadObject(cur, kind);
+		} else if (kind == Val.GC_ARR) {
+			var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
+			if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) finalizeDeadObject(cur, kind);
+		} else if (kind == Val.GC_DICT) {
+			finalizeDeadObject(cur, kind);
+		}
+	}
+
+	static var swLiveExt:I64 = (0 : I64);
+	static var swHasExt:Bool = false;
+
+	// Live object of a major sweep in a slab with external storage: account its external bytes.
+	@:noInline
+	static function liveExtMajor(cur:Ptr, kind:Int) {
+		if (kind == Val.GC_OBJ) {
+			if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
+				swLiveExt += (liveExtSize(cur.add(Val.GC_HDR), kind) : I64);
+				swHasExt = true;
+			}
+		} else if (kind == Val.GC_ARR) {
+			var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
+			if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) {
+				var es = liveExtSize(cur.add(Val.GC_HDR), kind);
+				swLiveExt += (es : I64);
+				if (es > 0) swHasExt = true;
+			}
+		} else if (kind == Val.GC_DICT) {
+			var es = liveExtSize(cur.add(Val.GC_HDR), kind);
+			swLiveExt += (es : I64);
+			if (es > 0) swHasExt = true;
+		}
+	}
+
+	// The minor-GC walk of [cur, end), as the general loop in sweep() does it: promote survivors,
+	// clear dead objects' bitmap bits (when bmValid), free dead objects' external storage (when
+	// ext), coalesce free runs. Outputs as sweepRangeMajor, plus swPromoted; swLive counts all live
+	// bytes. Specialized by the wrappers below so that each loop keeps its variables in registers.
+	static inline function sweepRangeMinorImpl(cur:Ptr, end:Ptr, bm:Ptr, baseI:I64, bmValid:Bool, ext:Bool):Ptr {
 		var live:I64 = (0 : I64);
 		var prom:I64 = (0 : I64);
 		var recl:I64 = (0 : I64);
@@ -1129,6 +1170,7 @@ class Gc {
 			} else {
 				if ((hi & 0xFF) != Val.GC_FREE) {
 					if (bmValid) clearBit(bm, ((cur.toI64() - baseI).toInt()) >>> 3);
+					if (ext) finalizeDeadExt(cur, hi & 0xFF);
 					recl += (sz : I64);
 				}
 				if (runStart.isNull()) runStart = cur;
@@ -1143,7 +1185,19 @@ class Gc {
 	}
 
 	@:noInline
-	static function sweepRangeMajor(cur:Ptr, end:Ptr):Ptr {
+	static function sweepRangeMinor(cur:Ptr, end:Ptr, bm:Ptr, baseI:I64, bmValid:Bool):Ptr {
+		return sweepRangeMinorImpl(cur, end, bm, baseI, bmValid, false);
+	}
+
+	@:noInline
+	static function sweepRangeMinorExt(cur:Ptr, end:Ptr, bm:Ptr, baseI:I64, bmValid:Bool):Ptr {
+		return sweepRangeMinorImpl(cur, end, bm, baseI, bmValid, true);
+	}
+
+	// The major-GC walk of [cur, end): clear marks of survivors, free dead objects' external storage
+	// and account survivors' (when ext: swLiveExt / swHasExt), coalesce free runs. Returns the pending
+	// free run start (or nil); live and reclaimed byte counts go to swLive / swReclaimed.
+	static inline function sweepRangeMajorImpl(cur:Ptr, end:Ptr, ext:Bool):Ptr {
 		var live:I64 = (0 : I64);
 		var recl:I64 = (0 : I64);
 		var runStart = Ptr.nil();
@@ -1163,8 +1217,12 @@ class Gc {
 				}
 				Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
 				live += (sz : I64);
+				if (ext) liveExtMajor(cur, hi & 0xFF);
 			} else {
-				if ((hi & 0xFF) != Val.GC_FREE) recl += (sz : I64);
+				if ((hi & 0xFF) != Val.GC_FREE) {
+					if (ext) finalizeDeadExt(cur, hi & 0xFF);
+					recl += (sz : I64);
+				}
 				if (runStart.isNull()) runStart = cur;
 			}
 			cur = cur.add(sz);
@@ -1173,6 +1231,16 @@ class Gc {
 		swReclaimed = recl;
 		sweepTouch += touch;
 		return runStart;
+	}
+
+	@:noInline
+	static function sweepRangeMajor(cur:Ptr, end:Ptr):Ptr {
+		return sweepRangeMajorImpl(cur, end, false);
+	}
+
+	@:noInline
+	static function sweepRangeMajorExt(cur:Ptr, end:Ptr):Ptr {
+		return sweepRangeMajorImpl(cur, end, true);
 	}
 
 	static function sweep(minor:Bool) {
@@ -1255,87 +1323,18 @@ class Gc {
 			}
 
 			// Exact dirtySpans minor sweep for surviving hasOld slabs (avoids scanning untouched old objects!)
-			if (minor && slab.hasOld && !slab.hasExt) {
-				// Same walk as below, for slabs without external storage (nothing to finalize).
+			if (minor && slab.hasOld) {
+				var oldHasExt = slab.hasExt;
 				for (sp in slab.dirtySpans) {
 					var end = sp.isTail ? slab.used : sp.limit;
 					sweepSpanStarts.resize(0);
 					sweepSpanEnds.resize(0);
-					var runStart = sweepRangeMinor(sp.base, end, slab.bitmap, (0 : I64), false);
+					// As before, this walk leaves bitmap bits alone (a slab with dirty spans has !bmValid).
+					var runStart = oldHasExt ? sweepRangeMinorExt(sp.base, end, slab.bitmap, (0 : I64), false) : sweepRangeMinor(sp.base, end, slab.bitmap, (0 : I64), false);
 					promoted += swPromoted;
 					reclaimed += swReclaimed;
 					for (k in 0...sweepSpanStarts.length) {
 						Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
-					}
-					if (sp.isTail) {
-						if (!runStart.isNull()) slab.used = runStart;
-						var tailRem = (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt();
-						if (tailRem >= 16384) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
-					} else if (!runStart.isNull()) {
-						var rsz = (end.toI64() - runStart.toI64()).toInt();
-						Mem.setI32(runStart, 0, rsz);
-						Mem.setI32(runStart, 4, 0);
-						if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
-					}
-				}
-				slab.dirty = false;
-				slab.dirtyLo = Ptr.nil();
-				slab.dirtyHi = Ptr.nil();
-				slab.dirtySpans.resize(0);
-				slab.youngExtObjs.resize(0);
-				slab.youngExtOverflow = false;
-				keepSlabs.push(slab);
-				continue;
-			}
-			if (minor && slab.hasOld) {
-				var oldHasExt = slab.hasExt;
-				for (sp in slab.dirtySpans) {
-					var cur = sp.base;
-					var end = sp.isTail ? slab.used : sp.limit;
-					var runStart = Ptr.nil();
-					var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
-					while (Mem.ult(cur.toI64(), end.toI64())) {
-						sweepTouch += touchAhead(cur, pfEnd);
-						var h = Mem.getI64(cur, 0);
-						var sz = h.toInt();
-						if (sz <= 0) break;
-						var hi = (h >>> 32).toInt();
-						var kind = hi & 0xFF;
-						var mark = (hi >>> 8) & 0xFF;
-						if (kind != Val.GC_FREE && mark != 0) {
-							if (!runStart.isNull()) {
-								var rsz = (cur.toI64() - runStart.toI64()).toInt();
-								Mem.setI32(runStart, 0, rsz);
-								Mem.setI32(runStart, 4, 0);
-								if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, cur, slab, false));
-								runStart = Ptr.nil();
-							}
-							if (mark == 1) {
-								Mem.setI8(cur, 5, 2); // promote to OLD
-								promoted += (sz : I64);
-								liveBytes += (sz : I64);
-								if (oldHasExt && (kind == Val.GC_OBJ || kind == Val.GC_ARR || kind == Val.GC_DICT)) {
-									var esz = liveExtSize(cur.add(Val.GC_HDR), kind);
-									if (esz > 0) liveExt += (esz : I64);
-								}
-							}
-						} else {
-							if (kind != Val.GC_FREE) {
-								if (oldHasExt) {
-									if (kind == Val.GC_OBJ) {
-										if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) finalizeDeadObject(cur, kind);
-									} else if (kind == Val.GC_ARR) {
-										var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
-										if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) finalizeDeadObject(cur, kind);
-									} else if (kind == Val.GC_DICT) {
-										finalizeDeadObject(cur, kind);
-									}
-								}
-								reclaimed += (sz : I64);
-							}
-							if (runStart.isNull()) runStart = cur;
-						}
-						cur = cur.add(sz);
 					}
 					if (sp.isTail) {
 						if (!runStart.isNull()) slab.used = runStart;
@@ -1440,102 +1439,21 @@ class Gc {
 				sweepSmallSizes.resize(0);
 			}
 
-			if (!minor && !oldHasExt) {
-				runStart = sweepRangeMajor(cur, end);
+			if (!minor) {
+				swLiveExt = (0 : I64);
+				swHasExt = false;
+				runStart = oldHasExt ? sweepRangeMajorExt(cur, end) : sweepRangeMajor(cur, end);
 				liveBytes += swLive;
+				liveExt += swLiveExt;
+				slabHasExt = swHasExt;
 				reclaimed += swReclaimed;
-				if (swLive > (0 : I64)) slabLive = 1;
+				if (swLive > (0 : I64)) slabLive++;
 				slabHadDead = swReclaimed > (0 : I64);
-				cur = end;
-			} else if (minor && !oldHasExt) {
-				runStart = sweepRangeMinor(cur, end, bm, baseI, bmValid);
+			} else {
+				runStart = oldHasExt ? sweepRangeMinorExt(cur, end, bm, baseI, bmValid) : sweepRangeMinor(cur, end, bm, baseI, bmValid);
 				promoted += swPromoted;
 				reclaimed += swReclaimed;
 				if (swLive > (0 : I64)) slabLive++;
-				cur = end;
-			}
-			var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
-			while (Mem.ult(cur.toI64(), end.toI64())) {
-				sweepTouch += touchAhead(cur, pfEnd);
-				var h = Mem.getI64(cur, 0);
-				var sz = h.toInt();
-				if (sz <= 0) break;
-				var hi = (h >>> 32).toInt();
-				var kind = hi & 0xFF;
-				var mark = (hi >>> 8) & 0xFF;
-				var isAlive = kind != Val.GC_FREE && (minor ? (mark != 0) : ((mark & 1) != 0));
-				if (isAlive) {
-					// Live object: close any pending free run
-					if (!runStart.isNull()) {
-						var rsz = (cur.toI64() - runStart.toI64()).toInt();
-						Mem.setI32(runStart, 0, rsz);
-						Mem.setI32(runStart, 4, 0); // GC_FREE
-						if (rsz >= 16384) {
-							sweepSpanStarts.push(runStart);
-							sweepSpanEnds.push(cur);
-						} else if (!minor && rsz >= 56 && sweepSpanStarts.length == 0) {
-							sweepSmallStarts.push(runStart);
-							sweepSmallSizes.push(rsz);
-						}
-						runStart = Ptr.nil();
-					}
-					if (minor) {
-						if (mark == 1) {
-							Mem.setI8(cur, 5, 2); // promote young -> OLD!
-							promoted += (sz : I64);
-						}
-					} else {
-						Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
-						liveBytes += (sz : I64);
-						if (oldHasExt) {
-							if (kind == Val.GC_OBJ) {
-								if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
-									var es = liveExtSize(cur.add(Val.GC_HDR), kind);
-									liveExt += (es : I64);
-									slabHasExt = true;
-								}
-							} else if (kind == Val.GC_ARR) {
-								var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
-								if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) {
-									var es = liveExtSize(cur.add(Val.GC_HDR), kind);
-									liveExt += (es : I64);
-									if (es > 0) slabHasExt = true;
-								}
-							} else if (kind == Val.GC_DICT) {
-								var es = liveExtSize(cur.add(Val.GC_HDR), kind);
-								liveExt += (es : I64);
-								if (es > 0) slabHasExt = true;
-							}
-						}
-					}
-					slabLive++;
-				} else {
-					if (kind != Val.GC_FREE) {
-						if (minor) {
-							if (bmValid) {
-								var off = (cur.toI64() - baseI).toInt();
-								clearBit(bm, off >>> 3);
-							}
-						} else {
-							slabHadDead = true;
-						}
-						if (oldHasExt) {
-							if (kind == Val.GC_OBJ) {
-								if (Mem.getI32(cur, Val.GC_HDR + Val.OBJ_CAP) != 0 || (Mem.getU16(cur, 6) & 5) != 0) {
-									finalizeDeadObject(cur, kind);
-								}
-							} else if (kind == Val.GC_ARR) {
-								var d = Mem.getPtr(cur, Val.GC_HDR + Val.ARR_DATA);
-								if (!d.isNull() && d != cur.add(Val.GC_HDR + Val.ARR_INLINE)) finalizeDeadObject(cur, kind);
-							} else if (kind == Val.GC_DICT) {
-								finalizeDeadObject(cur, kind);
-							}
-						}
-						reclaimed += (sz : I64);
-					}
-					if (runStart.isNull()) runStart = cur;
-				}
-				cur = cur.add(sz);
 			}
 
 			if (slabLive == 0) {
