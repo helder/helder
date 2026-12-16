@@ -45,3 +45,18 @@ var leaf = new P(), hits = 0;
 for (var it = 0; it < 2000; it++) for (var k = 0; k < deep.length; k++) if (iof(leaf, deep[k]) && isBase(leaf)) hits++;
 function isBase(o) { return o instanceof Base; }
 console.log(hits, isBase({}), isBase(Object.create(leaf)));
+// instanceof as a branch condition: both senses, values merged after it, loops that walk until a match
+function classify(o) { var k; if (o instanceof E) k = 3; else if (o instanceof D) k = 2; else if (!(o instanceof C)) k = 0; else k = 1; return k; }
+function climb(o) { var n = 0; while (!(o instanceof D) && o !== null) { o = Object.getPrototypeOf(o); n++; } return n; }
+var cls = [0, 0, 0, 0], cl = 0;
+var mixed = [new E(), new D(), new C(), {}, Object.create(new E()), "x", null, [3]];
+for (var it = 0; it < 5000; it++) for (var i = 0; i < mixed.length; i++) { cls[classify(mixed[i])]++; if (mixed[i] !== null && typeof mixed[i] === "object") cl += climb(mixed[i]); }
+console.log(cls.join(), cl);
+// a constructor whose prototype is created lazily, tested before and after
+function Lz() {}
+function isLz(o) { return o instanceof Lz ? "y" : "n"; }
+var lz = "";
+for (var it = 0; it < 3000; it++) { var r1 = isLz({}); if (it === 2999) lz += r1; }
+var lzo = new Lz();
+for (var it = 0; it < 3000; it++) { var r2 = isLz(lzo) + isLz({}); if (it === 2999) lz += r2; }
+console.log(lz);
