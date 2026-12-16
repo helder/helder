@@ -526,7 +526,7 @@ class SsaX64 {
 			});
 		}
 
-		var blkOffs:Array<Int> = SsaBuilder.printCode ? [for (_ in 0...fn.blocks.length) -1] : null;
+		var blkOffs:Array<Int> = SsaBuilder.printCode ? SsaArr.ints(fn.blocks.length, -1) : null;
 		// ---- Emit RPO blocks ----
 		var prevBid = -1;
 		var prevFallthrough = false;
@@ -830,9 +830,9 @@ class SsaX64 {
 
 	function computeZext() {
 		var n = fn.insts.length;
-		zext = [for (_ in 0...n) false];
+		zext = SsaArr.bools(n);
 		// Uses that read an I32 operand's upper half as zero (they test zext[] or index memory).
-		var demand = [for (_ in 0...n) false];
+		var demand = SsaArr.bools(n);
 		for (ins in fn.insts) {
 			if (ins.dead) continue;
 			if (ins.args != null) for (x in ins.args) if (x >= 0) demand[x] = true;
@@ -3667,7 +3667,7 @@ class SsaX64 {
 	function soleUseIsTerm(v:Int):Bool {
 		if (boolUses == null) {
 			var n = fn.insts.length;
-			boolUses = [for (_ in 0...n) 0];
+			boolUses = SsaArr.ints(n, 0);
 			inline function use(x:Int) if (x >= 0 && x < n) boolUses[x]++;
 			for (ins in fn.insts) {
 				if (ins.dead) continue;

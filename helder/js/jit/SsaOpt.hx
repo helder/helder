@@ -25,7 +25,7 @@ class SsaOpt {
 
 	static function fuseStrAdd3(fn:SsaFunc) {
 		var nv = fn.insts.length;
-		var uses = [for (_ in 0...nv) 0];
+		var uses = SsaArr.ints(nv, 0);
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (phi in b.phis) if (!phi.dead) for (a in phi.args) if (a >= 0) uses[a]++;
@@ -195,7 +195,7 @@ class SsaOpt {
 
 	static function specializeStrAdd(fn:SsaFunc) {
 		var n = fn.insts.length;
-		var knownStr = [for (_ in 0...n) false];
+		var knownStr = SsaArr.bools(n);
 		for (i in 0...n) {
 			var vi = fn.insts[i];
 			if (vi.dead) continue;
@@ -327,7 +327,7 @@ class SsaOpt {
 
 	static function countUses(fn:SsaFunc):Array<Int> {
 		var n = fn.insts.length;
-		var u = [for (_ in 0...n) 0];
+		var u = SsaArr.ints(n, 0);
 		inline function use(id:Int) if (id >= 0 && id < n) u[id]++;
 		for (ins in fn.insts) {
 			if (ins.dead) continue;
@@ -524,10 +524,10 @@ class SsaOpt {
 			}
 		}
 		if (cands.length == 0) return;
-		var isCand = [for (_ in 0...n) false];
+		var isCand = SsaArr.bools(n);
 		for (c in cands) isCand[c.id] = true;
 		// instruction uses
-		var uses = [for (_ in 0...n) 0];
+		var uses = SsaArr.ints(n, 0);
 		inline function use(id:Int) { if (id >= 0 && id < n) uses[id]++; }
 		for (ins in fn.insts) {
 			if (ins.dead) continue;
@@ -536,7 +536,7 @@ class SsaOpt {
 		}
 		for (bid in fn.rpo) { use(fn.blocks[bid].termA); use(fn.blocks[bid].termB); }
 		// snapshots that can still be taken once the candidates are gone
-		var live = [for (_ in 0...fn.deopts.length) false];
+		var live = SsaArr.bools(fn.deopts.length);
 		function mark(did:Int) {
 			while (did >= 0 && !live[did]) { live[did] = true; did = fn.deopts[did].parentDeoptId; }
 		}
@@ -548,7 +548,7 @@ class SsaOpt {
 			}
 			mark(b.termDeopt);
 		}
-		var snapUses = [for (_ in 0...n) 0];
+		var snapUses = SsaArr.ints(n, 0);
 		inline function snap(id:Int) { if (id >= 0 && id < n) snapUses[id]++; }
 		for (di in 0...fn.deopts.length) {
 			if (!live[di]) continue;
@@ -572,7 +572,7 @@ class SsaOpt {
 			ld.rep = SsaRep.I32;
 			ld.imm = trunc ? 1 : 0;
 			c.dead = true;
-			if (subst == null) subst = [for (_ in 0...n) -1];
+			if (subst == null) subst = SsaArr.ints(n, -1);
 			subst[c.id] = ld.id;
 		}
 		if (subst != null) SsaBuilder.replaceAll(fn, subst);
@@ -649,7 +649,7 @@ class SsaOpt {
 				if (prev != null && ins.a == prev.id && prev.deoptId >= 0
 					&& (ins.op == SsaOp.UNBOX_I32 || ins.op == SsaOp.UNBOX_F64 || ins.op == SsaOp.TO_I32_TRUNC)) {
 					if (uses == null) {
-						uses = [for (_ in 0...n) 0];
+						uses = SsaArr.ints(n, 0);
 						inline function use(id:Int) if (id >= 0 && id < n) uses[id]++;
 						for (b in fn.blocks) {
 							if (b.rpoIdx < 0) continue;
@@ -724,7 +724,7 @@ class SsaOpt {
 	// ---- Cooper-Harvey-Kennedy iterative dominator tree ----
 	public static function computeDom(fn:SsaFunc):Array<Int> {
 		var nb = fn.blocks.length;
-		var idom = [for (_ in 0...nb) -1];
+		var idom = SsaArr.ints(nb, -1);
 		idom[0] = 0;
 
 		function intersect(b1:Int, b2:Int):Int {
@@ -1169,7 +1169,7 @@ class SsaOpt {
 			for (ins in fn.blocks[bid].insts) {
 				if (ins.dead) continue;
 				if (ins.op == SsaOp.GUARD_BOUNDS && ins.imm == 0 && ins.a >= 0 && ins.b >= 0) {
-					if (bounded == null) { bounded = new Map(); pos = [for (_ in 0...nv) 0]; }
+					if (bounded == null) { bounded = new Map(); pos = SsaArr.ints(nv, 0); }
 					if (!bounded.exists(ins.a)) bounded.set(ins.a, []);
 					bounded.get(ins.a).push(ins);
 				}
@@ -1182,7 +1182,7 @@ class SsaOpt {
 		// Computed only for a multiply whose range fits and that could still give -0
 		var negZeroObs:Array<Bool> = null;
 		function computeNegZeroObs() {
-			negZeroObs = [for (_ in 0...nv) false];
+			negZeroObs = SsaArr.bools(nv);
 			// Which I32 values may have to tell -0 from +0 (an int32 0 stands for both): a use that is not a
 			// bitwise op, comparison or int branch; a phi; a deopt snapshot whose register later code can
 			// still read without truncating (SsaBuilder.zeroSignObs); or +, -, * and boxing whose result does.
@@ -1599,7 +1599,7 @@ class SsaOpt {
 		}
 
 		var nv = fn.insts.length;
-		var subst = [for (_ in 0...nv) -1];
+		var subst = SsaArr.ints(nv, -1);
 		var anySubst = false;
 		var anyDead = false;
 
@@ -1686,7 +1686,7 @@ class SsaOpt {
 		}
 
 		var KILL_ELEM = 1 << 5;
-		var blkKills = [for (_ in 0...fn.blocks.length) 0];
+		var blkKills = SsaArr.ints(fn.blocks.length, 0);
 		for (bid in fn.rpo) {
 			var km = 0;
 			for (ins in fn.blocks[bid].insts) {
@@ -2709,7 +2709,7 @@ class SsaOpt {
 			var condV = cb.termA;
 			for (ins in tLive) { ins.blk = bid; cb.insts.push(ins); }
 			for (ins in fLive) { ins.blk = bid; cb.insts.push(ins); }
-			if (subst == null) subst = [for (_ in 0...fn.insts.length) -1];
+			if (subst == null) subst = SsaArr.ints(fn.insts.length, -1);
 			for (phi in livePhis) {
 				var tv = phi.args[tIdx];
 				var fv = phi.args[fIdx];

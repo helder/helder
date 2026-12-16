@@ -397,7 +397,7 @@ class SsaSra {
 			var firstSid = isCtor ? -1 : (aIns.imm == 2 ? 2 : (aIns.imm == 8 ? 3 : 1));
 			var curSid = isCtor ? -1 : firstSid;
 			var curSh:I64 = (0 : I64);
-			var curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+			var curF = SsaArr.ints(Val.OBJ_INLINE_N, -1);
 			var seen = false;
 			for (ins in fn.blocks[defBlk].insts) {
 				if (ins.dead) continue;
@@ -570,7 +570,7 @@ class SsaSra {
 			for (sp in slotPhis.get(p.id)) fn.blocks[p.blk].phis.push(sp);
 			p.dead = true;
 		}
-		var subst = [for (_ in 0...fn.insts.length) -1];
+		var subst = SsaArr.ints(fn.insts.length, -1);
 		var anySubst = false;
 		for (lid in loadRepl.keys()) {
 			fn.insts[lid].dead = true;
@@ -653,7 +653,7 @@ class SsaSra {
 		var nb = fn.blocks.length;
 
 		// Per-block exit state: { sid, shPtr, fields[0..OBJ_INLINE_N-1] }
-		var exitSid = [for (_ in 0...nb) -2];
+		var exitSid = SsaArr.ints(nb, -2);
 		var exitSh  = [for (_ in 0...nb) (0 : I64)];
 		var exitFld:Array<Array<Int>> = [for (_ in 0...nb) null];
 
@@ -675,7 +675,7 @@ class SsaSra {
 				var x = work.pop();
 				for (p in fn.blocks[x].preds) if (!inBody.exists(p) && fn.blocks[p].rpoIdx >= 0) { inBody.set(p, true); work.push(p); }
 			}
-			var st = [for (_ in 0...Val.OBJ_INLINE_N) false];
+			var st = SsaArr.bools(Val.OBJ_INLINE_N);
 			for (bb in inBody.keys()) for (si in fn.blocks[bb].insts)
 				if (!si.dead && si.op == SsaOp.STORE_SLOT && guardToAlloc.get(si.a) == aid && si.imm >= 0 && si.imm < Val.OBJ_INLINE_N) st[si.imm] = true;
 			return st;
@@ -839,7 +839,7 @@ class SsaSra {
 				for (pi in 1...activePreds.length) {
 					if (exitSid[activePreds[pi]] != curSid || exitSh[activePreds[pi]] != curSh) return false;
 				}
-				curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+				curF = SsaArr.ints(Val.OBJ_INLINE_N, -1);
 				var loopPhis:Array<SsaInst> = backPreds > 0 ? [for (_ in 0...Val.OBJ_INLINE_N) null] : null;
 				var loopStored = backPreds > 0 ? storedInLoop(bid) : null;
 				for (sl in 0...Val.OBJ_INLINE_N) {
@@ -892,7 +892,7 @@ class SsaSra {
 					seenDef = true;
 					curSid = isCtor ? -1 : firstSid;
 					curSh = (0 : I64);
-					curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+					curF = SsaArr.ints(Val.OBJ_INLINE_N, -1);
 					continue;
 				}
 				if (!seenDef || curF == null) continue;
@@ -1019,7 +1019,7 @@ class SsaSra {
 		for (cb in clearEntry) fn.blocks[cb].entryDeoptId = -1;
 		for (pp in pendingPhis) fn.blocks[pp.blk].phis.push(pp.phi);
 
-		var subst = [for (_ in 0...fn.insts.length) -1];
+		var subst = SsaArr.ints(fn.insts.length, -1);
 		var anySubst = false;
 
 		for (lid in loadRepl.keys()) {
