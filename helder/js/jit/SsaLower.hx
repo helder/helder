@@ -1916,6 +1916,13 @@ class SsaLower {
 	static inline function fastCallable(g:SsaGen, cp:Proto):Bool
 		return cp.argCount <= g.fastArgRegs() && !cp.virtualArgs && cp.funcKind == 0;
 
+	// A plain call of cp can go to its code directly: not a class constructor (the call throws), nor one
+	// that checks it was called by `new`, nor one that reads new.target, which is undefined in a plain
+	// call while a direct call leaves it as the caller's (a constructor's). The runtime (H_CALL,
+	// Vm.callValue) does those; Tier 1 and the megamorphic path below (FM_FLAGS) check the same.
+	static inline function plainCallable(cp:Proto):Bool
+		return !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor;
+
 	// this and cp's arguments (args, then undefined) into the fast entry's registers, in parallel
 	static function setFastArgs(g:SsaGen, cp:Proto, thisArg:CallArg, args:Array<Int>) {
 		var dsts = [], srcs:Array<HelperArg> = [], late:Array<{dst:Int, v:Int}> = []; // v -1: undefined
@@ -1997,14 +2004,16 @@ class SsaLower {
 		var slow = g.newLabel(), done = g.newLabel();
 
 		var targets:Array<Int> = [];
+		inline function direct(pid:Int):Bool
+			return pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8) && plainCallable(Ir.protos[pid]);
 		if (tpid >= 0 && tpid < Ir.protos.length) {
-			if (!Ir.protos[tpid].virtualArgs || nargs <= 8) targets.push(tpid);
+			if (direct(tpid)) targets.push(tpid);
 		} else if (!isFnCall && tpid == -2) {
 			var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 			if (pn >= 2 && pn <= 4) {
 				for (i in 0...pn) {
 					var pid = Mem.getI32(cic, Val.CIC_POLY_PIDS + i * 4);
-					if (pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8)) targets.push(pid);
+					if (direct(pid)) targets.push(pid);
 				}
 			}
 		}
