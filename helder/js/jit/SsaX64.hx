@@ -175,62 +175,8 @@ class SsaX64 {
 	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
 	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with
 
-	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
-		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
-		var isFreshYoung = false;
-		if (valId >= 0) {
-			if (SsaOp.isNonPtrVal(fn, valId)) return;
-			var vi = fn.insts[valId];
-			if (vi.op == SsaOp.NEW_OBJ_H || vi.op == SsaOp.NEW_ARR_H || vi.op == SsaOp.ALLOC_CTOR_OBJ
-				|| vi.op == SsaOp.STR_ADD3) isFreshYoung = true;
-		}
-		var wbL = a.newLabel(), wbDone = a.newLabel();
-		if (valReg >= 0 && !isFreshYoung && valReg != Asm.R11 && objReg != Asm.R11) {
-			// Hot path: 3 ins (not taken for ALL young=0 & already-rem=4 objects!).
-			// Cold stub: filter non-pointers & non-young targets before calling H_WB_STUB!
-			a.movzx8(Asm.R11, JitX64.mem(objReg, -3));
-			a.testRI(4, Asm.R11, 2);
-			a.jcc(CC.NE, wbL);
-			a.bind(wbDone);
-			cold.push(() -> {
-				a.bind(wbL);
-				a.movRR(8, Asm.R11, valReg);
-				a.shiftI(Asm.SAR, 8, Asm.R11, 48);
-				a.aluRI(Asm.ADD, 8, Asm.R11, 7);
-				a.aluRI(Asm.CMP, 8, Asm.R11, 4);
-				a.jcc(CC.A, wbDone); // skip primitives
-				untagPtr(Asm.R11, valReg);
-				a.movzx8(Asm.R11, JitX64.mem(Asm.R11, -3));
-				a.testRR(4, Asm.R11, Asm.R11);
-				a.jcc(CC.NE, wbDone); // skip OLD/REM targets
-				a.push(Asm.R10);
-				a.push(Asm.R10);
-				a.movRR(8, Asm.R11, objReg);
-				loadHelpers(Asm.R10);
-				a.callM(JitX64.mem(Asm.R10, JitA64.H_WB_STUB * 8));
-				a.pop(Asm.R10);
-				a.pop(Asm.R10);
-				a.jmp(wbDone);
-			});
-			return;
-		}
-		a.movzx8(Asm.R11, JitX64.mem(objReg, -3));
-		a.testRI(4, Asm.R11, 2);
-		a.jcc(CC.NE, wbL);
-		a.bind(wbDone);
-		cold.push(() -> {
-			a.bind(wbL);
-			a.push(Asm.R10);
-			a.push(Asm.R10);
-			if (objReg != Asm.R11) a.movRR(8, Asm.R11, objReg);
-			loadHelpers(Asm.R10);
-			a.callM(JitX64.mem(Asm.R10, JitA64.H_WB_STUB * 8));
-			a.pop(Asm.R10);
-			a.pop(Asm.R10);
-			a.jmp(wbDone);
-		});
-		if (objId >= 0) { wbObj1 = wbObj0; wbObj0 = objId; }
-	}
+	inline function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1)
+		SsaLower.writeBarrier(this, objReg, valId, objId, valReg);
 
 	function movPtr(dst:Int, ptr:Ptr) movI64(dst, ptr.toI64());
 
@@ -496,6 +442,9 @@ class SsaX64 {
 	static inline var scratchOp2 = Asm.RDX;
 	static inline var scratchRet = Asm.R11;
 	static inline var scratchTmp = Asm.R11;
+	// a fourth operand's: R11 too, so not across branchTag, branchObject, branchNullish, moveF64Imm or a
+	// write barrier, which use it
+	static inline var scratchOp3 = Asm.R11;
 	// (SsaLower.setArgs: where a cycle of argument moves is broken)
 	static inline var argTmp = Asm.R11;
 	inline function outOfLine(f:Void -> Void) cold.push(f);
@@ -523,9 +472,10 @@ class SsaX64 {
 		a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(base, off));
 		a.jcc(cc(c), l);
 	}
+	// d = s + k (k < 0: a subtract)
 	function add32Imm(d:Int, s:Int, k:Int) {
 		if (d != s) a.movRR(4, d, s);
-		a.aluRI(Asm.ADD, 4, d, k);
+		if (k < 0) a.aluRI(Asm.SUB, 4, d, -k) else a.aluRI(Asm.ADD, 4, d, k);
 	}
 	function add64Imm(d:Int, s:Int, k:Int) {
 		if (d != s) a.movRR(8, d, s);
@@ -561,7 +511,7 @@ class SsaX64 {
 		}
 	}
 	// Helper hid called with args, the caller-saved registers kept; keep (a scratch register, or -1)
-	// kept too, on the stack; with result, its result in scratchRet
+	// kept too, on the stack; its result in helperRet (unless keep is it), with result in scratchRet too
 	function callHelperSaving(hid:Int, args:Array<HelperArg>, keep:Int = -1, result:Bool = false) {
 		if (keep >= 0) {
 			a.aluRI(Asm.SUB, 8, Asm.RSP, 16);
@@ -827,12 +777,13 @@ class SsaX64 {
 		a.jcc(CC.P, fail);
 		a.jcc(CC.NE, fail);
 	}
-	// d = ToInt32 of the boxed value s: an int inline, a double below 2^52 out of line; else to fail
-	function truncValueToInt32(d:Int, s:Int, fail:Int) {
+	// d = ToInt32 of the boxed value s: an int inline, a double below 2^52 out of line (continuing at
+	// then, else after); else to fail
+	function truncValueToInt32(d:Int, s:Int, fail:Int, then:Int = -1) {
 		if (d != s) a.movRR(8, d, s);
-		var got = a.newLabel();
+		var got = then >= 0 ? then : a.newLabel();
 		truncI32(d, fail, got);
-		a.bind(got);
+		if (then < 0) a.bind(got);
 	}
 
 	// Values: a BOOL result's register (its own, else scratchOp2: apart from operands built in
@@ -843,13 +794,14 @@ class SsaX64 {
 	// d = the int32 in the boxed value s (I32 value v: its upper half may keep the tag where zext[v]
 	// allows); with fail -1 s holds an int, else ints inline, integral doubles (not -0) out of line
 	// (through RCX, XMM0, XMM1), anything else to fail
-	function unboxInt32(d:Int, s:Int, fail:Int, v:Int) {
+	// (then: where the out-of-line path continues, else after)
+	function unboxInt32(d:Int, s:Int, fail:Int, v:Int, then:Int = -1) {
 		if (fail < 0) {
 			if (s != d || zext[v]) a.movRR(4, d, s);
 		} else {
-			var got = a.newLabel();
+			var got = then >= 0 ? then : a.newLabel();
 			unboxI32(d, fail, got, s, zext[v]);
-			a.bind(got);
+			if (then < 0) a.bind(got);
 		}
 	}
 	// fd = the number in the boxed value s (an int converted out of line), else to fail
@@ -983,6 +935,59 @@ class SsaX64 {
 		a.setcc(cc(c), d);
 		if (!zeroFirst) a.movzx8R(d, d);
 	}
+
+	// Arrays: an I32 value's register to index memory by (zero-extended; built in scratch when it is
+	// not), the 32 or 64 bits or the double at [base + idx * size]
+	inline function useIndex(v:Int, scratch:Int):Int return idxGpr(v, scratch);
+	inline function load32Index(d:Int, base:Int, idx:Int) a.load(4, d, JitX64.mem(base, 0, idx, 4));
+	inline function loadPtrIndex(d:Int, base:Int, idx:Int) a.load(8, d, JitX64.mem(base, 0, idx, 8));
+	inline function loadF64Index(fd:Int, base:Int, idx:Int) a.movsdRM(fd, JitX64.mem(base, 0, idx, 8));
+	inline function store32Index(base:Int, idx:Int, r:Int) a.store(4, JitX64.mem(base, 0, idx, 4), r);
+	inline function storePtrIndex(base:Int, idx:Int, r:Int) a.store(8, JitX64.mem(base, 0, idx, 8), r);
+	inline function storeF64Index(base:Int, idx:Int, fs:Int) a.movsdMR(JitX64.mem(base, 0, idx, 8), fs);
+	inline function storePtr(base:Int, off:Int, r:Int) a.store(8, JitX64.mem(base, off), r);
+	inline function store32Imm(base:Int, off:Int, k:Int) a.storeI(4, JitX64.mem(base, off), k);
+	// to l if fd is NaN
+	function branchNaN(fd:Int, l:Int) {
+		a.ucomisdRR(fd, fd);
+		a.jcc(CC.P, l);
+	}
+	// d = the boxed int of s, whose upper half is zero (a 32-bit load's)
+	function boxInt32Zx(d:Int, s:Int) {
+		if (d != s) a.movRR(8, d, s);
+		boxIntTag(d);
+	}
+	// The write barrier (SsaLower.writeBarrier): to l if the object at obj is old and not remembered
+	// (its GC header byte, at -3, is 2; through R11)
+	function branchUnremembered(obj:Int, l:Int) {
+		a.movzx8(Asm.R11, JitX64.mem(obj, -3));
+		a.testRI(4, Asm.R11, 2);
+		a.jcc(CC.NE, l);
+	}
+	// to l unless the value s is a young heap reference (its header byte 0; through R11)
+	function branchNotYoungRef(s:Int, l:Int) {
+		a.movRR(8, Asm.R11, s);
+		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
+		a.aluRI(Asm.ADD, 8, Asm.R11, 7);
+		a.aluRI(Asm.CMP, 8, Asm.R11, 4);
+		a.jcc(CC.A, l); // a primitive
+		untagPtr(Asm.R11, s);
+		a.movzx8(Asm.R11, JitX64.mem(Asm.R11, -3));
+		a.testRR(4, Asm.R11, Asm.R11);
+		a.jcc(CC.NE, l); // old or remembered
+	}
+	// H_WB_STUB remembers the object at obj (every register kept; it takes obj in R11)
+	function callBarrierStub(obj:Int) {
+		a.push(Asm.R10);
+		a.push(Asm.R10);
+		if (obj != Asm.R11) a.movRR(8, Asm.R11, obj);
+		loadHelpers(Asm.R10);
+		a.callM(JitX64.mem(Asm.R10, JitA64.H_WB_STUB * 8));
+		a.pop(Asm.R10);
+		a.pop(Asm.R10);
+	}
+	// branchNotYoungRef can test val after branchUnremembered on obj (neither is R11)
+	inline function barrierCanFilter(obj:Int, val:Int):Bool return val != Asm.R11 && obj != Asm.R11;
 
 	function callHelper(hid:Int) {
 		loadHelpers(Asm.R11);
@@ -1847,201 +1852,6 @@ class SsaX64 {
 					a.store(4, JitX64.mem(ro, Val.OBJ_SHAPE_ID), Asm.RDX);
 				}
 				emitWb(ro, ins.b, ins.a, rv);
-
-			case SsaOp.LOAD_ARR_LEN:
-				var d = gdst(ins.id);
-				var ra = getGpr(ins.a, d);
-				a.load(4, d, JitX64.mem(ra, Val.ARR_LEN));
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_DATA:
-				var d = gdst(ins.id);
-				var ra = getGpr(ins.a, d);
-				a.load(8, d, JitX64.mem(ra, Val.ARR_DATA));
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_I32:
-				var d = gdst(ins.id);
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(4, d, JitX64.mem(dp, 0, ri, 4));
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_F64:
-				var xd = xdst(ins.id);
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				a.movsdRM(xd, JitX64.mem(dp, 0, ri, 8));
-				if (ins.imm == 1) {
-					// a Float64Array element: any NaN becomes the canonical NaN (a NaN with tag bits would box as a tagged value)
-					var isNan = a.newLabel(), got = a.newLabel();
-					a.ucomisdRR(xd, xd);
-					a.jcc(CC.P, isNan);
-					a.bind(got);
-					cold.push(() -> {
-						a.bind(isNan);
-						movI64(Asm.RAX, Val.CANON_NAN());
-						a.movqXR(xd, Asm.RAX);
-						a.jmp(got);
-					});
-				}
-				putFpr(ins.id, xd);
-
-			case SsaOp.LOAD_ARR_I32_HOLEY:
-				// HOLE_I32 is a hole (deopt) unless the array is ELEM_INT, where it is that int
-				var d = gdst(ins.id);
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(4, d, JitX64.mem(dp, 0, ri, 4));
-				a.aluRI(Asm.CMP, 4, d, Val.HOLE_I32);
-				var maybeHole = a.newLabel(), got = a.newLabel();
-				a.jcc(CC.E, maybeHole);
-				a.bind(got);
-				putGpr(ins.id, d);
-				var deopt = deoptLabels[ins.deoptId], arrId = ins.c;
-				cold.push(() -> {
-					a.bind(maybeHole);
-					var rArr = getGpr(arrId, Asm.RDX);
-					a.aluMI(Asm.CMP, 4, JitX64.mem(rArr, Val.ARR_KIND), Val.ELEM_INT);
-					a.jcc(CC.NE, deopt);
-					a.jmp(got);
-				});
-
-			case SsaOp.LOAD_ARR_INT_HOLEY:
-				var dp = getGpr(ins.a, Asm.RCX);
-				var ri = idxGpr(ins.b, Asm.RDX);
-				var rArr = getGpr(ins.c, Asm.RAX);
-				var isHoley = a.newLabel(), done = a.newLabel();
-				a.load(4, Asm.R11, JitX64.mem(rArr, Val.ARR_KIND));
-				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
-				a.load(4, Asm.RAX, JitX64.mem(dp, 0, ri, 4));
-				boxIntTag(Asm.RAX);
-				a.jmp(done);
-				a.bind(isHoley);
-				a.load(8, Asm.RAX, JitX64.mem(dp, 0, ri, 8));
-				aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
-				a.jcc(CC.E, deoptLabels[ins.deoptId]);
-				a.bind(done);
-				putGpr(ins.id, Asm.RAX);
-
-			case SsaOp.LOAD_ARR_INT_HOLEY_I32:
-				// LOAD_ARR_INT_HOLEY + UNBOX_I32: ELEM_INT loads the int; the holey path is cold
-				var dp = getGpr(ins.a, Asm.RCX);
-				var ri = idxGpr(ins.b, Asm.RDX);
-				var rArr = getGpr(ins.c, Asm.RAX);
-				var d = gdst(ins.id);
-				var isHoley = a.newLabel(), got = a.newLabel();
-				a.aluMI(Asm.CMP, 4, JitX64.mem(rArr, Val.ARR_KIND), 0);
-				a.jcc(CC.NE, isHoley);
-				a.load(4, d, JitX64.mem(dp, 0, ri, 4));
-				a.bind(got);
-				putGpr(ins.id, d);
-				var deopt = deoptLabels[ins.deoptId], trunc = ins.imm == 1;
-				cold.push(() -> {
-					a.bind(isHoley);
-					a.load(8, d, JitX64.mem(dp, 0, ri, 8));
-					// HOLE is neither int nor double: deopts
-					if (trunc) truncI32(d, deopt, got) else unboxI32(d, deopt, got);
-					a.jmp(got);
-				});
-
-			case SsaOp.STORE_ARR_INT_HOLEY:
-				var rArr = getGpr(ins.args[0], Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				var rv = getGpr(ins.c, Asm.RDX);
-				var isHoley = a.newLabel(), done = a.newLabel();
-				a.load(4, Asm.R11, JitX64.mem(rArr, Val.ARR_KIND));
-				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
-				cmpTint(rv); a.jcc(CC.B, deoptLabels[ins.deoptId]);
-				var dp = getGpr(ins.a, Asm.R11);
-				a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
-				a.jmp(done);
-				a.bind(isHoley);
-				var dp2 = getGpr(ins.a, Asm.R11);
-				a.store(8, JitX64.mem(dp2, 0, ri, 8), rv);
-				emitWb(rArr, ins.c, ins.args[0], rv);
-				a.bind(done);
-
-			case SsaOp.LOAD_ARR_VAL:
-				var d = gdst(ins.id);
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(8, d, JitX64.mem(dp, 0, ri, 8));
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_HOLEY:
-				var d = gdst(ins.id);
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(8, d, JitX64.mem(dp, 0, ri, 8));
-				aluRipConst(Asm.CMP, d, Val.HOLE());
-				a.jcc(CC.E, deoptLabels[ins.deoptId]);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_HOLEY_DBL:
-				// Load as a double; only a NaN bit pattern can be the hole (or any tag): check those in cold code
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				var xd = xdst(ins.id);
-				a.movsdRM(xd, JitX64.mem(dp, 0, ri, 8));
-				a.ucomisdRR(xd, xd);
-				var isNan = a.newLabel(), got = a.newLabel();
-				a.jcc(CC.P, isNan);
-				a.bind(got);
-				putFpr(ins.id, xd);
-				var deopt = deoptLabels[ins.deoptId];
-				cold.push(() -> {
-					a.bind(isNan);
-					a.movqRX(Asm.RAX, xd);
-					cmpTmin(Asm.RAX);
-					a.jcc(CC.AE, deopt);
-					a.jmp(got);
-				});
-
-			case SsaOp.STORE_ARR_I32:
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				var rv = getGpr(ins.c, Asm.RDX);
-				a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
-
-			case SsaOp.STORE_ARR_I32_HOLEY:
-				// storing the int HOLE_I32 is only an int in an ELEM_INT array: otherwise deopt (the runtime transitions)
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				var rv = getGpr(ins.c, Asm.RDX);
-				if (SsaOp.neverHoleI32(fn, ins.c)) {
-					a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
-				} else {
-					var isHoleBits = a.newLabel(), st = a.newLabel();
-					a.aluRI(Asm.CMP, 4, rv, Val.HOLE_I32);
-					a.jcc(CC.E, isHoleBits);
-					a.bind(st);
-					a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
-					var deopt = deoptLabels[ins.deoptId], arrId = ins.args[0];
-					cold.push(() -> {
-						a.bind(isHoleBits);
-						var rArr = getGpr(arrId, Asm.R11);
-						a.aluMI(Asm.CMP, 4, JitX64.mem(rArr, Val.ARR_KIND), Val.ELEM_INT);
-						a.jcc(CC.NE, deopt);
-						a.jmp(st);
-					});
-				}
-
-			case SsaOp.STORE_ARR_F64:
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				var fv = getFpr(ins.c, Asm.XMM0);
-				a.movsdMR(JitX64.mem(dp, 0, ri, 8), fv);
-
-			case SsaOp.STORE_ARR_VAL:
-				var dp = getGpr(ins.a, Asm.RAX);
-				var ri = idxGpr(ins.b, Asm.RCX);
-				var rv = getGpr(ins.c, Asm.RDX);
-				a.store(8, JitX64.mem(dp, 0, ri, 8), rv);
-				if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(fn, ins.c)) {
-					var ar = getGpr(ins.args[0], Asm.RAX);
-					emitWb(ar, ins.c, ins.args[0], rv);
-				}
 
 			case SsaOp.LOAD_GLOB:
 				var d = gdst(ins.id);
@@ -3110,115 +2920,6 @@ class SsaX64 {
 				restoreCallerRegs(saved);
 				checkExc();
 				putGpr(ins.id, Asm.RAX);
-
-			case SsaOp.ARR_PUSH_FAST:
-				var slow = a.newLabel(), done = a.newLabel(), notInt = a.newLabel(), notVal = a.newLabel();
-				getGprIn(ins.a, Asm.RAX);
-				checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow);
-				untagPtr(Asm.RCX, Asm.RAX); // RCX = Arr*
-				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_LEN));
-				a.aluRM(Asm.CMP, 4, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_CAP));
-				a.jcc(CC.AE, slow);
-				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.ARR_KIND));
-				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
-				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, notInt); // kind != ELEM_INT(0)
-				getGprIn(ins.b, Asm.RDX);
-				var firstPush = a.newLabel();
-				cmpTint(Asm.RDX); a.jcc(CC.B, firstPush);
-				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
-				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.store(4, JitX64.mem(Asm.R11, 0, Asm.RAX, 4), Asm.RDX);
-				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
-				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
-				a.jmp(done);
-				a.bind(notInt);
-				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_VAL); a.jcc(CC.NE, notVal);
-				getGprIn(ins.b, Asm.RDX);
-				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.store(8, JitX64.mem(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
-				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
-				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
-				emitWb(Asm.RCX, ins.b);
-				a.jmp(done);
-				a.bind(notVal);
-				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_DBL); a.jcc(CC.NE, slow);
-				getGprIn(ins.b, Asm.RDX);
-				aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, slow);
-				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
-				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.store(8, JitX64.mem(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
-				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
-				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
-				a.bind(done);
-				putGpr(ins.id, Asm.RAX);
-				cold.push(() -> {
-					// The first element of an empty int array in its inline storage, not an int: the array takes
-					// that element's kind (Heap.arrPush's transition). RCX = Arr*, RAX = len, RDX = value, R11 = data.
-					a.bind(firstPush);
-					a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, slow);
-					a.lea(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_INLINE));
-					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.NE, slow);
-					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
-					a.store(8, JitX64.mem(Asm.RAX, 0), Asm.RDX);
-					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), 1);
-					var isVal = a.newLabel();
-					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, isVal);
-					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_KIND), Val.ELEM_DBL);
-					a.movRI(4, Asm.RAX, 1);
-					a.jmp(done);
-					a.bind(isVal);
-					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_KIND), Val.ELEM_VAL);
-					a.movRI(4, Asm.RAX, 1);
-					emitWb(Asm.RCX, ins.b);
-					a.jmp(done);
-					a.bind(slow);
-					var saved = saveCallerRegs();
-					getGprIn(ins.a, Asm.RAX);
-					getGprIn(ins.b, Asm.RCX);
-					if (win) {
-						a.movRR(8, Asm.RDX, Asm.RCX);
-						a.movRR(8, Asm.RCX, Asm.RAX);
-					} else {
-						a.movRR(8, Asm.RDI, Asm.RAX);
-						a.movRR(8, Asm.RSI, Asm.RCX);
-					}
-					callHelper(JitA64.H_ARR_PUSH);
-					restoreCallerRegs(saved);
-					a.movRR(4, Asm.RAX, Asm.RAX);
-					a.jmp(done);
-				});
-
-			case SsaOp.ARR_POP_FAST:
-				var slow = a.newLabel(), done = a.newLabel(), notInt = a.newLabel();
-				getGprIn(ins.a, Asm.RAX);
-				checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow);
-				untagPtr(Asm.RCX, Asm.RAX); // RCX = Arr*
-				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_LEN));
-				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow);
-				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.ARR_KIND));
-				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
-				a.aluRI(Asm.SUB, 4, Asm.RAX, 1);
-				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, notInt); // kind != ELEM_INT(0)
-				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
-				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.load(4, Asm.RAX, JitX64.mem(Asm.R11, 0, Asm.RAX, 4));
-				boxIntTag(Asm.RAX);
-				a.jmp(done);
-				a.bind(notInt);
-				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_VAL); a.jcc(CC.A, slow); // accept ELEM_DBL(1) and ELEM_VAL(2)
-				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
-				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.load(8, Asm.RAX, JitX64.mem(Asm.R11, 0, Asm.RAX, 8));
-				a.bind(done);
-				putGpr(ins.id, Asm.RAX);
-				cold.push(() -> {
-					a.bind(slow);
-					var saved = saveCallerRegs();
-					getGprIn(ins.a, argReg(0));
-					callHelper(JitA64.H_ARR_POP);
-					restoreCallerRegs(saved);
-					a.jmp(done);
-				});
 
 			case SsaOp.LOAD_UPVAL:
 				if (ins.a >= 0) untagPtr(Asm.RCX, getGpr(ins.a, Asm.RCX));

@@ -137,6 +137,22 @@ class SsaLower {
 			case SsaOp.CMP_VAL_EQ: cmpValEq(g, ins);
 			case SsaOp.REL_CMP_H: relCmpH(g, ins);
 			case SsaOp.LOOSE_EQ_H: looseEqH(g, ins);
+			case SsaOp.LOAD_ARR_LEN: loadArrLen(g, ins);
+			case SsaOp.LOAD_ARR_DATA: loadArrData(g, ins);
+			case SsaOp.LOAD_ARR_I32: loadArrI32(g, ins);
+			case SsaOp.LOAD_ARR_I32_HOLEY: loadArrI32Holey(g, ins);
+			case SsaOp.LOAD_ARR_F64: loadArrF64(g, ins);
+			case SsaOp.LOAD_ARR_HOLEY_DBL: loadArrHoleyDbl(g, ins);
+			case SsaOp.LOAD_ARR_VAL | SsaOp.LOAD_ARR_HOLEY: loadArrVal(g, ins);
+			case SsaOp.LOAD_ARR_INT_HOLEY: loadArrIntHoley(g, ins);
+			case SsaOp.LOAD_ARR_INT_HOLEY_I32: loadArrIntHoleyI32(g, ins);
+			case SsaOp.STORE_ARR_I32: storeArrI32(g, ins);
+			case SsaOp.STORE_ARR_I32_HOLEY: storeArrI32Holey(g, ins);
+			case SsaOp.STORE_ARR_F64: storeArrF64(g, ins);
+			case SsaOp.STORE_ARR_VAL: storeArrVal(g, ins);
+			case SsaOp.STORE_ARR_INT_HOLEY: storeArrIntHoley(g, ins);
+			case SsaOp.ARR_PUSH_FAST: arrPushFast(g, ins);
+			case SsaOp.ARR_POP_FAST: arrPopFast(g, ins);
 			default: return false;
 		}
 		return true;
@@ -945,6 +961,323 @@ class SsaLower {
 			} else {
 				g.test32Set(EQ, d, SsaGen.helperRet);
 			}
+			g.jump(done);
+		});
+	}
+
+	// The write barrier after a store of the value valId (-1: not known; in register val, -1: not at
+	// hand) into the object at obj (untagged; the SSA value objId, -1: none): an old object not yet
+	// remembered goes to H_WB_STUB, out of line. Nothing when the value is no pointer, or objId went
+	// there already in this block (wbObj0/1). With val, the stub is skipped for a value that is no young
+	// heap reference (a fresh allocation is one), and the object is not counted as remembered.
+	public static function writeBarrier(g:SsaGen, obj:Int, valId:Int = -1, objId:Int = -1, val:Int = -1) {
+		if (objId >= 0 && (objId == g.wbObj0 || objId == g.wbObj1)) return;
+		var fresh = false;
+		if (valId >= 0) {
+			if (SsaOp.isNonPtrVal(g.fn, valId)) return;
+			var op = g.fn.insts[valId].op;
+			fresh = op == SsaOp.NEW_OBJ_H || op == SsaOp.NEW_ARR_H || op == SsaOp.ALLOC_CTOR_OBJ || op == SsaOp.STR_ADD3;
+		}
+		var filter = val >= 0 && !fresh && g.barrierCanFilter(obj, val);
+		var stub = g.newLabel(), done = g.newLabel();
+		g.branchUnremembered(obj, stub);
+		g.bind(done);
+		g.outOfLine(() -> {
+			g.bind(stub);
+			if (filter) g.branchNotYoungRef(val, done);
+			g.callBarrierStub(obj);
+			g.jump(done);
+		});
+		if (!filter && objId >= 0) { g.wbObj1 = g.wbObj0; g.wbObj0 = objId; }
+	}
+
+	// The length of the array a (an Arr*), its elements (data*)
+	static inline function loadArrLen(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.load32(d, g.useRegFor(ins.a, d), Val.ARR_LEN);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function loadArrData(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.loadPtr(d, g.useRegFor(ins.a, d), Val.ARR_DATA);
+		g.putGpr(ins.id, d);
+	}
+
+	// Element b of the elements a, an int32
+	static inline function loadArrI32(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		g.load32Index(d, dp, ri);
+		g.putGpr(ins.id, d);
+	}
+
+	// Element b of the elements a, an int32: HOLE_I32 is a hole (deopt) unless the array c is ELEM_INT,
+	// where it is that int
+	static inline function loadArrI32Holey(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		g.load32Index(d, dp, ri);
+		var maybeHole = g.newLabel(), got = g.newLabel();
+		g.branch32RI(EQ, d, Val.HOLE_I32, maybeHole);
+		g.bind(got);
+		g.putGpr(ins.id, d);
+		var deopt = g.deoptLabel(ins), arrId = ins.c;
+		g.outOfLine(() -> {
+			g.bind(maybeHole);
+			g.branch32(NE, g.useReg(arrId, SsaGen.scratchOp2), Val.ARR_KIND, Val.ELEM_INT, deopt);
+			g.jump(got);
+		});
+	}
+
+	// Element b of the elements a, a double; imm == 1 (a Float64Array's): any NaN becomes the canonical
+	// NaN (a NaN with tag bits would box as a tagged value)
+	static inline function loadArrF64(g:SsaGen, ins:SsaInst) {
+		var fd = g.defFpr(ins.id);
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		g.loadF64Index(fd, dp, ri);
+		if (ins.imm == 1) {
+			var isNan = g.newLabel(), got = g.newLabel();
+			g.branchNaN(fd, isNan);
+			g.bind(got);
+			g.outOfLine(() -> {
+				g.bind(isNan);
+				g.moveF64Imm(fd, Val.CANON_NAN());
+				g.jump(got);
+			});
+		}
+		g.putFpr(ins.id, fd);
+	}
+
+	// Element b of the elements a as a double, deopting on the hole or any tagged value: only a NaN's
+	// bits can be one, checked out of line
+	static inline function loadArrHoleyDbl(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var fd = g.defFpr(ins.id);
+		g.loadF64Index(fd, dp, ri);
+		var isNan = g.newLabel(), got = g.newLabel();
+		g.branchNaN(fd, isNan);
+		g.bind(got);
+		g.putFpr(ins.id, fd);
+		var deopt = g.deoptLabel(ins);
+		g.outOfLine(() -> {
+			g.bind(isNan);
+			var bits = SsaGen.scratchOp0;
+			g.boxDouble(bits, fd);
+			g.branchDouble(false, bits, deopt);
+			g.jump(got);
+		});
+	}
+
+	// Element b of the elements a, a value (LOAD_ARR_HOLEY: deopting on the hole)
+	static inline function loadArrVal(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		g.loadPtrIndex(d, dp, ri);
+		if (ins.op == SsaOp.LOAD_ARR_HOLEY) g.branchPtrImm(EQ, d, Val.HOLE(), g.deoptLabel(ins));
+		g.putGpr(ins.id, d);
+	}
+
+	// Element b of the elements a of the array c, as a value: an int boxed (ELEM_INT), else a value,
+	// deopting on the hole
+	static inline function loadArrIntHoley(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp1), ri = g.useIndex(ins.b, SsaGen.scratchOp2);
+		var arr = g.useReg(ins.c, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		var isHoley = g.newLabel(), done = g.newLabel();
+		g.branchTest32(NE, arr, Val.ARR_KIND, isHoley);
+		g.load32Index(d, dp, ri);
+		g.boxInt32Zx(d, d);
+		g.jump(done);
+		g.bind(isHoley);
+		g.loadPtrIndex(d, dp, ri);
+		g.branchPtrImm(EQ, d, Val.HOLE(), g.deoptLabel(ins));
+		g.bind(done);
+		g.putGpr(ins.id, d);
+	}
+
+	// LOAD_ARR_INT_HOLEY + UNBOX_I32 (imm 0) or TO_I32_TRUNC (imm 1): ELEM_INT loads the int; the holey
+	// path is out of line (the hole is neither int nor double: deopts)
+	static inline function loadArrIntHoleyI32(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp1), ri = g.useIndex(ins.b, SsaGen.scratchOp2);
+		var arr = g.useReg(ins.c, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		var isHoley = g.newLabel(), got = g.newLabel();
+		g.branchTest32(NE, arr, Val.ARR_KIND, isHoley);
+		g.load32Index(d, dp, ri);
+		g.bind(got);
+		g.putGpr(ins.id, d);
+		var deopt = g.deoptLabel(ins), trunc = ins.imm == 1, id = ins.id;
+		g.outOfLine(() -> {
+			g.bind(isHoley);
+			g.loadPtrIndex(d, dp, ri);
+			if (trunc) g.truncValueToInt32(d, d, deopt, got) else g.unboxInt32(d, d, deopt, id, got);
+			g.jump(got);
+		});
+	}
+
+	// Element b of the elements a = c, an int32
+	static inline function storeArrI32(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		g.store32Index(dp, ri, g.useReg(ins.c, SsaGen.scratchOp2));
+	}
+
+	// Element b of the elements a = c, an int32: HOLE_I32 is only an int in an ELEM_INT array (args[0]),
+	// otherwise deopt (the runtime transitions)
+	static inline function storeArrI32Holey(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var v = g.useReg(ins.c, SsaGen.scratchOp2);
+		if (SsaOp.neverHoleI32(g.fn, ins.c)) {
+			g.store32Index(dp, ri, v);
+			return;
+		}
+		var isHoleBits = g.newLabel(), st = g.newLabel();
+		g.branch32RI(EQ, v, Val.HOLE_I32, isHoleBits);
+		g.bind(st);
+		g.store32Index(dp, ri, v);
+		var deopt = g.deoptLabel(ins), arrId = ins.args[0];
+		g.outOfLine(() -> {
+			g.bind(isHoleBits);
+			g.branch32(NE, g.useReg(arrId, SsaGen.scratchOp3), Val.ARR_KIND, Val.ELEM_INT, deopt);
+			g.jump(st);
+		});
+	}
+
+	static inline function storeArrF64(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		g.storeF64Index(dp, ri, g.useFpr(ins.c, SsaGen.scratchF0));
+	}
+
+	// Element b of the elements a = c, a value; the write barrier on the array args[0] (none: a store
+	// that needs none)
+	static inline function storeArrVal(g:SsaGen, ins:SsaInst) {
+		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var v = g.useReg(ins.c, SsaGen.scratchOp2);
+		g.storePtrIndex(dp, ri, v);
+		if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(g.fn, ins.c))
+			writeBarrier(g, g.useReg(ins.args[0], SsaGen.scratchOp0), ins.c, ins.args[0], v);
+	}
+
+	// Element b of the elements a of the array args[0] = c: an ELEM_INT array takes an int (else
+	// deopt), a holey or value one any value (with the write barrier)
+	static inline function storeArrIntHoley(g:SsaGen, ins:SsaInst) {
+		var arr = g.useReg(ins.args[0], SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var v = g.useReg(ins.c, SsaGen.scratchOp2);
+		var dp = g.useReg(ins.a, SsaGen.scratchOp3);
+		var isHoley = g.newLabel(), done = g.newLabel();
+		g.branchTest32(NE, arr, Val.ARR_KIND, isHoley);
+		g.branchInt(false, v, g.deoptLabel(ins));
+		g.store32Index(dp, ri, v);
+		g.jump(done);
+		g.bind(isHoley);
+		g.storePtrIndex(dp, ri, v);
+		writeBarrier(g, arr, ins.c, ins.args[0], v);
+		g.bind(done);
+	}
+
+	// a.push(b), its new length: in place in an array with room of kind ELEM_INT (b an int), ELEM_VAL
+	// or ELEM_DBL (b a double); an empty int array in its inline storage takes the kind of a b that is
+	// no int (Heap.arrPush's transition); anything else by H_ARR_PUSH (the caller-saved registers kept)
+	static inline function arrPushFast(g:SsaGen, ins:SsaInst) {
+		var slow = g.newLabel(), done = g.newLabel(), notInt = g.newLabel(), notVal = g.newLabel();
+		var firstPush = g.newLabel();
+		// the array, its length, elements and kind. The value is copied where the kind was on each path,
+		// even from a register: that copy stays behind in a scratch register, and the collector's
+		// conservative scan seeing it or not changes its schedule (earley-boyer: 3 more collections
+		// under callgrind without it).
+		var p = SsaGen.scratchOp1, n = SsaGen.scratchOp0, dp = SsaGen.scratchOp3, k = SsaGen.scratchOp2;
+		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		g.branchTag(NE, s, 5, slow);
+		g.untagKnown(p, s, 5);
+		g.load32(n, p, Val.ARR_LEN);
+		g.branch32RM(HS, n, p, Val.ARR_CAP, slow);
+		g.load32(k, p, Val.ARR_KIND);
+		g.loadPtr(dp, p, Val.ARR_DATA);
+		var d = g.defReg(ins.id);
+		g.branchTest32R(NE, k, notInt);
+		var v = k;
+		g.useRegIn(ins.b, v);
+		g.branchInt(false, v, firstPush);
+		g.store32Index(dp, n, v);
+		g.add32Imm(d, n, 1);
+		g.store32(p, Val.ARR_LEN, d);
+		g.jump(done);
+		g.bind(notInt);
+		g.branch32RI(NE, k, Val.ELEM_VAL, notVal);
+		g.useRegIn(ins.b, v);
+		g.storePtrIndex(dp, n, v);
+		g.add32Imm(d, n, 1);
+		g.store32(p, Val.ARR_LEN, d);
+		writeBarrier(g, p, ins.b);
+		g.jump(done);
+		g.bind(notVal);
+		g.branch32RI(NE, k, Val.ELEM_DBL, slow);
+		g.useRegIn(ins.b, v);
+		g.branchDouble(false, v, slow);
+		g.storePtrIndex(dp, n, v);
+		g.add32Imm(d, n, 1);
+		g.store32(p, Val.ARR_LEN, d);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var aId = ins.a, bId = ins.b;
+		g.outOfLine(() -> {
+			g.bind(firstPush);
+			g.branchTest32R(NE, n, slow);
+			var inl = n; // (n is 0)
+			g.add64Imm(inl, p, Val.ARR_INLINE);
+			g.cmp64(inl, dp);
+			g.branchFlags(NE, slow);
+			g.store32Imm(p, Val.ARR_CAP, Val.ARR_INLINE_VAL_CAP);
+			g.storePtr(inl, 0, v);
+			g.store32Imm(p, Val.ARR_LEN, 1);
+			var isVal = g.newLabel();
+			g.branchDouble(false, v, isVal);
+			g.store32Imm(p, Val.ARR_KIND, Val.ELEM_DBL);
+			g.move32Imm(d, 1);
+			g.jump(done);
+			g.bind(isVal);
+			g.store32Imm(p, Val.ARR_KIND, Val.ELEM_VAL);
+			g.move32Imm(d, 1);
+			writeBarrier(g, p, bId);
+			g.jump(done);
+			g.bind(slow);
+			var ra = g.useReg(aId, SsaGen.scratchOp0), rb = g.useReg(bId, SsaGen.scratchOp1);
+			g.callHelperSaving(JitA64.H_ARR_PUSH, [Reg(ra), Reg(rb)]);
+			g.zext32(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// a.pop(): in place from a non-empty array of kind ELEM_INT (boxed), ELEM_DBL or ELEM_VAL, else by
+	// H_ARR_POP (the caller-saved registers kept)
+	static inline function arrPopFast(g:SsaGen, ins:SsaInst) {
+		var slow = g.newLabel(), done = g.newLabel(), notInt = g.newLabel();
+		var p = SsaGen.scratchPtr, n = SsaGen.scratchOp0, dp = SsaGen.scratchOp1, k = SsaGen.scratchOp3;
+		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		g.branchTag(NE, s, 5, slow);
+		g.untagKnown(p, s, 5);
+		g.load32(n, p, Val.ARR_LEN);
+		g.branchTest32R(EQ, n, slow);
+		g.load32(k, p, Val.ARR_KIND);
+		g.loadPtr(dp, p, Val.ARR_DATA);
+		g.add32Imm(n, n, -1);
+		var d = g.defReg(ins.id);
+		g.branchTest32R(NE, k, notInt);
+		g.store32(p, Val.ARR_LEN, n);
+		g.load32Index(d, dp, n);
+		g.boxInt32Zx(d, d);
+		g.jump(done);
+		g.bind(notInt);
+		g.branch32RI(HI, k, Val.ELEM_VAL, slow); // ELEM_DBL and ELEM_VAL stay
+		g.store32(p, Val.ARR_LEN, n);
+		g.loadPtrIndex(d, dp, n);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var aId = ins.a;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperSaving(JitA64.H_ARR_POP, [Reg(g.useReg(aId, SsaGen.scratchOp0))]);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
 			g.jump(done);
 		});
 	}
