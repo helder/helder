@@ -116,11 +116,52 @@ class JitX64 {
 		return JitMem.emitRawBytes(a.b.b, a.b.len);
 	}
 
+	// JitA64.fastAdapter (SysV): entered like a Tier-2 fast entry (RSI = Fn*, RDX = globals, RCX = helpers,
+	// RDI = this, R8, R9, R10, RAX = arguments 0..3, as many as the function takes), it builds the register
+	// file of the standard entry on its own frame (locals undefined, room for 4 arguments) and calls FM_ENTRY.
+	static function emitFastAdapter():Ptr {
+		var a = new Asm();
+		a.push(Asm.RBP);
+		a.movRR(8, Asm.RBP, Asm.RSP);
+		a.load(8, Asm.R11, mem(Asm.RSI, Val.FN_META));
+		a.load(4, Asm.R11, mem(Asm.R11, Val.FM_FRAME_BYTES)); // 16-aligned
+		a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.R11);
+		a.aluRI(Asm.SUB, 8, Asm.RSP, 32);
+		a.store(8, mem(Asm.RSP, 0), Asm.R8);
+		a.store(8, mem(Asm.RSP, 8), Asm.R9);
+		a.store(8, mem(Asm.RSP, 16), Asm.R10);
+		a.store(8, mem(Asm.RSP, 24), Asm.RAX);
+		a.load(8, Asm.R11, mem(Asm.RSI, Val.FN_META));
+		a.load(4, Asm.RAX, mem(Asm.R11, Val.FM_ARG_COUNT));
+		a.load(4, Asm.R8, mem(Asm.R11, Val.FM_LOCAL_CNT));
+		var u = Val.UNDEF();
+		a.movRI64(Asm.R9, u.toInt(), (u >>> 32).toInt());
+		var loop = a.newLabel(), done = a.newLabel();
+		a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.R8);
+		a.jcc(CC.AE, done);
+		a.bind(loop);
+		a.store(8, mem(Asm.RSP, 0, Asm.RAX, 8), Asm.R9);
+		a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
+		a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.R8);
+		a.jcc(CC.B, loop);
+		a.bind(done);
+		a.load(4, Asm.RAX, mem(Asm.R11, Val.FM_THIS_REG));
+		a.store(8, mem(Asm.RSP, 0, Asm.RAX, 8), Asm.RDI);
+		a.movRR(8, Asm.RDI, Asm.RSP);
+		a.callM(mem(Asm.R11, Val.FM_ENTRY));
+		a.movRR(8, Asm.RSP, Asm.RBP);
+		a.pop(Asm.RBP);
+		a.ret();
+		a.finish(0);
+		return JitMem.emitRawBytes(a.b.b, a.b.len);
+	}
+
 	public static function init() {
 		if (!JitMem.isAvailable() || !JitMem.isX64()) return;
 		JitA64.initHelpers();
 		Vm.jitHelpers = JitA64.helpersTable;
 		Vm.jitEntryTramp = emitEntryTramp();
+		if (!isWindows()) JitA64.fastAdapter = emitFastAdapter();
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
@@ -141,6 +182,7 @@ class JitX64 {
 			if (!entry.isNull()) {
 				p.isTier2 = true;
 				Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
+				JitA64.syncFastEntry(p);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs)\n');
 				return entry;
@@ -161,7 +203,7 @@ class JitX64 {
 		if (!entry.isNull()) {
 			p.tier1Entry = entry;
 			Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			JitA64.syncFastEntry(p);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			p.icChecksum = JitA64.computeIcChecksum(p);
 		} else {
@@ -234,13 +276,13 @@ class JitX64 {
 			entry = j.compile();
 			if (!entry.isNull()) {
 				p.tier1Entry = entry;
-				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			}
 		}
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;
 		if (!entry.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
+			JitA64.syncFastEntry(p);
 			p.icChecksum = cs;
 		}
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
