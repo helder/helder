@@ -417,6 +417,33 @@ class Gc {
 		}
 	}
 
+	// First visit of an unmarked array during a major drain (mark bit already set by the caller):
+	// push it, or for a primitive-only array with no own props mark its proto inline.
+	@:noInline
+	static function markNewArrMajor(p:Ptr) {
+		{
+			var ak = Mem.getI32(p, Val.ARR_KIND);
+			if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull() && (Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
+				// Primitive-only array with no own props: mark proto inline if non-default, skip markBuf!
+				var pv = Mem.getI64(p, Val.ARR_PROTO);
+				if (pv != Rt.arrProto) {
+					var pt = Val.tagOf(pv);
+					if (pt >= Val.T_CELL && pt <= Val.T_STR) {
+						var pp = Val.asPtr(pv);
+						var ph = pp.add(-Val.GC_HDR);
+						var pm = Mem.getU8(ph, 5);
+						if ((pm & 1) == 0) {
+							Mem.setI8(ph, 5, pm | 1);
+							if (pt != Val.T_STR) pushGray(pp);
+						}
+					}
+				}
+			} else {
+				pushGray(p);
+			}
+		}
+	}
+
 	static inline function markValMajor(v:I64) {
 		var t = Val.tagOf(v);
 		if (t >= Val.T_CELL && t <= Val.T_STR) {
@@ -425,31 +452,9 @@ class Gc {
 			var m = Mem.getU8(hdr, 5);
 			if ((m & 1) == 0) {
 				Mem.setI8(hdr, 5, m | 1);
-				if (t == Val.T_STR) {
-					// Leaf string: never push to markBuf
-				} else if (t == Val.T_ARR) {
-					var ak = Mem.getI32(p, Val.ARR_KIND);
-					if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull() && (Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
-						// Primitive-only array with no own props: mark proto inline if non-default, skip markBuf!
-						var pv = Mem.getI64(p, Val.ARR_PROTO);
-						if (pv != Rt.arrProto) {
-							var pt = Val.tagOf(pv);
-							if (pt >= Val.T_CELL && pt <= Val.T_STR) {
-								var pp = Val.asPtr(pv);
-								var ph = pp.add(-Val.GC_HDR);
-								var pm = Mem.getU8(ph, 5);
-								if ((pm & 1) == 0) {
-									Mem.setI8(ph, 5, pm | 1);
-									if (pt != Val.T_STR) pushGray(pp);
-								}
-							}
-						}
-					} else {
-						pushGray(p);
-					}
-				} else {
-					pushGray(p);
-				}
+				// Leaf string: never push to markBuf
+				if (t == Val.T_ARR) markNewArrMajor(p);
+				else if (t != Val.T_STR) pushGray(p);
 			}
 		} else if (t == Val.T_SPEC && (v & Val.PTR_MASK()) > (5 : I64)) {
 			markPtrMajor(Val.asPtr(v));
@@ -475,7 +480,10 @@ class Gc {
 		var cur = slab.base;
 		var end = slab.used;
 		var baseI = slab.base.toI64();
+		var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
+		var touch = 0;
 		while (Mem.ult(cur.toI64(), end.toI64())) {
+			touch += touchAhead(cur, pfEnd);
 			var sz = Mem.getI32(cur, 0);
 			if (sz <= 0) break;
 			var kind = Mem.getU8(cur, 4);
@@ -485,6 +493,7 @@ class Gc {
 			}
 			cur = cur.add(sz);
 		}
+		sweepTouch += touch;
 		slab.bmValid = true;
 	}
 
@@ -501,7 +510,9 @@ class Gc {
 			var b1 = (endBit + 7) >>> 3;
 			if (b1 > slab.bitmapBytes) b1 = slab.bitmapBytes;
 			if (b1 > b0) Mem.zero(bm.add(b0), (b1 - b0 : I64));
+			var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
 			while (Mem.ult(cur.toI64(), end.toI64())) {
+				sweepTouch += touchAhead(cur, pfEnd);
 				var sz = Mem.getI32(cur, 0);
 				if (sz <= 0) break;
 				if (Mem.getU8(cur, 4) != Val.GC_FREE) {
@@ -830,46 +841,54 @@ class Gc {
 		}
 	}
 
+	// Slab range of lastMarkedSlab as seen by markNewMinor (refreshed when markSlabHasMarked moves it).
+	static var minorSlabBase:I64 = (0 : I64);
+	static var minorSlabEnd:I64 = (0 : I64);
+
+	// First visit of an unmarked young object during a minor drain: the rare part of markValMinor,
+	// kept out of line so that the drain loop's common case (already marked) stays small.
+	@:noInline
+	static function markNewMinor(tp:Ptr, t:Int) {
+		Mem.setI8(tp, 5 - Val.GC_HDR, 1);
+		var rawI = tp.toI64();
+		if (Mem.ult(rawI, minorSlabBase) || !Mem.ult(rawI, minorSlabEnd)) {
+			markSlabHasMarked(tp);
+			if (lastMarkedSlab != null) {
+				minorSlabBase = lastMarkedSlab.base.toI64();
+				minorSlabEnd = minorSlabBase + (lastMarkedSlab.cap : I64);
+			}
+		}
+		if (t != Val.T_STR) {
+			if (t == Val.T_ARR) {
+				var ak = Mem.getI32(tp, Val.ARR_KIND);
+				if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(tp, Val.ARR_PROPS).isNull() && (Mem.getI32(tp, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
+					var ap = Mem.getI64(tp, Val.ARR_PROTO);
+					if (ap != Rt.arrProto) markVal(ap);
+				} else {
+					pushGray(tp);
+				}
+			} else {
+				pushGray(tp);
+			}
+		}
+	}
+
 	static function drainMarkStackMinor() {
 		var objProto = Rt.objProto;
 		var arrProto = Rt.arrProto;
 		var lastSh = Ptr.nil();
 		var lastCnt = 0;
-		var lastSlabBase:I64 = (0 : I64);
-		var lastSlabEnd:I64 = (0 : I64);
+		minorSlabBase = (0 : I64);
+		minorSlabEnd = (0 : I64);
 		if (lastMarkedSlab != null) {
-			lastSlabBase = lastMarkedSlab.base.toI64();
-			lastSlabEnd = lastSlabBase + (lastMarkedSlab.cap : I64);
+			minorSlabBase = lastMarkedSlab.base.toI64();
+			minorSlabEnd = minorSlabBase + (lastMarkedSlab.cap : I64);
 		}
 		inline function markValMinor(v:I64) {
 			var t = (v >>> 48).toInt() & 0xFFFF;
 			if (t >= Val.T_CELL && t <= Val.T_STR) {
 				var tp = Val.asPtr(v);
-				var th = tp.add(-Val.GC_HDR);
-				if (Mem.getU8(th, 5) == 0) {
-					Mem.setI8(th, 5, 1);
-					var rawI = tp.toI64();
-					if (Mem.ult(rawI, lastSlabBase) || !Mem.ult(rawI, lastSlabEnd)) {
-						markSlabHasMarked(tp);
-						if (lastMarkedSlab != null) {
-							lastSlabBase = lastMarkedSlab.base.toI64();
-							lastSlabEnd = lastSlabBase + (lastMarkedSlab.cap : I64);
-						}
-					}
-					if (t != Val.T_STR) {
-						if (t == Val.T_ARR) {
-							var ak = Mem.getI32(tp, Val.ARR_KIND);
-							if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(tp, Val.ARR_PROPS).isNull() && (Mem.getI32(tp, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
-								var ap = Mem.getI64(tp, Val.ARR_PROTO);
-								if (ap != arrProto) markVal(ap);
-							} else {
-								pushGray(tp);
-							}
-						} else {
-							pushGray(tp);
-						}
-					}
-				}
+				if (Mem.getU8(tp, 5 - Val.GC_HDR) == 0) markNewMinor(tp, t);
 			} else if (t == Val.T_SPEC && (v & Val.PTR_MASK()) > (5 : I64)) {
 				markPtr(Val.asPtr(v));
 			}
@@ -1031,6 +1050,131 @@ class Gc {
 		return out;
 	}
 
+	// Sweep walks are a chain of dependent header loads (each object's size gives the next address),
+	// so they run at memory latency. Reading a byte SWEEP_AHEAD bytes further on, which the walk will
+	// reach anyway, starts that miss early. Only addresses below the walk's end are touched.
+	static inline var SWEEP_AHEAD = 1024;
+	static var sweepTouch:Int = 0;
+
+	static inline function touchAhead(cur:Ptr, pfEnd:I64):Int {
+		return Mem.ult(cur.toI64(), pfEnd) ? Mem.getU8(cur, SWEEP_AHEAD) : 0;
+	}
+
+	// Outputs of sweepRangeMajor (read once per slab by sweep()).
+	static var swLive:I64 = (0 : I64);
+	static var swReclaimed:I64 = (0 : I64);
+
+	// Close a free run [runStart, end) found by a major sweep of a slab with no external storage:
+	// write its GC_FREE header and remember it as a >=16KB span or a small hole, as sweep() does.
+	@:noInline
+	static function closeRunMajor(runStart:Ptr, end:Ptr) {
+		var rsz = (end.toI64() - runStart.toI64()).toInt();
+		Mem.setI32(runStart, 0, rsz);
+		Mem.setI32(runStart, 4, 0); // GC_FREE
+		if (rsz >= 16384) {
+			sweepSpanStarts.push(runStart);
+			sweepSpanEnds.push(end);
+		} else if (rsz >= 56 && sweepSpanStarts.length == 0) {
+			sweepSmallStarts.push(runStart);
+			sweepSmallSizes.push(rsz);
+		}
+	}
+
+	// The major-GC walk of [cur, end) for a slab without external storage (!slab.hasExt): the same
+	// per-object work as the general loop in sweep(), kept in a small function so that its few
+	// variables stay in registers. Returns the pending free run start (or nil); live and reclaimed
+	// byte counts go to swLive / swReclaimed.
+	// Close a free run of a minor sweep: write its GC_FREE header; >=16KB runs become spans.
+	@:noInline
+	static function closeRunMinor(runStart:Ptr, end:Ptr) {
+		var rsz = (end.toI64() - runStart.toI64()).toInt();
+		Mem.setI32(runStart, 0, rsz);
+		Mem.setI32(runStart, 4, 0); // GC_FREE
+		if (rsz >= 16384) {
+			sweepSpanStarts.push(runStart);
+			sweepSpanEnds.push(end);
+		}
+	}
+
+	static var swPromoted:I64 = (0 : I64);
+
+	// The minor-GC walk of [cur, end) for a slab without external storage, as the general loop in
+	// sweep() does it: promote survivors, clear dead objects' bitmap bits (when bmValid), coalesce
+	// free runs. Outputs as sweepRangeMajor, plus swPromoted; swLive counts all live bytes.
+	@:noInline
+	static function sweepRangeMinor(cur:Ptr, end:Ptr, bm:Ptr, baseI:I64, bmValid:Bool):Ptr {
+		var live:I64 = (0 : I64);
+		var prom:I64 = (0 : I64);
+		var recl:I64 = (0 : I64);
+		var runStart = Ptr.nil();
+		var endI = end.toI64();
+		var pfEnd = endI - (SWEEP_AHEAD : I64);
+		var touch = 0;
+		while (Mem.ult(cur.toI64(), endI)) {
+			touch += touchAhead(cur, pfEnd);
+			var h = Mem.getI64(cur, 0);
+			var sz = h.toInt();
+			if (sz <= 0) break;
+			var hi = (h >>> 32).toInt();
+			if ((hi & 0xFF00) != 0 && (hi & 0xFF) != Val.GC_FREE) {
+				if (!runStart.isNull()) {
+					closeRunMinor(runStart, cur);
+					runStart = Ptr.nil();
+				}
+				if ((hi & 0xFF00) == 0x100) {
+					Mem.setI8(cur, 5, 2); // promote young -> OLD
+					prom += (sz : I64);
+				}
+				live += (sz : I64);
+			} else {
+				if ((hi & 0xFF) != Val.GC_FREE) {
+					if (bmValid) clearBit(bm, ((cur.toI64() - baseI).toInt()) >>> 3);
+					recl += (sz : I64);
+				}
+				if (runStart.isNull()) runStart = cur;
+			}
+			cur = cur.add(sz);
+		}
+		swLive = live;
+		swPromoted = prom;
+		swReclaimed = recl;
+		sweepTouch += touch;
+		return runStart;
+	}
+
+	@:noInline
+	static function sweepRangeMajor(cur:Ptr, end:Ptr):Ptr {
+		var live:I64 = (0 : I64);
+		var recl:I64 = (0 : I64);
+		var runStart = Ptr.nil();
+		var endI = end.toI64();
+		var pfEnd = endI - (SWEEP_AHEAD : I64);
+		var touch = 0;
+		while (Mem.ult(cur.toI64(), endI)) {
+			touch += touchAhead(cur, pfEnd);
+			var h = Mem.getI64(cur, 0);
+			var sz = h.toInt();
+			if (sz <= 0) break;
+			var hi = (h >>> 32).toInt();
+			if ((hi & 0x100) != 0 && (hi & 0xFF) != Val.GC_FREE) {
+				if (!runStart.isNull()) {
+					closeRunMajor(runStart, cur);
+					runStart = Ptr.nil();
+				}
+				Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
+				live += (sz : I64);
+			} else {
+				if ((hi & 0xFF) != Val.GC_FREE) recl += (sz : I64);
+				if (runStart.isNull()) runStart = cur;
+			}
+			cur = cur.add(sz);
+		}
+		swLive = live;
+		swReclaimed = recl;
+		sweepTouch += touch;
+		return runStart;
+	}
+
 	static function sweep(minor:Bool) {
 		if (minor) {
 			// Keep free spans that do NOT overlap the swept [dirtyLo, dirtyHi) range of dirty slabs!
@@ -1111,13 +1255,47 @@ class Gc {
 			}
 
 			// Exact dirtySpans minor sweep for surviving hasOld slabs (avoids scanning untouched old objects!)
+			if (minor && slab.hasOld && !slab.hasExt) {
+				// Same walk as below, for slabs without external storage (nothing to finalize).
+				for (sp in slab.dirtySpans) {
+					var end = sp.isTail ? slab.used : sp.limit;
+					sweepSpanStarts.resize(0);
+					sweepSpanEnds.resize(0);
+					var runStart = sweepRangeMinor(sp.base, end, slab.bitmap, (0 : I64), false);
+					promoted += swPromoted;
+					reclaimed += swReclaimed;
+					for (k in 0...sweepSpanStarts.length) {
+						Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
+					}
+					if (sp.isTail) {
+						if (!runStart.isNull()) slab.used = runStart;
+						var tailRem = (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt();
+						if (tailRem >= 16384) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
+					} else if (!runStart.isNull()) {
+						var rsz = (end.toI64() - runStart.toI64()).toInt();
+						Mem.setI32(runStart, 0, rsz);
+						Mem.setI32(runStart, 4, 0);
+						if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
+					}
+				}
+				slab.dirty = false;
+				slab.dirtyLo = Ptr.nil();
+				slab.dirtyHi = Ptr.nil();
+				slab.dirtySpans.resize(0);
+				slab.youngExtObjs.resize(0);
+				slab.youngExtOverflow = false;
+				keepSlabs.push(slab);
+				continue;
+			}
 			if (minor && slab.hasOld) {
 				var oldHasExt = slab.hasExt;
 				for (sp in slab.dirtySpans) {
 					var cur = sp.base;
 					var end = sp.isTail ? slab.used : sp.limit;
 					var runStart = Ptr.nil();
+					var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
 					while (Mem.ult(cur.toI64(), end.toI64())) {
+						sweepTouch += touchAhead(cur, pfEnd);
 						var h = Mem.getI64(cur, 0);
 						var sz = h.toInt();
 						if (sz <= 0) break;
@@ -1185,7 +1363,9 @@ class Gc {
 				if (slab.hasExt) {
 					var cur = slab.base;
 					var end = slab.used;
+					var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
 					while (Mem.ult(cur.toI64(), end.toI64())) {
+						sweepTouch += touchAhead(cur, pfEnd);
 						var h = Mem.getI64(cur, 0);
 						var sz = h.toInt();
 						if (sz <= 0) break;
@@ -1260,7 +1440,23 @@ class Gc {
 				sweepSmallSizes.resize(0);
 			}
 
+			if (!minor && !oldHasExt) {
+				runStart = sweepRangeMajor(cur, end);
+				liveBytes += swLive;
+				reclaimed += swReclaimed;
+				if (swLive > (0 : I64)) slabLive = 1;
+				slabHadDead = swReclaimed > (0 : I64);
+				cur = end;
+			} else if (minor && !oldHasExt) {
+				runStart = sweepRangeMinor(cur, end, bm, baseI, bmValid);
+				promoted += swPromoted;
+				reclaimed += swReclaimed;
+				if (swLive > (0 : I64)) slabLive++;
+				cur = end;
+			}
+			var pfEnd = end.toI64() - (SWEEP_AHEAD : I64);
 			while (Mem.ult(cur.toI64(), end.toI64())) {
+				sweepTouch += touchAhead(cur, pfEnd);
 				var h = Mem.getI64(cur, 0);
 				var sz = h.toInt();
 				if (sz <= 0) break;
