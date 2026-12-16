@@ -284,6 +284,13 @@ class SsaX64 {
 
 	// A constant that `===` compares by identity: undefined, null, booleans, symbols and objects (not a
 	// number or string): the strict equality is then one 64-bit compare.
+	// The function a CONST_VAL holds, else 0
+	function constFnOf(id:Int):I64 {
+		if (id < 0) return 0;
+		var c = fn.insts[id];
+		return c.op == SsaOp.CONST_VAL && Val.isFn(c.imm64) ? c.imm64 : (0 : I64);
+	}
+
 	function identityConstOf(id:Int):Bool {
 		if (id < 0) return false;
 		var c = fn.insts[id];
@@ -2825,39 +2832,80 @@ class SsaX64 {
 
 			case SsaOp.ALLOC_CTOR_OBJ:
 				var deopt = deoptLabels[ins.deoptId];
-				var slowAlloc = a.newLabel(), done = a.newLabel();
-				getGprIn(ins.a, Asm.RAX);
-				untagChecked(Asm.RCX, Asm.RAX, 6, deopt); // RCX = ntFn*
+				var slowAlloc = a.newLabel(), done = a.newLabel(), generic = a.newLabel();
+				var ntConst = constFnOf(ins.a);
+				if (ntConst != (0 : I64)) {
+					Gc.jitPinnedVals.push(ntConst);
+					movPtr(Asm.RCX, Val.asPtr(ntConst)); // RCX = ntFn*
+				} else {
+					getGprIn(ins.a, Asm.RAX);
+					untagChecked(Asm.RCX, Asm.RAX, 6, deopt); // RCX = ntFn*
+				}
 				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO)); // RDX = ctorProto Val
-				untagChecked(Asm.RCX, Asm.RDX, 4, deopt); // RCX = protoObj*
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
-				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
-				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				// Inline bump-pointer allocate Obj (RCX = rootShape*, RDX = ctorProto Val, size = [RCX + SH_ALLOC_SZ])
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ALLOC_SZ));
-				a.aluRM(Asm.ADD, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
-				a.aluRM(Asm.CMP, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_LIMIT));
-				a.jcc(CC.A, slowAlloc);
-				a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
-				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ALLOC_SZ));
-				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.R11);
-				a.store(4, new M(Asm.RAX, 0), Asm.R11);
-				a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
-				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
-				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ID));
-				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
-				a.movRI(4, Asm.R11, 0);
-				a.store(4, new M(Asm.RAX, Val.OBJ_CAP), Asm.R11);
-				a.store(8, new M(Asm.RAX, Val.OBJ_OVERFLOW), Asm.R11);
-				a.store(8, new M(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
-				a.store(8, new M(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
-				movI64(Asm.R11, Val.TAG_OBJ());
-				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.R11);
-				a.bind(done);
-				putGpr(ins.id, Asm.RAX);
+				var hint = SsaOp.ctorProtoHint(fn, ins);
+				var rsh = SsaOp.ctorRootShape(hint);
+				if (!rsh.isNull()) {
+					// The prototype seen when compiling, and its root shape: when both still hold, size, shape id and
+					// shape are constants. Checked here, so nothing is assumed of the code before. RDX stays ctorProto.
+					var sz = Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+					aluRipConst(Asm.CMP, Asm.RDX, hint);
+					a.jcc(CC.NE, generic);
+					movPtr(Asm.R11, Val.asPtr(hint));
+					a.load(8, Asm.R11, new M(Asm.R11, Val.OBJ_OVERFLOW));
+					aluRipConst(Asm.CMP, Asm.R11, rsh.toI64());
+					a.jcc(CC.NE, generic);
+					movPtr(Asm.R11, Heap.ctl);
+					a.load(8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
+					a.lea(8, Asm.RCX, new M(Asm.RAX, sz));
+					a.aluRM(Asm.CMP, 8, Asm.RCX, new M(Asm.R11, Val.HCTL_LIMIT));
+					a.jcc(CC.A, slowAlloc);
+					a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RCX);
+					movI64(Asm.RCX, (sz : I64) | ((Val.GC_OBJ : I64) << 32)); // header: size, kind GC_OBJ, mark 0, flags 0
+					a.store(8, new M(Asm.RAX, 0), Asm.RCX);
+					a.storeI(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_SHAPE_ID), Mem.getI32(rsh, Val.SH_ID)); // and OBJ_CAP = 0
+					a.storeI(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_OVERFLOW), 0);
+					movPtr(Asm.RCX, rsh);
+					a.store(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_SHAPE), Asm.RCX);
+					a.store(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_PROTO), Asm.RDX);
+					aluRipConst(Asm.ADD, Asm.RAX, Val.TAG_OBJ() + (Val.GC_HDR : I64));
+					a.bind(done);
+					putGpr(ins.id, Asm.RAX);
+				}
+				// Any prototype: read its root shape (RCX = ntFn*, RDX = ctorProto Val)
+				var emitGeneric = () -> {
+					a.bind(generic);
+					untagChecked(Asm.RCX, Asm.RDX, 4, deopt); // RCX = protoObj*
+					a.aluMI(Asm.CMP, 4, new M(Asm.RCX, Val.OBJ_SHAPE_ID), 0); a.jcc(CC.NE, deopt);
+					a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
+					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+					// Inline bump-pointer allocate Obj (RCX = rootShape*, RDX = ctorProto Val, size = [RCX + SH_ALLOC_SZ])
+					movPtr(Asm.R11, Heap.ctl);
+					a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+					a.aluRM(Asm.ADD, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
+					a.aluRM(Asm.CMP, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_LIMIT));
+					a.jcc(CC.A, slowAlloc);
+					a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
+					a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+					a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.R11);
+					a.store(4, new M(Asm.RAX, 0), Asm.R11);
+					a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
+					a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ID));
+					a.store(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_SHAPE_ID), Asm.R11); // and OBJ_CAP = 0
+					a.storeI(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_OVERFLOW), 0);
+					a.store(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_SHAPE), Asm.RCX);
+					a.store(8, new M(Asm.RAX, Val.GC_HDR + Val.OBJ_PROTO), Asm.RDX);
+					aluRipConst(Asm.ADD, Asm.RAX, Val.TAG_OBJ() + (Val.GC_HDR : I64));
+				};
+				if (rsh.isNull()) {
+					emitGeneric();
+					a.bind(done);
+					putGpr(ins.id, Asm.RAX);
+				} else {
+					cold.push(() -> {
+						emitGeneric();
+						a.jmp(done);
+					});
+				}
 				cold.push(() -> {
 					a.bind(slowAlloc);
 					var saved = saveCallerRegs();
@@ -2879,40 +2927,63 @@ class SsaX64 {
 
 			case SsaOp.INSTANCEOF_FAST:
 				var dl = deoptLabels[ins.deoptId];
+				var d = gdst(ins.id);
 				var retF = a.newLabel(), retT = a.newLabel(), done = a.newLabel();
-				var loop = a.newLabel(), notObj = a.newLabel();
+				var loop = a.newLabel(), chk = a.newLabel(), notObj = a.newLabel(), anyProto = a.newLabel();
 				getGprIn(ins.a, Asm.RAX); // lhs
-				getGprIn(ins.b, Asm.RCX); // ctor
-				checkTag(Asm.RCX, 6); a.jcc(CC.NE, dl); // !isFn(ctor) -> deopt (TypeError!)
-				untagPtr(Asm.R11, Asm.RCX);
-				a.load(8, Asm.RCX, new M(Asm.R11, Val.FN_CTOR_PROTO)); // RCX = targetProto
-				checkTag(Asm.RCX, 4); a.jcc(CC.NE, dl); // lazy ctorProto -> deopt
-				checkTag(Asm.RAX, 4); a.jcc(CC.NE, notObj); // T_OBJ (-4)
-				untagPtr(Asm.R11, Asm.RAX);
+				// RCX = the ctor's prototype, an object (else deopt: lazy prototype or TypeError)
+				var cfn = constFnOf(ins.b);
+				var cproto = cfn != (0 : I64) ? Mem.getI64(Val.asPtr(cfn), Val.FN_CTOR_PROTO) : (0 : I64);
+				if (Val.isObj(cproto)) {
+					// A constant function (kept alive by the code) whose prototype was this object when compiled:
+					// one compare shows it still is, so it is an object.
+					Gc.jitPinnedVals.push(cfn);
+					movPtr(Asm.R11, Val.asPtr(cfn));
+					a.load(8, Asm.RCX, new M(Asm.R11, Val.FN_CTOR_PROTO));
+					aluRipConst(Asm.CMP, Asm.RCX, cproto);
+					a.jcc(CC.NE, anyProto);
+					cold.push(() -> {
+						a.bind(anyProto);
+						untagChecked(Asm.R11, Asm.RCX, 4, dl);
+						a.jmp(chk);
+					});
+					a.bind(chk);
+				} else {
+					getGprIn(ins.b, Asm.RCX); // ctor
+					untagChecked(Asm.R11, Asm.RCX, 6, dl); // !isFn(ctor) -> deopt (TypeError!)
+					a.load(8, Asm.RCX, new M(Asm.R11, Val.FN_CTOR_PROTO));
+					untagChecked(Asm.R11, Asm.RCX, 4, dl); // lazy ctorProto -> deopt
+				}
+				untagChecked(Asm.R11, Asm.RAX, 4, notObj); // T_OBJ
 				a.load(8, Asm.RDX, new M(Asm.R11, Val.OBJ_PROTO));
-				a.jmp(loop);
-				a.bind(notObj);
-				var notArr = a.newLabel();
-				checkTag(Asm.RAX, 5); a.jcc(CC.NE, notArr); // T_ARR (-5)
-				untagPtr(Asm.R11, Asm.RAX);
-				a.load(8, Asm.RDX, new M(Asm.R11, Val.ARR_PROTO));
-				a.jmp(loop);
-				a.bind(notArr);
-				checkTag(Asm.RAX, 6); a.jcc(CC.E, dl); // T_FN (-6) -> deopt; all primitives -> false!
-				a.jmp(retF);
-				a.bind(loop);
+				// RDX = a prototype of lhs: walk the chain while it holds objects
+				var walk = a.newLabel();
+				a.bind(walk);
 				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.E, retT);
-				checkTag(Asm.RDX, 4); a.jcc(CC.NE, retF);
-				untagPtr(Asm.R11, Asm.RDX);
+				movI64(Asm.RAX, -Val.TAG_OBJ()); // RDX + RAX: the pointer of an object, else >= 2^48
+				a.bind(loop);
+				a.lea(8, Asm.R11, new M(Asm.RDX, 0, Asm.RAX, 1));
+				aluRipConst(Asm.CMP, Asm.R11, (1 : I64) << 48);
+				a.jcc(CC.AE, retF);
 				a.load(8, Asm.RDX, new M(Asm.R11, Val.OBJ_PROTO));
-				a.jmp(loop);
+				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.NE, loop);
 				a.bind(retT);
-				a.movRI(4, Asm.RAX, 1);
+				a.movRI(4, d, 1);
 				a.jmp(done);
 				a.bind(retF);
-				a.aluRR(Asm.XOR, 4, Asm.RAX, Asm.RAX);
+				a.aluRR(Asm.XOR, 4, d, d);
 				a.bind(done);
-				putGpr(ins.id, Asm.RAX);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(notObj);
+					var notArr = a.newLabel();
+					untagChecked(Asm.R11, Asm.RAX, 5, notArr); // T_ARR
+					a.load(8, Asm.RDX, new M(Asm.R11, Val.ARR_PROTO));
+					a.jmp(walk);
+					a.bind(notArr);
+					checkTag(Asm.RAX, 6); a.jcc(CC.E, dl); // T_FN -> deopt; all primitives -> false!
+					a.jmp(retF);
+				});
 
 			case SsaOp.RX_EXEC_FAST:
 				getGprIn(ins.a, Asm.RAX);
@@ -3421,16 +3492,25 @@ class SsaX64 {
 
 		if (targets.length > 0) {
 			var slow = a.newLabel(), done = a.newLabel();
-			getGprIn(ins.b, Asm.RAX);
-			checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
-			untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-			a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+			// A constant callee: its code (protoId) is known here and never changes
+			var calleeConst = constFnOf(ins.b);
+			var knownPid = calleeConst != (0 : I64) ? Mem.getI32(Val.asPtr(calleeConst), Val.FN_PROTO_ID) : -1;
+			if (knownPid >= 0 && targets.indexOf(knownPid) >= 0) {
+				targets = [knownPid];
+				Gc.jitPinnedVals.push(calleeConst);
+				movPtr(Asm.RCX, Val.asPtr(calleeConst)); // RCX = Fn*
+			} else {
+				knownPid = -1;
+				getGprIn(ins.b, Asm.RAX);
+				untagChecked(Asm.RCX, Asm.RAX, 6, slow); // RCX = Fn*
+				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+			}
 
 			for (ti in 0...targets.length) {
 				var pid = targets[ti];
 				var cp = Ir.protos[pid];
 				var nextL = ti + 1 < targets.length ? a.newLabel() : slow;
-				a.aluRI(Asm.CMP, 4, Asm.RDX, pid); a.jcc(CC.NE, nextL);
+				if (knownPid < 0) { a.aluRI(Asm.CMP, 4, Asm.RDX, pid); a.jcc(CC.NE, nextL); }
 				a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_META));
 				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
 				a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, slow);
@@ -3457,14 +3537,14 @@ class SsaX64 {
 					movI64(Asm.RAX, Val.ofInt(nargs));
 					a.store(8, new M(Asm.RSP, extraShadow + cp.vaLenReg * 8), Asm.RAX);
 				}
-				a.movRR(8, Asm.RDX, Asm.RCX); // RDX = Fn*
 				if (win) {
+					a.movRR(8, Asm.RDX, Asm.RCX); // RDX = Fn*
 					a.lea(8, Asm.RCX, new M(Asm.RSP, extraShadow));
 					a.load(8, Asm.R8, new M(Asm.RBP, slotGlob()));
 					a.load(8, Asm.R9, new M(Asm.RBP, slotHelp()));
 				} else {
 					a.lea(8, Asm.RDI, new M(Asm.RSP, extraShadow));
-					a.movRR(8, Asm.RSI, Asm.RDX);
+					a.movRR(8, Asm.RSI, Asm.RCX); // RSI = Fn*
 					a.load(8, Asm.RDX, new M(Asm.RBP, slotGlob()));
 					a.load(8, Asm.RCX, new M(Asm.RBP, slotHelp()));
 				}

@@ -8,6 +8,7 @@ import helder.js.jit.SsaOpt;
 import helder.js.jit.SsaSra;
 import hxmc.I64;
 import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
 
 // Tier-2 SSA CFG-Aware Inlining Pass (Slice 3):
 //   - Inlines hot monomorphic JS callees & constructors (including branches, diamonds, multiple returns, and small loops!)
@@ -432,6 +433,13 @@ class SsaInline {
 			var alloc = fn.addInst(b, SsaOp.ALLOC_CTOR_OBJ, SsaRep.VAL);
 			alloc.a = ins.b; // newTarget
 			alloc.deoptId = ins.callPreDeopt;
+			// The prototype new.target had at this site, a hint the backends check (see SsaOp.ctorRootShape)
+			if (fwdGuardPid >= 0) alloc.imm64 = fwdCtorProto;
+			else {
+				var ip = ins.icProto != null ? ins.icProto : fn.p;
+				var cf = ip.callIcs.isNull() ? Ptr.nil() : Mem.getPtr(ip.callIcs.add(ins.imm * Val.CIC_SIZE), Val.CIC_FN);
+				if (!cf.isNull() && Mem.getI32(cf, Val.FN_PROTO_ID) == cp.id) alloc.imm64 = Mem.getI64(cf, Val.FN_CTOR_PROTO);
+			}
 			selfVal = alloc.id;
 			ctorThisVal = alloc.id;
 		} else {
