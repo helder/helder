@@ -2553,7 +2553,7 @@ class SsaA64 {
 				var hint = known ? knownCtorProto : SsaOp.ctorProtoHint(fn, ins);
 				var rsh = SsaOp.ctorRootShape(hint);
 				if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
-				var sz = rsh.isNull() ? 0 : Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+				var sz = rsh.isNull() ? 0 : Heap.ctorAllocSize(rsh);
 				if (!rsh.isNull() && sz < 4096) {
 					// The prototype seen when compiling, and its root shape: when both still hold, size, shape id and
 					// shape are constants. Checked here, so nothing is assumed of the code before. x2 stays ctorProto.

@@ -1676,6 +1676,7 @@ class Gc {
 		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0 || Heap.smallSpans.length > 0) {
 			Heap.installBestSpan(4096);
 		}
+		Heap.settleSlack(Ptr.nil());
 		Heap.youngShapeStart = Heap.allShapes.length;
 		youngProtoStart = Ir.protos.length;
 		Heap.dirtyIcVals.resize(0);

@@ -2780,7 +2780,7 @@ class SsaX64 {
 				if (!rsh.isNull()) {
 					// The prototype seen when compiling, and its root shape: when both still hold, size, shape id and
 					// shape are constants. Checked here, so nothing is assumed of the code before. RDX stays ctorProto.
-					var sz = Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+					var sz = Heap.ctorAllocSize(rsh);
 					if (!known) {
 						aluRipConst(Asm.CMP, Asm.RDX, hint);
 						a.jcc(CC.NE, generic);
