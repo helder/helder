@@ -118,6 +118,25 @@ class SsaLower {
 			case SsaOp.F64_TO_I32_TRUNC: f64ToI32Trunc(g, ins);
 			case SsaOp.F64_TO_I32_EXACT: f64ToI32Exact(g, ins);
 			case SsaOp.TO_I32_TRUNC: toI32Trunc(g, ins);
+			case SsaOp.CONST_VAL: constVal(g, ins);
+			case SsaOp.UNBOX_I32: unboxI32(g, ins);
+			case SsaOp.UNBOX_F64: unboxF64(g, ins);
+			case SsaOp.BOX_I32: boxI32(g, ins);
+			case SsaOp.BOX_F64: boxF64(g, ins);
+			case SsaOp.BOX_BOOL: boxBool(g, ins);
+			case SsaOp.CMP_VAL_EQ if (g.identityConstOf(ins.a) || g.identityConstOf(ins.b)): cmpValEqConst(g, ins);
+			case SsaOp.IS_NULLISH: isNullish(g, ins);
+			case SsaOp.IS_UNDEF | SsaOp.IS_NULL: isUndefOrNull(g, ins);
+			case SsaOp.LNOT_BOOL: lnotBool(g, ins);
+			case SsaOp.BIN_VAL_HELPER: binValHelper(g, ins);
+			case SsaOp.UNARY_VAL_HELPER: unaryValHelper(g, ins);
+			case SsaOp.INSTANCEOF_FAST: instanceofFast(g, ins);
+			case SsaOp.SELECT: select(g, ins);
+			case SsaOp.USHR_VAL: ushrVal(g, ins);
+			case SsaOp.TRUTHY: truthy(g, ins);
+			case SsaOp.CMP_VAL_EQ: cmpValEq(g, ins);
+			case SsaOp.REL_CMP_H: relCmpH(g, ins);
+			case SsaOp.LOOSE_EQ_H: looseEqH(g, ins);
 			default: return false;
 		}
 		return true;
@@ -643,5 +662,290 @@ class SsaLower {
 		var s = g.useRegFor(ins.a, d);
 		g.truncValueToInt32(d, s, g.deoptLabel(ins));
 		g.putGpr(ins.id, d);
+	}
+
+	// A boxed value not rematerialized at its uses, in its register or slot
+	static inline function constVal(g:SsaGen, ins:SsaInst) {
+		if (g.fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
+		var d = g.defReg(ins.id);
+		g.movePtrImm(d, ins.imm64);
+		g.putGpr(ins.id, d);
+	}
+
+	// The int32 in a, deopting on anything else (an integral double converts, not -0); imm2 == 1: a is
+	// known to hold an int (SsaOpt: Heap.fieldTypes)
+	static inline function unboxI32(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var s = g.useRegFor(ins.a, d);
+		g.unboxInt32(d, s, ins.imm2 == 1 ? -1 : g.deoptLabel(ins), ins.id);
+		g.putGpr(ins.id, d);
+	}
+
+	// The number in a as a double, deopting on anything else
+	static inline function unboxF64(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var fd = g.defFpr(ins.id);
+		g.unboxDouble(fd, s, g.deoptLabel(ins));
+		g.putFpr(ins.id, fd);
+	}
+
+	static inline function boxI32(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.boxInt32(d, g.useRegFor(ins.a, d), ins.a);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function boxF64(g:SsaGen, ins:SsaInst) {
+		var fs = g.useFpr(ins.a, SsaGen.scratchF0);
+		var d = g.defReg(ins.id);
+		g.boxDouble(d, fs);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function boxBool(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.boxBool(d, g.useReg(ins.a, SsaGen.scratchOp1));
+		g.putGpr(ins.id, d);
+	}
+
+	// a === b (imm 1) or !== (imm 0) where one of them is a constant compared by identity
+	// (identityConstOf: undefined, null, a boolean, a symbol, an object): one 64-bit compare
+	static inline function cmpValEqConst(g:SsaGen, ins:SsaInst) {
+		var kb = g.identityConstOf(ins.b);
+		var d = g.defBool(ins.id);
+		var r = g.useReg(kb ? ins.a : ins.b, SsaGen.scratchOp0);
+		g.cmpPtrImmSet(ins.imm != 0 ? EQ : NE, d, r, g.fn.insts[kb ? ins.b : ins.a].imm64);
+		g.putGpr(ins.id, d);
+	}
+
+	// a == null (undefined or null)
+	static inline function isNullish(g:SsaGen, ins:SsaInst) {
+		var d = g.defBool(ins.id);
+		g.nullishSet(true, d, g.useReg(ins.a, SsaGen.scratchOp0));
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function isUndefOrNull(g:SsaGen, ins:SsaInst) {
+		var d = g.defBool(ins.id);
+		var r = g.useReg(ins.a, SsaGen.scratchOp0);
+		g.cmpPtrImmSet(EQ, d, r, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function lnotBool(g:SsaGen, ins:SsaInst) {
+		var d = g.defBool(ins.id);
+		g.test32Set(EQ, d, g.useReg(ins.a, SsaGen.scratchOp0));
+		g.putGpr(ins.id, d);
+	}
+
+	// Helper imm of a and b (+, -, ... on any values): may run JS, so may throw
+	static inline function binValHelper(g:SsaGen, ins:SsaInst) {
+		var x = SsaGen.scratchOp0, y = SsaGen.scratchOp1;
+		g.useRegIn(ins.a, x);
+		g.useRegIn(ins.b, y);
+		g.callHelperArgs(ins.imm, [Reg(x), Reg(y)]);
+		g.checkExc();
+		g.putGpr(ins.id, SsaGen.helperRet);
+	}
+
+	// Helper imm of a (typeof, ToString, ...): may run JS, so may throw
+	static inline function unaryValHelper(g:SsaGen, ins:SsaInst) {
+		g.useRegIn(ins.a, g.argReg(0));
+		g.callHelper(ins.imm);
+		g.checkExc();
+		g.putGpr(ins.id, SsaGen.helperRet);
+	}
+
+	// a instanceof b as 1 or 0: the prototype walk of SsaGen.emitInstanceof (a fused BRANCH_BOOL walks
+	// to its targets instead)
+	static inline function instanceofFast(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var retF = g.newLabel(), retT = g.newLabel(), done = g.newLabel();
+		g.emitInstanceof(ins, retT, retF);
+		g.bind(retT);
+		g.move32Imm(d, 1);
+		g.jump(done);
+		g.bind(retF);
+		g.move32Imm(d, 0);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+	}
+
+	// a ? b : c. d is no operand's register (SELECT is never coalesced, see SsaRegAlloc.coalesceSrc).
+	// Selects in a row on one condition test it once, when building their operands keeps the flags.
+	static inline function select(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var rf = g.useReg(ins.c, SsaGen.scratchOp1);
+		var rt = g.useRegFor(ins.b, d);
+		if (g.lastSelectCondId != ins.a || !g.useKeepsFlags(ins.b) || !g.useKeepsFlags(ins.c)) {
+			g.test32(g.useReg(ins.a, SsaGen.scratchOp2));
+			g.lastSelectCondId = ins.a;
+		}
+		g.select(NE, ins.rep != SsaRep.I32 && ins.rep != SsaRep.BOOL, d, rt, rf);
+		g.putGpr(ins.id, d);
+	}
+
+	// a >>> b boxed: an int below 2^31, else a double
+	static inline function ushrVal(g:SsaGen, ins:SsaInst) {
+		var u = SsaGen.scratchOp0;
+		g.int32Op(SHR, u, g.useReg(ins.a, u), ins.b);
+		var big = g.newLabel(), done = g.newLabel();
+		g.branchNeg32(u, big);
+		var d = g.defReg(ins.id);
+		g.boxInt32(d, u, -1);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		g.outOfLine(() -> {
+			g.bind(big);
+			g.convertUint32ToF64(SsaGen.scratchF0, u);
+			g.boxDouble(d, SsaGen.scratchF0);
+			g.jump(done);
+		});
+	}
+
+	// ToBoolean(a) as 1 or 0: an int or double not 0 (nor NaN), true, a symbol, a string not empty, any
+	// object
+	static inline function truthy(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		var notInt = g.newLabel(), notDbl = g.newLabel(), notSpec = g.newLabel();
+		var ret0 = g.newLabel(), ret1 = g.newLabel(), done = g.newLabel();
+		g.branchInt(false, s, notInt);
+		g.branchTest32R(EQ, s, ret0);
+		g.jump(ret1);
+		g.bind(notInt);
+		g.branchDouble(false, s, notDbl);
+		g.branchFalsyDouble(s, ret0);
+		g.jump(ret1);
+		g.bind(notDbl);
+		var t = SsaGen.scratchVal;
+		g.loadTag(t, s);
+		g.branchTagIn(NE, t, 2, notSpec);
+		// true and the symbols are above false, null and undefined
+		g.branchPtrImm(HS, s, Val.TRUE(), ret1);
+		g.jump(ret0);
+		g.bind(notSpec);
+		g.branchTagIn(NE, t, 3, ret1); // a function, an array, an object
+		var p = SsaGen.scratchPtr;
+		g.untagKnown(p, s, 3);
+		g.load32(p, p, Val.STR_LEN);
+		g.branchTest32R(EQ, p, ret0);
+		g.bind(ret1);
+		g.move32Imm(d, 1);
+		g.jump(done);
+		g.bind(ret0);
+		g.move32Imm(d, 0);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+	}
+
+	// a === b (imm 1) or !== (imm 0), deopting on nothing: identical values inline, two strings by
+	// SsaGen.emitStrPairEq, else (a double, a string that needs comparing) by H_STRICT_EQ
+	static inline function cmpValEq(g:SsaGen, ins:SsaInst) {
+		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		var d = g.defBool(ins.id);
+		var isEq = ins.imm != 0;
+		var slow = g.newLabel(), strs = g.newLabel(), done = g.newLabel();
+		g.branchDouble(true, x, slow);
+		g.branchDouble(true, y, slow);
+		g.cmpPtrSet(isEq ? EQ : NE, d, x, y);
+		g.branchFlags(EQ, done);
+		g.branchTag(NE, x, 3, done);
+		g.branchTag(EQ, y, 3, strs);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		g.outOfLine(() -> {
+			g.bind(strs);
+			var eqL = g.newLabel(), neL = g.newLabel();
+			g.emitStrPairEq(x, y, eqL, neL, slow);
+			g.bind(eqL);
+			g.move32Imm(d, isEq ? 1 : 0);
+			g.jump(done);
+			g.bind(neL);
+			g.move32Imm(d, isEq ? 0 : 1);
+			g.jump(done);
+			g.bind(slow);
+			g.callHelperSaving(JitA64.H_STRICT_EQ, [Reg(x), Reg(y)], -1, true);
+			if (isEq) g.zext32(d, SsaGen.scratchRet) else g.test32Set(EQ, d, SsaGen.scratchRet);
+			g.jump(done);
+		});
+	}
+
+	// a < b, <=, >, >= (imm: SsaCmp) as 1 or 0: two ints inline, else H_REL_CMP (may run JS; -1: it threw)
+	static inline function relCmpH(g:SsaGen, ins:SsaInst) {
+		var x = SsaGen.scratchOp0, y = SsaGen.scratchOp1;
+		g.useRegIn(ins.a, x);
+		g.useRegIn(ins.b, y);
+		var d = g.defReg(ins.id);
+		var slow = g.newLabel(), done = g.newLabel();
+		g.branchInt(false, x, slow);
+		g.branchInt(false, y, slow);
+		g.cmp32RSet(intCond(ins.imm), d, x, y);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var cmp = ins.imm;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperArgs(JitA64.H_REL_CMP, [Reg(x), Reg(y), I32(cmp)]);
+			g.branchNeg32(SsaGen.helperRet, g.excTarget());
+			if (d != SsaGen.helperRet) g.zext32(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// a == b (imm 1) or != (imm 0) once the int speculation deopted: two objects, two ints, two numbers,
+	// null or undefined on a side inline, else H_LOOSE_EQ (may run JS; -1: it threw)
+	static inline function looseEqH(g:SsaGen, ins:SsaInst) {
+		var x = SsaGen.scratchOp0, y = SsaGen.scratchOp1;
+		g.useRegIn(ins.a, x);
+		g.useRegIn(ins.b, y);
+		var d = g.defReg(ins.id);
+		var eq:Cond = ins.imm == 1 ? EQ : NE;
+		var notBothInt = g.newLabel(), notBothNum = g.newLabel(), notANull = g.newLabel();
+		var slow = g.newLabel(), done = g.newLabel();
+		var aInt = g.isBoxedInt(ins.a), bInt = g.isBoxedInt(ins.b);
+		// two objects (functions, arrays, objects) first: by identity. (A side known to hold an int is
+		// no object; when neither does, this is the only place two objects can meet.)
+		if (!aInt && !bInt) {
+			var notObjPair = g.newLabel();
+			g.branchObject(false, x, notObjPair);
+			g.branchObject(false, y, notObjPair);
+			g.cmpPtrSet(eq, d, x, y);
+			g.jump(done);
+			g.bind(notObjPair);
+		}
+		// two ints (a side known to hold one is not tested)
+		if (!aInt) g.branchInt(false, x, notBothInt);
+		if (!bInt) g.branchInt(false, y, notBothInt);
+		g.cmp32RSet(eq, d, x, y);
+		g.jump(done);
+		g.bind(notBothInt);
+		// two numbers: as doubles (NaN equals nothing)
+		g.unboxDouble(SsaGen.scratchF0, x, notBothNum);
+		g.unboxDouble(SsaGen.scratchF1, y, notBothNum);
+		g.cmpF64Set(eq, d, SsaGen.scratchF0, SsaGen.scratchF1);
+		g.jump(done);
+		g.bind(notBothNum);
+		// null or undefined on a side: equal if both are
+		g.branchNullish(false, x, notANull);
+		g.nullishSet(ins.imm == 1, d, y);
+		g.jump(done);
+		g.bind(notANull);
+		g.branchNullish(false, y, slow);
+		g.move32Imm(d, ins.imm == 1 ? 0 : 1);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var isEq = ins.imm == 1;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperArgs(JitA64.H_LOOSE_EQ, [Reg(x), Reg(y)]);
+			g.branchNeg32(SsaGen.helperRet, g.excTarget());
+			if (isEq) {
+				if (d != SsaGen.helperRet) g.zext32(d, SsaGen.helperRet);
+			} else {
+				g.test32Set(EQ, d, SsaGen.helperRet);
+			}
+			g.jump(done);
+		});
 	}
 }
