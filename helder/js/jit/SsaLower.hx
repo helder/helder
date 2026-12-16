@@ -1,5 +1,6 @@
 package helder.js.jit;
 
+import helder.js.Gc;
 import helder.js.Val;
 import helder.js.jit.SsaIr;
 
@@ -39,6 +40,15 @@ class SsaLower {
 			case SsaOp.GUARD_OBJ_SHAPES: guardObjShapes(g, ins);
 			case SsaOp.GUARD_ARR: guardArr(g, ins);
 			case SsaOp.GUARD_FN_PID: guardFnPid(g, ins);
+			case SsaOp.GUARD_FN_PLAIN: guardFnPlain(g, ins);
+			case SsaOp.GUARD_FN_PROPS_SHAPE: guardFnPropsShape(g, ins);
+			case SsaOp.LOAD_FN_PROTO: loadFnProto(g, ins);
+			case SsaOp.GUARD_CTOR_PROTO: guardCtorProto(g, ins);
+			case SsaOp.GUARD_CTOR_SHAPE: guardCtorShape(g, ins);
+			case SsaOp.GUARD_PROTO_OBJ: guardProtoObj(g, ins);
+			case SsaOp.GUARD_ARR_PLAIN: guardArrPlain(g, ins);
+			case SsaOp.GUARD_STR: g.branchTag(NE, g.useReg(ins.a, SsaGen.scratchUse), 3, g.deoptLabel(ins));
+			case SsaOp.GUARD_EPOCH: guardEpoch(g, ins);
 			default: return false;
 		}
 		return true;
@@ -58,7 +68,8 @@ class SsaLower {
 		g.putGpr(ins.id, d);
 	}
 
-	// The object in a, untagged, if its shape is one of sids
+	// The object in a, untagged, if its shape is one of sids. Leaves the shape id in scratchVal, where
+	// a BRANCH_OBJ_SHAPE right after reads it (emitTerm's shapeInScratch).
 	static inline function guardObjShapes(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
 		var s = g.useReg(ins.a, d);
@@ -104,5 +115,101 @@ class SsaLower {
 		var fn = SsaGen.scratchPtr;
 		g.untagChecked(fn, s, 6, deopt);
 		g.branch32(NE, fn, Val.FN_PROTO_ID, ins.imm, deopt);
+	}
+
+	// a is a function with no own properties (imm == 0) or with own properties of shape imm, and a null
+	// prototype slot (FN_PROTO: no prototype object made yet)
+	static inline function guardFnPlain(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchUse);
+		var deopt = g.deoptLabel(ins);
+		var fn = SsaGen.scratchPtr, v = SsaGen.scratchVal;
+		g.untagChecked(fn, s, 6, deopt);
+		g.loadPtr(v, fn, Val.FN_PROTO);
+		g.branchPtrImm(NE, v, Val.NULL(), deopt);
+		g.loadPtr(v, fn, Val.FN_PROPS);
+		if (ins.imm == 0) {
+			g.branchTestPtr(NE, v, deopt);
+		} else {
+			g.branchTestPtr(EQ, v, deopt);
+			g.branch32(NE, v, Val.OBJ_SHAPE_ID, ins.imm, deopt);
+		}
+	}
+
+	// The own properties of the function in a, if of shape imm
+	static inline function guardFnPropsShape(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var s = g.useReg(ins.a, d);
+		var deopt = g.deoptLabel(ins);
+		g.untagChecked(d, s, 6, deopt);
+		g.loadPtr(d, d, Val.FN_PROPS);
+		g.branchTestPtr(EQ, d, deopt);
+		g.branch32(NE, d, Val.OBJ_SHAPE_ID, ins.imm, deopt);
+		g.putGpr(ins.id, d);
+	}
+
+	// The prototype object of the function in a, if it has one (not made yet, or null: deopt)
+	static inline function loadFnProto(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var s = g.useReg(ins.a, d);
+		var deopt = g.deoptLabel(ins);
+		g.untagChecked(d, s, 6, deopt);
+		g.loadPtr(d, d, Val.FN_CTOR_PROTO);
+		g.branchTestPtr(EQ, d, deopt);
+		g.branchPtrImm(EQ, d, Val.NULL(), deopt);
+		g.putGpr(ins.id, d);
+	}
+
+	// a is a function whose prototype object is imm64 (pinned: the code embeds it)
+	static inline function guardCtorProto(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchUse);
+		var deopt = g.deoptLabel(ins);
+		var fn = SsaGen.scratchPtr, proto = SsaGen.scratchVal;
+		g.untagChecked(fn, s, 6, deopt);
+		g.loadPtr(proto, fn, Val.FN_CTOR_PROTO);
+		Gc.jitPinnedVals.push(ins.imm64);
+		g.branchPtrConst(NE, proto, ins.imm64, deopt);
+	}
+
+	// a is a function whose prototype object has no own shape (sid 0) and a root shape of id imm
+	static inline function guardCtorShape(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchUse);
+		var deopt = g.deoptLabel(ins);
+		var p = SsaGen.scratchPtr, v = SsaGen.scratchVal;
+		g.untagChecked(p, s, 6, deopt);
+		g.loadPtr(v, p, Val.FN_CTOR_PROTO);
+		g.untagChecked(p, v, 4, deopt);
+		g.branchTest32(NE, p, Val.OBJ_SHAPE_ID, deopt);
+		g.loadPtr(p, p, Val.OBJ_OVERFLOW);
+		g.branchTestPtr(EQ, p, deopt);
+		g.branch32(NE, p, Val.SH_ID, ins.imm, deopt);
+	}
+
+	// a is a prototype object (OBJ_CAP's bit 30) with no own shape and a root shape of id imm
+	static inline function guardProtoObj(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchUse);
+		var deopt = g.deoptLabel(ins);
+		var p = SsaGen.scratchPtr;
+		g.untagChecked(p, s, 4, deopt);
+		g.branchTest32(NE, p, Val.OBJ_SHAPE_ID, deopt);
+		g.branchTestBit32(EQ, p, Val.OBJ_CAP, 30, deopt);
+		g.loadPtr(p, p, Val.OBJ_OVERFLOW);
+		g.branchTestPtr(EQ, p, deopt);
+		g.branch32(NE, p, Val.SH_ID, ins.imm, deopt);
+	}
+
+	// a is an array with no flags (ARR_FLAGS: holes, own properties, ...)
+	static inline function guardArrPlain(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchUse);
+		var deopt = g.deoptLabel(ins);
+		var arr = SsaGen.scratchPtr;
+		g.untagChecked(arr, s, 5, deopt);
+		g.branchTest32(NE, arr, Val.ARR_FLAGS, deopt);
+	}
+
+	// The constants epoch is still imm
+	static inline function guardEpoch(g:SsaGen, ins:SsaInst) {
+		var p = SsaGen.scratchPtr;
+		g.loadHelperSlot(p, JitA64.H_CONST_EPOCH_PTR);
+		g.branch32(NE, p, 0, ins.imm, g.deoptLabel(ins));
 	}
 }

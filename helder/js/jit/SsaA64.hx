@@ -451,7 +451,8 @@ class SsaA64 {
 	inline function untagKnown(d:Int, s:Int, negTag:Int) {
 		a.logicI(0, true, d, s, -1, 0xFFFF);
 	}
-	// d = the pointer in s, which must carry tag 0x10000 - negTag, else to fail
+	// d = the pointer in s, which must carry tag 0x10000 - negTag, else to fail (s is not x16 unless
+	// negTag is 4)
 	function untagChecked(d:Int, s:Int, negTag:Int, fail:Int) {
 		if (negTag == 4) {
 			checkUntagObj(d, s, fail);
@@ -478,12 +479,44 @@ class SsaA64 {
 		}
 		a.bcond(cc(c), l);
 	}
+	// to l if r's tag compares c with 0x10000 - negTag
+	function branchTag(c:Cond, r:Int, negTag:Int, l:Int) {
+		checkTag(r, negTag);
+		a.bcond(cc(c), l);
+	}
+	// to l if r (c: EQ) is, or (NE) is not, 0
+	inline function branchTestPtr(c:Cond, r:Int, l:Int) a.cbz(true, r, l, c == NE);
+	// to l if the 32 bits at [base + off] (c: EQ) are, or (NE) are not, 0
+	function branchTest32(c:Cond, base:Int, off:Int, l:Int) {
+		a.ldst(true, 4, false, false, 17, base, off);
+		a.cbz(false, 17, l, c == NE);
+	}
+	// to l if bit of the 32 bits at [base + off] (c: EQ) is, or (NE) is not, 0
+	function branchTestBit32(c:Cond, base:Int, off:Int, bit:Int, l:Int) {
+		a.ldst(true, 4, false, false, 17, base, off);
+		a.tbz(17, bit, l, c == NE);
+	}
+	// to l if r compares c with v, built in x1 (branchPtrConst: v a heap value's bits, from the literal pool)
+	function branchPtrImm(c:Cond, r:Int, v:I64, l:Int) {
+		movI64(1, v);
+		a.cmpR(true, r, 1);
+		a.bcond(cc(c), l);
+	}
+	function branchPtrConst(c:Cond, r:Int, v:I64, l:Int) {
+		ldrConst(1, v);
+		a.cmpR(true, r, 1);
+		a.bcond(cc(c), l);
+	}
 	inline function load32(d:Int, base:Int, off:Int) a.ldst(true, 4, false, false, d, base, off);
+	inline function loadPtr(d:Int, base:Int, off:Int) ldr64(d, base, off);
+	// d = the helper table's entry hid (H_CONST_EPOCH_PTR, ...)
+	inline function loadHelperSlot(d:Int, hid:Int) ldr64(d, R_HELP, hid * 8);
 	inline function newLabel():Int return a.newLabel();
 	inline function bind(l:Int) a.bind(l);
 	inline function jump(l:Int) a.bLabel(l);
-	// Scratch registers (IP0, IP1): a pointer an op untags, a value it loads (branch32 loads into x17,
-	// branch32RI may build its immediate in x16)
+	// Scratch registers (IP0, IP1): a pointer an op untags, a value it loads. branch32, branchTest32 and
+	// branchTestBit32 load into x17, branch32RI may build its immediate in x16, untagChecked's s is
+	// not x16, and branchPtrImm/Const use x1.
 	static inline var scratchPtr = 16;
 	static inline var scratchVal = 17;
 	// Where an operand not in a register is built
@@ -1240,34 +1273,6 @@ class SsaA64 {
 					a.bLabel(back);
 				});
 
-			case SsaOp.GUARD_CTOR_PROTO:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 6); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, s, -1, 0xFFFF); // Fn*
-				ldr64(17, 16, Val.FN_CTOR_PROTO);
-				Gc.jitPinnedVals.push(ins.imm64);
-				ldrConst(16, ins.imm64);
-				a.cmpR(true, 17, 16);
-				a.bcond(Asm.NE, deopt);
-
-			case SsaOp.GUARD_CTOR_SHAPE:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 6); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, s, -1, 0xFFFF); // ntFn*
-				ldr64(1, 16, Val.FN_CTOR_PROTO);
-				checkTag(1, 4); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, 1, -1, 0xFFFF); // protoObj*
-				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-				a.cbz(false, 17, deopt, true); // sid != 0 -> deopt
-				ldr64(16, 16, Val.OBJ_OVERFLOW); // rootShape*
-				a.cbz(true, 16, deopt);
-				a.ldst(true, 4, false, false, 17, 16, Val.SH_ID);
-				if (ins.imm >= 0 && ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-				else { movI64(16, (ins.imm : I64)); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, deopt);
-
 			case SsaOp.TO_I32_TRUNC:
 				var s = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
@@ -1306,92 +1311,6 @@ class SsaA64 {
 				a.fcmp(fx, 1);
 				a.bcond(Asm.NE, deopt);
 				#end
-				putGpr(ins.id, d);
-
-			case SsaOp.GUARD_STR:
-				var s = getGpr(ins.a, 0);
-				checkTag(s, 3); // T_STR (-3)
-				a.bcond(Asm.NE, deoptLabels[ins.deoptId]);
-
-			case SsaOp.GUARD_ARR_PLAIN:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 5); // T_ARR (-5)
-				a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, s, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.ARR_FLAGS);
-				a.cbz(false, 17, deopt, true); // cbnz -> deopt
-
-			case SsaOp.GUARD_PROTO_OBJ:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkUntagObj(16, s, deopt);
-				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-				a.cbz(false, 17, deopt, true); // sid != 0 -> deopt
-				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_CAP);
-				a.tbz(17, 30, deopt, false); // (OBJ_CAP & 0x40000000) == 0 -> deopt
-				ldr64(16, 16, Val.OBJ_OVERFLOW);
-				a.cbz(true, 16, deopt);
-				a.ldst(true, 4, false, false, 17, 16, Val.SH_ID);
-				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, deopt);
-
-			case SsaOp.GUARD_FN_PLAIN:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 6); // T_FN (-6)
-				a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, s, -1, 0xFFFF);
-				ldr64(17, 16, Val.FN_PROPS);
-				if (ins.imm == 0) {
-					a.cbz(true, 17, deopt, true); // FN_PROPS != 0 -> deopt
-				} else {
-					a.cbz(true, 17, deopt); // FN_PROPS == 0 -> deopt
-					a.ldst(true, 4, false, false, 17, 17, Val.OBJ_SHAPE_ID);
-					if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-					else { a.movI(false, 1, ins.imm, 0); a.cmpR(false, 17, 1); }
-					a.bcond(Asm.NE, deopt);
-				}
-				ldr64(17, 16, Val.FN_PROTO);
-				movI64(16, Val.NULL());
-				a.cmpR(true, 17, 16);
-				a.bcond(Asm.NE, deopt);
-
-			case SsaOp.GUARD_EPOCH:
-				var deopt = deoptLabels[ins.deoptId];
-				ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
-				a.ldst(true, 4, false, false, 17, 16, 0);
-				if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-				else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, deopt);
-
-			case SsaOp.GUARD_FN_PROPS_SHAPE:
-				var r = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(r, 6); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, r, -1, 0xFFFF);
-				ldr64(16, 16, Val.FN_PROPS);
-				a.cbz(true, 16, deopt);
-				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-				if (ins.imm >= 0 && ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-				else { a.movI(false, 1, ins.imm, 0); a.cmpR(false, 17, 1); }
-				a.bcond(Asm.NE, deopt);
-				a.movR(true, d, 16);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_FN_PROTO:
-				var r = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(r, 6); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, r, -1, 0xFFFF);
-				ldr64(16, 16, Val.FN_CTOR_PROTO);
-				a.cbz(true, 16, deopt);
-				movI64(17, Val.NULL());
-				a.cmpR(true, 16, 17); a.bcond(Asm.EQ, deopt);
-				a.movR(true, d, 16);
 				putGpr(ins.id, d);
 
 			case SsaOp.GUARD_BOUNDS:
