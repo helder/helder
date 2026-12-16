@@ -34,7 +34,25 @@ class SsaInline {
 		return c;
 	}
 
+	// The callees built in this run, by proto id (null: cannot be inlined). A callee's SSA depends only
+	// on its bytecode and feedback, which do not change during a compile, and splicing only reads it.
+	static var calleeCache:Map<Int, SsaFunc> = null;
+
+	static function calleeSsa(cp:Proto):SsaFunc {
+		if (calleeCache.exists(cp.id)) return calleeCache.get(cp.id);
+		var cfn = SsaBuilder.buildRaw(cp);
+		if (cfn != null && cfn.blocks[0].phis.length > 0) cfn = null;
+		calleeCache.set(cp.id, cfn);
+		return cfn;
+	}
+
 	public static function run(fn:SsaFunc) {
+		calleeCache = new Map();
+		runRounds(fn);
+		calleeCache = null;
+	}
+
+	static function runRounds(fn:SsaFunc) {
 		var didAny = false;
 		for (round in 0...MAX_INLINE_PASSES) {
 			var liveCount = liveInstCount(fn);
@@ -51,11 +69,15 @@ class SsaInline {
 					}
 				}
 			}
-			var workBlks = fn.rpo.copy();
-			workBlks.sort((a, b) -> {
-				var d = loopDepth[b] - loopDepth[a];
-				return d != 0 ? d : fn.blocks[a].rpoIdx - fn.blocks[b].rpoIdx;
-			});
+			// deepest loops first, in RPO order within a depth
+			var maxDepth = 0;
+			for (bid in fn.rpo) if (loopDepth[bid] > maxDepth) maxDepth = loopDepth[bid];
+			var workBlks:Array<Int> = [];
+			var d = maxDepth;
+			while (d >= 0) {
+				for (bid in fn.rpo) if (loopDepth[bid] == d) workBlks.push(bid);
+				d--;
+			}
 			for (bid in workBlks) {
 				if (liveCount >= MAX_LOOP_LEAF_SSA) break;
 				var inLoop = loopDepth[bid] > 0;
@@ -400,8 +422,8 @@ class SsaInline {
 	}
 
 	static function inlineMono(fn:SsaFunc, b:SsaBlock, idx:Int, ins:SsaInst, cp:Proto, isCtor:Bool, fwdGuardPid:Int = -1, fwdCtorProto:I64 = 0, fwdInitFn:I64 = 0):Bool {
-		var calleeFn = SsaBuilder.buildRaw(cp);
-		if (calleeFn == null || calleeFn.blocks[0].phis.length > 0) return false;
+		var calleeFn = calleeSsa(cp);
+		if (calleeFn == null) return false;
 
 		var calleeVal = isCtor ? ins.a : ins.b;
 		var post = splitBlock(fn, b, idx);
@@ -476,9 +498,7 @@ class SsaInline {
 		}
 
 		ins.dead = true;
-		var subst = [for (_ in 0...fn.insts.length) -1];
-		subst[ins.id] = finalRet;
-		SsaBuilder.replaceAll(fn, subst);
+		SsaBuilder.replaceOne(fn, ins.id, finalRet);
 		if (cp.id != fn.p.id) cp.addInlinedInto(fn.p.id);
 		if (SsaBuilder.trace) {
 			Sys.stderr().writeString('[ssa-inline] ${cp.name}#${cp.id} -> ${fn.p.name}#${fn.p.id}${isCtor ? " (ctor)" : ""}\n');
@@ -490,8 +510,8 @@ class SsaInline {
 		var n = cps.length;
 		var cfns:Array<SsaFunc> = [];
 		for (k in 0...n) {
-			var cfn = SsaBuilder.buildRaw(cps[k]);
-			if (cfn == null || cfn.blocks[0].phis.length > 0) return false;
+			var cfn = calleeSsa(cps[k]);
+			if (cfn == null) return false;
 			cfns.push(cfn);
 		}
 
@@ -675,9 +695,7 @@ class SsaInline {
 		}
 
 		ins.dead = true;
-		var subst = [for (_ in 0...fn.insts.length) -1];
-		subst[ins.id] = finalRet;
-		SsaBuilder.replaceAll(fn, subst);
+		SsaBuilder.replaceOne(fn, ins.id, finalRet);
 		for (cp in cps) cp.addInlinedInto(fn.p.id);
 		if (SsaBuilder.trace) {
 			var names = [for (cp in cps) '${cp.name}#${cp.id}'].join(" | ");
