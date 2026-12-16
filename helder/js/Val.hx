@@ -94,6 +94,15 @@ class Val {
 	public static inline function ofSym(p:Ptr):I64  return ofPtr(TAG_SPEC(), p);
 	public static inline function asPtr(v:I64):Ptr return Ptr.ofI64(v & PTR_MASK());
 
+	// A property's attributes: A_HIDDEN, not enumerable; A_PERMANENT, not configurable; A_READONLY, not
+	// writable; A_ACCESSOR, the value is a getter/setter pair. A shape's are its SH_ATTRS byte (A_HIDDEN and
+	// A_PERMANENT only); a dictionary's are a byte per entry in DICT_ATTRS (made when the first is set), and
+	// an object with any has its header bit 0 set (the JIT's inline dictionary probes skip such objects).
+	public static inline var A_HIDDEN = 1;
+	public static inline var A_PERMANENT = 2;
+	public static inline var A_READONLY = 4;
+	public static inline var A_ACCESSOR = 8;
+
 	// ---- Struct Byte Offsets (shared with JitA64) ----
 
 	// HeapCtl (16 bytes): [0]=bump, [8]=limit
@@ -141,7 +150,8 @@ class Val {
 	public static inline var SH_TDST      = 32;
 	public static inline var SH_TMAP      = 40;
 	public static inline var SH_ENUM      = 48;
-	public static inline var SH_INLINE_N  = 56;
+	public static inline var SH_INLINE_N  = 56; // (a byte: 2, 4 or 8)
+	public static inline var SH_ATTRS     = 57; // (a byte: the attributes of the property the shape adds)
 	public static inline var SH_ALLOC_SZ  = 60;
 	public static inline var SH_SIZE      = 64;
 
@@ -218,9 +228,10 @@ class Val {
 	public static inline var EIC_BIT_STR     = 1 << 16; // string charAt seen
 	public static inline var EIC_BIT_OBJ_INT = 1 << 17; // dense integer-indexed Obj seen
 
-	// Dict (40 bytes):
+	// Dict (48 bytes):
 	// [0]=count(i32), [4]=mask(i32), [8]=used(i32), [12]=orderCount(i32),
-	// [16]=entries(Ptr, 16B each: key:Ptr, val:Val), [24]=order(Ptr, Ptr[orderCap]), [32]=orderCap(i32)
+	// [16]=entries(Ptr, 16B each: key:Ptr, val:Val), [24]=order(Ptr, Ptr[orderCap]), [32]=orderCap(i32),
+	// [36]=flags(i32: the object's DF_* integrity), [40]=attrs(Ptr: a byte per entry, A_*; null while none)
 	public static inline var DICT_COUNT   = 0;
 	public static inline var DICT_MASK    = 4;
 	public static inline var DICT_USED    = 8;
@@ -228,7 +239,13 @@ class Val {
 	public static inline var DICT_ENTRIES = 16;
 	public static inline var DICT_ORDER   = 24;
 	public static inline var DICT_OCAP    = 32;
-	public static inline var DICT_SIZE    = 40;
+	public static inline var DICT_FLAGS   = 36;
+	public static inline var DICT_ATTRS   = 40;
+	public static inline var DICT_SIZE    = 48;
+	// (DICT_FLAGS: not extensible; and what Object.isSealed/isFrozen answer quickly)
+	public static inline var DF_NOT_EXTENSIBLE = 1;
+	public static inline var DF_SEALED = 2;
+	public static inline var DF_FROZEN = 4;
 
 	// Fn (64 bytes):
 	// [0]=protoId(i32, >=0 JS proto, <0 builtin -(id+1)), [4]=arity(i32),
@@ -604,7 +621,7 @@ class Heap {
 	// The owner of the field at (encoded) slot `slot` of shape `sh`, or 0
 	public static function fieldOwner(sh:Ptr, slot:Int):Int {
 		if (sh.isNull() || slot < 0) return 0;
-		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 		var idx = slot < Val.OBJ_INLINE_N ? slot : slot - Val.OBJ_INLINE_N + inlN;
 		var cur = sh;
 		while (!cur.isNull() && Mem.getI32(cur, Val.SH_COUNT) > idx + 1) cur = Mem.getPtr(cur, Val.SH_PARENT);
@@ -1698,7 +1715,7 @@ class Heap {
 		var cur = sh;
 		while (!cur.isNull()) {
 			var k = Mem.getPtr(cur, Val.SH_KEY);
-			if (k == key) return Val.encodeSlot(Mem.getI32(cur, Val.SH_COUNT) - 1, Mem.getI32(cur, Val.SH_INLINE_N));
+			if (k == key) return Val.encodeSlot(Mem.getI32(cur, Val.SH_COUNT) - 1, Mem.getU8(cur, Val.SH_INLINE_N));
 			cur = Mem.getPtr(cur, Val.SH_PARENT);
 		}
 		return -1;
@@ -1733,7 +1750,7 @@ class Heap {
 		Mem.setI32(nsh, Val.SH_COUNT, Mem.getI32(sh, Val.SH_COUNT) + 1);
 		Mem.setPtr(nsh, Val.SH_PARENT, sh);
 		Mem.setPtr(nsh, Val.SH_KEY, key);
-		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 		Mem.setI32(nsh, Val.SH_INLINE_N, inlN);
 		Mem.setI32(nsh, Val.SH_ALLOC_SZ, Val.objAllocSize(inlN));
 		allShapes.push(nsh);
@@ -1772,6 +1789,67 @@ class Heap {
 		return nsh;
 	}
 
+
+	// the shape after sh with key added with attributes (A_HIDDEN, A_PERMANENT): a transition of its own, its key
+	// the key with the attributes above its 48 bits (a transition's key is compared, never followed)
+	public static function shapeAddAttrs(sh:Ptr, key:Ptr, attrs:Int):Ptr {
+		var wk = Ptr.ofI64(key.toI64() | ((attrs : I64) << 48));
+		var tk = Mem.getPtr(sh, Val.SH_TKEY);
+		if (tk == wk) return Mem.getPtr(sh, Val.SH_TDST);
+		var tm = Mem.getPtr(sh, Val.SH_TMAP);
+		if (!tm.isNull()) {
+			var cnt = Mem.getI32(tm, 0);
+			for (i in 0...cnt) {
+				if (Mem.getPtr(tm, 8 + i * 16) == wk) return Mem.getPtr(tm, 16 + i * 16);
+			}
+		}
+		noteShapeLeft(Mem.getI32(sh, Val.SH_ID)); // the first transition from sh
+		noteNewKey(key);
+		var nsh = permAllocZero(Val.SH_SIZE);
+		Mem.setI32(nsh, Val.SH_ID, nextShapeId++);
+		Mem.setI32(nsh, Val.SH_COUNT, Mem.getI32(sh, Val.SH_COUNT) + 1);
+		Mem.setPtr(nsh, Val.SH_PARENT, sh);
+		Mem.setPtr(nsh, Val.SH_KEY, key);
+		var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
+		Mem.setI32(nsh, Val.SH_INLINE_N, inlN);
+		Mem.setI8(nsh, Val.SH_ATTRS, attrs);
+		Mem.setI32(nsh, Val.SH_ALLOC_SZ, Val.objAllocSize(inlN));
+		allShapes.push(nsh);
+		var nid = Mem.getI32(nsh, Val.SH_ID);
+		while (fieldTypes.length < nid) fieldTypes.push(FT_GENERIC);
+		fieldTypes.push(FT_NONE); // fieldTypes[nid]: the field nsh adds, no value yet
+		if (tk.isNull()) {
+			Mem.setPtr(sh, Val.SH_TKEY, wk);
+			Mem.setPtr(sh, Val.SH_TDST, nsh);
+		} else {
+			if (tm.isNull()) {
+				tm = rawAlloc(8 + 4 * 16);
+				Mem.setI32(tm, 0, 0);
+				Mem.setI32(tm, 4, 4);
+				Mem.setPtr(sh, Val.SH_TMAP, tm);
+			}
+			var cnt = Mem.getI32(tm, 0);
+			var cap = Mem.getI32(tm, 4);
+			if (cnt >= cap) {
+				var ncap = cap * 2;
+				var ntm = rawAlloc(8 + ncap * 16);
+				Mem.setI32(ntm, 0, cnt);
+				Mem.setI32(ntm, 4, ncap);
+				for (i in 0...cnt) {
+					Mem.setPtr(ntm, 8 + i * 16, Mem.getPtr(tm, 8 + i * 16));
+					Mem.setPtr(ntm, 16 + i * 16, Mem.getPtr(tm, 16 + i * 16));
+				}
+				rawFree(tm);
+				tm = ntm;
+				Mem.setPtr(sh, Val.SH_TMAP, tm);
+			}
+			Mem.setPtr(tm, 8 + cnt * 16, wk);
+			Mem.setPtr(tm, 16 + cnt * 16, nsh);
+			Mem.setI32(tm, 0, cnt + 1);
+		}
+		return nsh;
+	}
+
 	// ---- Flat Open-Addressed Dict ----
 
 	public static function newDict(initCap:Int):Ptr {
@@ -1795,6 +1873,8 @@ class Heap {
 		var newMask = newCap - 1;
 		var oldE = Mem.getPtr(d, Val.DICT_ENTRIES);
 		var newE = rawCalloc(newCap * 16);
+		var oldA = Mem.getPtr(d, Val.DICT_ATTRS);
+		var newA = oldA.isNull() ? Ptr.nil() : rawCalloc(newCap);
 		var live = 0;
 		for (i in 0...oldCap) {
 			var k = Mem.getPtr(oldE, i * 16);
@@ -1804,10 +1884,15 @@ class Heap {
 				while (!Mem.getPtr(newE, idx * 16).isNull()) idx = (idx + 1) & newMask;
 				Mem.setPtr(newE, idx * 16, k);
 				Mem.setI64(newE, idx * 16 + 8, v);
+				if (!oldA.isNull()) Mem.setI8(newA, idx, Mem.getU8(oldA, i));
 				live++;
 			}
 		}
 		rawFree(oldE);
+		if (!oldA.isNull()) {
+			rawFree(oldA);
+			Mem.setPtr(d, Val.DICT_ATTRS, newA);
+		}
 		Mem.setPtr(d, Val.DICT_ENTRIES, newE);
 		Mem.setI32(d, Val.DICT_MASK, newMask);
 		Mem.setI32(d, Val.DICT_COUNT, live);
@@ -1847,6 +1932,8 @@ class Heap {
 				var slot = firstTomb >= 0 ? firstTomb : idx;
 				Mem.setPtr(entries, slot * 16, key);
 				Mem.setI64(entries, slot * 16 + 8, val);
+				var at = Mem.getPtr(d, Val.DICT_ATTRS);
+				if (!at.isNull()) Mem.setI8(at, slot, 0);
 				Mem.setI32(d, Val.DICT_COUNT, Mem.getI32(d, Val.DICT_COUNT) + 1);
 				if (firstTomb < 0) Mem.setI32(d, Val.DICT_USED, Mem.getI32(d, Val.DICT_USED) + 1);
 				// Append to insertion order list
@@ -1891,6 +1978,41 @@ class Heap {
 			}
 			idx = (idx + 1) & mask;
 		}
+	}
+
+	// the entry index of a key, -1 where it has none
+	public static function dictFind(d:Ptr, key:Ptr):Int {
+		var mask = Mem.getI32(d, Val.DICT_MASK);
+		var entries = Mem.getPtr(d, Val.DICT_ENTRIES);
+		var h = strHash(key);
+		var idx = h & mask;
+		while (true) {
+			var k = Mem.getPtr(entries, idx * 16);
+			if (k.isNull()) return -1;
+			if (k == key || (k.toI64() != (1 : I64) && Mem.getI32(k, Val.STR_HASH) == h && strEq(k, key))) return idx;
+			idx = (idx + 1) & mask;
+		}
+	}
+
+	// a key's attributes (Val.A_*), 0 where it has none or is not there
+	public static function dictAttrs(d:Ptr, key:Ptr):Int {
+		var at = Mem.getPtr(d, Val.DICT_ATTRS);
+		if (at.isNull()) return 0;
+		var i = dictFind(d, key);
+		return i < 0 ? 0 : Mem.getU8(at, i);
+	}
+
+	// set a present key's attributes (its byte array made on the first)
+	public static function dictSetAttrs(d:Ptr, key:Ptr, attrs:Int) {
+		var i = dictFind(d, key);
+		if (i < 0) return;
+		var at = Mem.getPtr(d, Val.DICT_ATTRS);
+		if (at.isNull()) {
+			if (attrs == 0) return;
+			at = rawCalloc(Mem.getI32(d, Val.DICT_MASK) + 1);
+			Mem.setPtr(d, Val.DICT_ATTRS, at);
+		}
+		Mem.setI8(at, i, attrs);
 	}
 
 	// ---- Objects ----
@@ -2022,7 +2144,7 @@ class Heap {
 		} else {
 			sh = newRootShape(4);
 		}
-		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 		var o = allocGc(Val.objPayloadSize(inlN), Val.GC_OBJ);
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(sh, Val.SH_ID));
 		Mem.setI32(o, Val.OBJ_CAP, 0);
@@ -2044,7 +2166,7 @@ class Heap {
 	}
 
 	public static inline function newObjWithShape(proto:I64, sh:Ptr, sid:Int):Ptr {
-		var inlN = !sh.isNull() ? Mem.getI32(sh, Val.SH_INLINE_N) : 4;
+		var inlN = !sh.isNull() ? Mem.getU8(sh, Val.SH_INLINE_N) : 4;
 		var o = allocGc(Val.objPayloadSize(inlN), Val.GC_OBJ);
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, sid);
 		Mem.setI32(o, Val.OBJ_CAP, 0);
@@ -2069,7 +2191,7 @@ class Heap {
 	}
 
 	public static function objEnsureCap(o:Ptr, count:Int) {
-		var inlN = Mem.getI32(Mem.getPtr(o, Val.OBJ_SHAPE), Val.SH_INLINE_N);
+		var inlN = Mem.getU8(Mem.getPtr(o, Val.OBJ_SHAPE), Val.SH_INLINE_N);
 		if (count <= inlN) return;
 		var need = count - inlN;
 		var cap = Mem.getI32(o, Val.OBJ_CAP);
@@ -2095,14 +2217,23 @@ class Heap {
 		noteShapeLeft(leftSid);
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
 		var cnt = Mem.getI32(sh, Val.SH_COUNT);
-		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 		var d = newDict(cnt * 2 + 8);
 		// Collect keys in creation order
 		var keys:Array<Ptr> = [];
+		var attrs:Array<Int> = null;
 		var cur = sh;
 		while (!cur.isNull()) {
 			var k = Mem.getPtr(cur, Val.SH_KEY);
-			if (!k.isNull()) keys.push(k);
+			if (!k.isNull()) {
+				keys.push(k);
+				var a = Mem.getU8(cur, Val.SH_ATTRS);
+				if (a != 0) {
+					if (attrs == null) attrs = [];
+					attrs.push(keys.length - 1);
+					attrs.push(a);
+				}
+			}
 			cur = Mem.getPtr(cur, Val.SH_PARENT);
 		}
 		var i = keys.length - 1;
@@ -2125,6 +2256,15 @@ class Heap {
 		}
 		var ov = Mem.getPtr(o, Val.OBJ_OVERFLOW);
 		if (!ov.isNull()) { rawFree(ov); Mem.setPtr(o, Val.OBJ_OVERFLOW, Ptr.nil()); }
+		// (the shape's attributes, its keys' own in the dictionary)
+		if (attrs != null) {
+			var j = 0;
+			while (j < attrs.length) {
+				var k = keys[attrs[j]];
+				if (parseSmallIdx(k) < 0) dictSetAttrs(d, k, attrs[j + 1]);
+				j += 2;
+			}
+		}
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, 0);
 		Mem.setI32(o, Val.OBJ_CAP, 0);
 		Mem.setPtr(o, Val.OBJ_SHAPE, d);
