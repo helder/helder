@@ -448,7 +448,7 @@ class SsaX64 {
 	}
 	// to l if the low 32 bits of r compare c with imm
 	function branch32RI(c:Cond, r:Int, imm:Int, l:Int) {
-		a.aluRI(Asm.CMP, 4, r, imm);
+		if (imm == 0) a.testRR(4, r, r) else a.aluRI(Asm.CMP, 4, r, imm);
 		a.jcc(cc(c), l);
 	}
 	// to l if r's tag compares c with 0x10000 - negTag
@@ -576,6 +576,263 @@ class SsaX64 {
 			a.load(8, keep, JitX64.mem(Asm.RSP, 0));
 			a.aluRI(Asm.ADD, 8, Asm.RSP, 16);
 		}
+	}
+
+	// FPRs: a double result's register (useFprFor: built in fd when not in one), an operand's; scratch
+	inline function defFpr(valId:Int):Int return xdst(valId);
+	inline function useFprFor(valId:Int, fd:Int):Int return getFpr(valId, fd);
+	inline function useFpr(valId:Int, scratch:Int):Int return getFpr(valId, scratch);
+	static inline var scratchF0 = Asm.XMM0;
+	static inline var scratchF1 = Asm.XMM0 + 1;
+	// v's value is in register r (an FPR for an F64)
+	function holds(v:Int, r:Int):Bool {
+		var l = fn.loc[v];
+		return l >= 0 && (fn.insts[v].rep == SsaRep.F64 ? Asm.XMM0 + l : l) == r;
+	}
+	inline function move32Imm(d:Int, k:Int) a.movRI(4, d, k);
+	// fd = the double of bits v (built in R11)
+	function moveF64Imm(fd:Int, v:I64) {
+		movI64(Asm.R11, v);
+		a.movqXR(fd, Asm.R11);
+	}
+	// Operands named yv are I32 values (ids): a constant is an immediate, a spilled value a memory
+	// operand, a rematerialized one built in RCX (shift counts: always in RCX).
+	// d = x op yv, wrapping (d is not yv's register unless it is x; x is not RCX)
+	function int32Op(op:IntOp, d:Int, x:Int, yv:Int) {
+		var yi = fn.insts[yv], ly = fn.loc[yv];
+		var k = yi.op == SsaOp.CONST_I32;
+		switch op {
+			case SHL | SAR | SHR:
+				var o = op == SHL ? Asm.SHL : (op == SAR ? Asm.SAR : Asm.SHR);
+				if (k) {
+					if (d != x) a.movRR(4, d, x);
+					if ((yi.imm & 31) != 0) a.shiftI(o, 4, d, yi.imm & 31);
+				} else {
+					getGprIn(yv, Asm.RCX);
+					if (d != x) a.movRR(4, d, x);
+					a.shiftCl(o, 4, d);
+				}
+			case MUL:
+				if (k) {
+					a.imulRRI(4, d, x, yi.imm);
+				} else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
+					if (d != x) a.movRR(4, d, x);
+					a.imulRM(4, d, JitX64.mem(Asm.RBP, spillOff(ly)));
+				} else {
+					var ry = getGpr(yv, Asm.RCX);
+					if (d != x) a.movRR(4, d, x);
+					a.imulRR(4, d, ry);
+				}
+			default:
+				if (d != x && (op == ADD || op == SUB) && (k || (op == ADD && ly >= 0 && ly != d))) {
+					// a three-operand add: lea
+					a.lea(4, d, k ? JitX64.mem(x, op == ADD ? yi.imm : -yi.imm) : JitX64.mem(x, 0, ly, 1));
+				} else {
+					alu32V(aluOf(op), d, x, yv);
+				}
+		}
+	}
+	// d = x op yv for an add or subtract, to l on signed overflow (d is not yv's register unless it is x)
+	function int32OpOvf(op:IntOp, d:Int, x:Int, yv:Int, l:Int) {
+		alu32V(aluOf(op), d, x, yv);
+		a.jcc(CC.O, l);
+	}
+	static inline function aluOf(op:IntOp):Int {
+		return switch op { case ADD: Asm.ADD; case SUB: Asm.SUB; case AND: Asm.AND; case OR: Asm.OR; default: Asm.XOR; };
+	}
+	// d = x <o> yv (an Asm ALU op)
+	function alu32V(o:Int, d:Int, x:Int, yv:Int) {
+		var yi = fn.insts[yv], ly = fn.loc[yv];
+		if (yi.op == SsaOp.CONST_I32) {
+			if (d != x) a.movRR(4, d, x);
+			a.aluRI(o, 4, d, yi.imm);
+		} else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
+			if (d != x) a.movRR(4, d, x);
+			a.aluRM(o, 4, d, JitX64.mem(Asm.RBP, spillOff(ly)));
+		} else {
+			var ry = getGpr(yv, Asm.RCX);
+			if (d != x) a.movRR(4, d, x);
+			a.aluRR(o, 4, d, ry);
+		}
+	}
+	// d = x * y, to l on overflow and (negZero) on a -0 result: 0 with an operand negative (x, y not RDX)
+	function mul32Ovf(d:Int, x:Int, y:Int, l:Int, negZero:Bool) {
+		var t = x;
+		if (negZero && d == x) { a.movRR(4, Asm.RDX, x); t = Asm.RDX; }
+		if (d != x) a.movRR(4, d, x);
+		a.imulRR(4, d, y);
+		a.jcc(CC.O, l);
+		if (negZero) {
+			var ok = a.newLabel();
+			a.testRR(4, d, d); a.jcc(CC.NE, ok);
+			if (t != Asm.RDX) a.movRR(4, Asm.RDX, t);
+			a.aluRR(Asm.OR, 4, Asm.RDX, y);
+			a.jcc(CC.S, l);
+			a.bind(ok);
+		}
+	}
+	// d = -s, to l on overflow (s is INT_MIN)
+	function neg32Ovf(d:Int, s:Int, l:Int) {
+		if (d != s) a.movRR(4, d, s);
+		a.neg(4, d);
+		a.jcc(CC.O, l);
+	}
+	function not32(d:Int, s:Int) {
+		if (d != s) a.movRR(4, d, s);
+		a.not(4, d);
+	}
+	// d = x / y truncated (y is not 0, nor -1 with x INT_MIN), through EAX and EDX (y is not RAX or RDX)
+	function div32(d:Int, x:Int, y:Int) {
+		if (x != Asm.RAX) a.movRR(4, Asm.RAX, x);
+		a.signExtendAx(4);
+		a.idiv(4, y);
+		if (d != Asm.RAX) a.movRR(4, d, Asm.RAX);
+	}
+	// d = x % y for x >= 0, y > 0, through EAX and EDX (y is not RAX or RDX)
+	function mod32Pos(d:Int, x:Int, y:Int) {
+		if (x != Asm.RAX) a.movRR(4, Asm.RAX, x);
+		a.signExtendAx(4);
+		a.idiv(4, y);
+		a.movRR(4, d, Asm.RDX);
+	}
+	// d = x (uint32) % |y| (|INT_MIN| is 2^31 as a uint32), to l when y is 0; through EAX, ECX and EDX
+	// (x is not RCX)
+	function modAbsU32(d:Int, x:Int, y:Int, l:Int) {
+		var pos = a.newLabel();
+		if (y != Asm.RCX) a.movRR(4, Asm.RCX, y);
+		if (x != Asm.RAX) a.movRR(4, Asm.RAX, x);
+		a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, l);
+		a.jcc(CC.NS, pos);
+		a.neg(4, Asm.RCX);
+		a.bind(pos);
+		a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
+		a.unary(6, 4, Asm.RCX); // div ecx
+		a.movRR(4, d, Asm.RDX);
+	}
+	// d = the lesser (isMax: greater) of x and y (d is not y)
+	function minMax32(isMax:Bool, d:Int, x:Int, y:Int) {
+		if (d != x) a.movRR(4, d, x);
+		a.aluRR(Asm.CMP, 4, d, y);
+		a.cmovRR(isMax ? CC.L : CC.G, 4, d, y);
+	}
+	// d = 1 if x compares c with yv, else 0
+	function cmp32Set(c:Cond, d:Int, x:Int, yv:Int) {
+		var yi = fn.insts[yv], ly = fn.loc[yv];
+		var k = yi.op == SsaOp.CONST_I32, m = !k && ly < 0 && ly != SsaRegAlloc.LOC_REMAT;
+		var ry = k || m ? -1 : getGpr(yv, Asm.RCX);
+		// zeroed before the compare unless an operand is in d
+		var zeroFirst = d != x && d != ry;
+		if (zeroFirst) a.aluRR(Asm.XOR, 4, d, d);
+		if (k) a.aluRI(Asm.CMP, 4, x, yi.imm)
+		else if (m) a.aluRM(Asm.CMP, 4, x, JitX64.mem(Asm.RBP, spillOff(ly)))
+		else a.aluRR(Asm.CMP, 4, x, ry);
+		a.setcc(cc(c), d);
+		if (!zeroFirst) a.movzx8R(d, d);
+	}
+	// fd = fx op yv (an F64 value: a spilled one a memory operand, else built in XMM1; fd is not yv's
+	// register unless it is fx)
+	function f64Op(op:FpOp, fd:Int, fx:Int, yv:Int) {
+		var o = switch op { case FADD: 0x58; case FSUB: 0x5C; case FMUL: 0x59; default: 0x5E; };
+		var ly = fn.loc[yv];
+		if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
+			a.movsdRR(fd, fx);
+			a.sdRM(o, fd, JitX64.mem(Asm.RBP, spillOff(ly)));
+		} else {
+			var fy = getFpr(yv, Asm.XMM0 + 1);
+			a.movsdRR(fd, fx);
+			a.sdRR(o, fd, fy);
+		}
+	}
+	// Helper hid of two doubles x, y (in XMM0, XMM1), its result in XMM0 (scratchF0)
+	function callHelperF64(hid:Int, x:Int, y:Int) {
+		a.movsdRR(Asm.XMM0, x);
+		a.movsdRR(Asm.XMM0 + 1, y);
+		callHelper(hid);
+	}
+	// fd = -fs, |fs|: the sign bit flipped, cleared (through RAX)
+	function negF64(fd:Int, fs:Int) {
+		a.movqRX(Asm.RAX, fs);
+		aluRipConst(Asm.XOR, Asm.RAX, (1 : I64) << 63);
+		a.movqXR(fd, Asm.RAX);
+	}
+	function absF64(fd:Int, fs:Int) {
+		a.movqRX(Asm.RAX, fs);
+		aluRipConst(Asm.AND, Asm.RAX, ~((1 : I64) << 63));
+		a.movqXR(fd, Asm.RAX);
+	}
+	inline function sqrtF64(fd:Int, fs:Int) a.sdRR(0x51, fd, fs);
+	inline function floorF64(fd:Int, fs:Int) a.roundsd(fd, fs, 9);
+	// fd = the lesser (isMax: greater) of x and y, NaN if either is, -0 below +0 (built in XMM0, through
+	// RAX and RCX; y is not XMM0)
+	function minMaxF64(isMax:Bool, fd:Int, x:Int, y:Int) {
+		a.movsdRR(Asm.XMM0, x);
+		var done = a.newLabel(), nanL = a.newLabel(), eqL = a.newLabel();
+		a.ucomisdRR(Asm.XMM0, y);
+		a.jcc(CC.P, nanL);
+		a.jcc(isMax ? CC.A : CC.B, done);
+		a.jcc(CC.E, eqL);
+		a.movsdRR(Asm.XMM0, y);
+		a.jmp(done);
+		a.bind(nanL);
+		a.sdRR(0x58, Asm.XMM0, y); // addsd -> NaN
+		a.jmp(done);
+		a.bind(eqL);
+		// equal: max(-0, +0) = +0 (AND of the bits), min(-0, +0) = -0 (OR)
+		a.movqRX(Asm.RAX, Asm.XMM0);
+		a.movqRX(Asm.RCX, y);
+		a.aluRR(isMax ? Asm.AND : Asm.OR, 8, Asm.RAX, Asm.RCX);
+		a.movqXR(Asm.XMM0, Asm.RAX);
+		a.bind(done);
+		a.movsdRR(fd, Asm.XMM0);
+	}
+	// After ucomisd: c's ordered part (see SsaLower.fltCond; parity is checked apart)
+	static inline function fcc(c:Cond):CC {
+		return switch c {
+			case MI | LT: CC.B; case LS | LE: CC.BE; case GT | HI: CC.A; case GE | PL: CC.AE; case EQ: CC.E;
+			default: CC.NE;
+		}
+	}
+	// true when a double compare c holds unordered (a NaN)
+	static inline function fltTrueOnNaN(c:Cond):Bool return c == NE || c == PL || c == HI || c == LE || c == LT;
+	// d = 1 if x compares c with y (SsaLower.fltCond), else 0
+	function cmpF64Set(c:Cond, d:Int, x:Int, y:Int) {
+		var setT = a.newLabel(), done = a.newLabel();
+		a.movRI(4, d, 0);
+		a.ucomisdRR(x, y);
+		a.jcc(CC.P, fltTrueOnNaN(c) ? setT : done);
+		a.jcc(fcc(c), setT);
+		a.jmp(done);
+		a.bind(setT);
+		a.movRI(4, d, 1);
+		a.bind(done);
+	}
+	function convertInt32ToF64(fd:Int, s:Int) {
+		a.xorpd(fd, fd); // break the false dependency on fd's old value
+		a.cvtsi2sd(4, fd, s);
+	}
+	// d = ToInt32(f), to fail where |f| >= 2^52 or f is not finite (through RCX)
+	function truncF64ToInt32(d:Int, f:Int, fail:Int) {
+		a.movqRX(Asm.RCX, f);
+		a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
+		a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
+		a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
+		a.jcc(CC.AE, fail);
+		a.cvttsd2si(8, d, f);
+	}
+	// d = f where f is an int32 (-0: 0), else to fail (through XMM1; f is not XMM1)
+	function convertF64ToInt32Exact(d:Int, f:Int, fail:Int) {
+		a.cvttsd2si(4, d, f);
+		a.cvtsi2sd(4, Asm.XMM0 + 1, d);
+		a.ucomisdRR(f, Asm.XMM0 + 1);
+		a.jcc(CC.P, fail);
+		a.jcc(CC.NE, fail);
+	}
+	// d = ToInt32 of the boxed value s: an int inline, a double below 2^52 out of line; else to fail
+	function truncValueToInt32(d:Int, s:Int, fail:Int) {
+		if (d != s) a.movRR(8, d, s);
+		var got = a.newLabel();
+		truncI32(d, fail, got);
+		a.bind(got);
 	}
 
 	function callHelper(hid:Int) {
@@ -1358,40 +1615,6 @@ class SsaX64 {
 		return scratch;
 	}
 
-	// d = a <op> b for a 32-bit ALU op (op -1: imul), computed in d's register:
-	// a constant b folds to an immediate, a spilled b to a memory operand.
-	function emitAlu32(ins:SsaInst, op:Int) {
-		var d = gdst(ins.id);
-		var bi = fn.insts[ins.b];
-		var lb = fn.loc[ins.b];
-		if (lb == d && ins.a != ins.b) {
-			// commutative op whose result took b's register (SsaRegAlloc.coalesceSrc): d = b <op> a,
-			// a spilled a read as a memory operand
-			var la = fn.loc[ins.a];
-			if (la < 0 && la != SsaRegAlloc.LOC_REMAT) {
-				var m = JitX64.mem(Asm.RBP, spillOff(la));
-				if (op >= 0) a.aluRM(op, 4, d, m) else a.imulRM(4, d, m);
-			} else {
-				var ra = getGpr(ins.a, Asm.RCX);
-				if (op >= 0) a.aluRR(op, 4, d, ra) else a.imulRR(4, d, ra);
-			}
-		} else if (bi.op == SsaOp.CONST_I32 && op >= 0) {
-			getGprIn(ins.a, d);
-			a.aluRI(op, 4, d, bi.imm);
-		} else if (bi.op == SsaOp.CONST_I32) {
-			var ra = getGpr(ins.a, d);
-			a.imulRRI(4, d, ra, bi.imm);
-		} else if (lb >= 0 || lb == SsaRegAlloc.LOC_REMAT) {
-			var r2 = getGpr(ins.b, Asm.RCX);
-			getGprIn(ins.a, d);
-			if (op >= 0) a.aluRR(op, 4, d, r2) else a.imulRR(4, d, r2);
-		} else {
-			getGprIn(ins.a, d);
-			var m = JitX64.mem(Asm.RBP, spillOff(lb));
-			if (op >= 0) a.aluRM(op, 4, d, m) else a.imulRM(4, d, m);
-		}
-	}
-
 	function emitInst(ins:SsaInst) {
 		if (SsaLower.emit(this, ins)) return;
 		var p = fn.p;
@@ -1404,17 +1627,6 @@ class SsaX64 {
 				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotRegs()));
 				a.load(8, d, JitX64.mem(Asm.R11, ins.imm * 8));
 				putGpr(ins.id, d);
-
-			case SsaOp.CONST_I32:
-				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
-				a.movRI(4, Asm.RAX, ins.imm);
-				putGpr(ins.id, Asm.RAX);
-
-			case SsaOp.CONST_F64:
-				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
-				movI64(Asm.RAX, ins.imm64);
-				a.movqXR(Asm.XMM0, Asm.RAX);
-				putFpr(ins.id, Asm.XMM0);
 
 			case SsaOp.CONST_VAL:
 				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
@@ -1451,35 +1663,6 @@ class SsaX64 {
 					a.jmp(got);
 				});
 
-			case SsaOp.TO_I32_TRUNC:
-				var d = gdst(ins.id);
-				getGprIn(ins.a, d);
-				var got = a.newLabel();
-				truncI32(d, deoptLabels[ins.deoptId], got);
-				a.bind(got);
-				putGpr(ins.id, d);
-
-			case SsaOp.F64_TO_I32_TRUNC:
-				var fx = getFpr(ins.a, Asm.XMM0);
-				var deopt = deoptLabels[ins.deoptId];
-				a.movqRX(Asm.RCX, fx);
-				a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
-				a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
-				a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
-				a.jcc(CC.AE, deopt);
-				a.cvttsd2si(8, Asm.RAX, fx);
-				putGpr(ins.id, Asm.RAX);
-
-			case SsaOp.F64_TO_I32_EXACT:
-				var fx = getFpr(ins.a, Asm.XMM0);
-				var deopt = deoptLabels[ins.deoptId];
-				a.cvttsd2si(4, Asm.RAX, fx);
-				a.cvtsi2sd(4, 1, Asm.RAX);
-				a.ucomisdRR(fx, 1);
-				a.jcc(CC.P, deopt);
-				a.jcc(CC.NE, deopt);
-				putGpr(ins.id, Asm.RAX);
-
 			case SsaOp.BOX_I32:
 				var d = gdst(ins.id);
 				var r = getGpr(ins.a, d);
@@ -1502,13 +1685,6 @@ class SsaX64 {
 				a.cmovRR(CC.NE, 8, d, Asm.RDX);
 				putGpr(ins.id, d);
 
-			case SsaOp.I32_TO_F64:
-				var r = getGpr(ins.a, Asm.RAX);
-				var xd = xdst(ins.id);
-				a.xorpd(xd, xd); // break the false dependency on xd's old value
-				a.cvtsi2sd(4, xd, r);
-				putFpr(ins.id, xd);
-
 			case SsaOp.SELECT:
 				// d is no operand's register (SELECT is never coalesced, see SsaRegAlloc.coalesceSrc)
 				var d = gdst(ins.id);
@@ -1522,143 +1698,6 @@ class SsaX64 {
 				}
 				a.cmovRR(CC.E, 8, d, rf);
 				putGpr(ins.id, d);
-
-			// ---- I32 Arithmetic ----
-			case SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF:
-				var isAdd = ins.op == SsaOp.ADD_I32_OVF;
-				emitAlu32(ins, isAdd ? Asm.ADD : Asm.SUB);
-				var d = gdst(ins.id);
-				var deopt = deoptLabels[ins.deoptId];
-				// The result in an operand's register (SsaRegAlloc.coalesceSrc), which the snapshot may
-				// read: on overflow, undo the wrapped 32-bit op (exact mod 2^32) before deopting.
-				var inA = fn.loc[ins.a] == d, inB = !inA && fn.loc[ins.b] == d && ins.a != ins.b;
-				if (inA || inB) {
-					var ovf = a.newLabel();
-					a.jcc(CC.O, ovf);
-					var other = inA ? ins.b : ins.a, undoOp = inA && !isAdd ? Asm.ADD : Asm.SUB;
-					cold.push(() -> {
-						a.bind(ovf);
-						var oi = fn.insts[other], lo = fn.loc[other];
-						if (oi.op == SsaOp.CONST_I32) a.aluRI(undoOp, 4, d, oi.imm)
-						else if (lo >= 0 || lo == SsaRegAlloc.LOC_REMAT) a.aluRR(undoOp, 4, d, getGpr(other, Asm.RCX))
-						else a.aluRM(undoOp, 4, d, JitX64.mem(Asm.RBP, spillOff(lo)));
-						a.jmp(deopt);
-					});
-				} else a.jcc(CC.O, deopt);
-				putGpr(ins.id, d);
-
-			case SsaOp.MUL_I32_OVF:
-				var d = gdst(ins.id);
-				// x in d's register (b's when the result took it: SsaRegAlloc.coalesceSrc), times y
-				var bInD = fn.loc[ins.b] == d && ins.a != ins.b;
-				var r2 = getGpr(bInD ? ins.a : ins.b, Asm.RCX);
-				getGprIn(bInD ? ins.b : ins.a, d);
-				var deopt = deoptLabels[ins.deoptId];
-				var negZero = ins.imm2 != 1; // imm2 1: SsaOpt.runRangeNarrow found no -0 that matters
-				if (negZero) a.movRR(4, Asm.RDX, d);
-				a.imulRR(4, d, r2);
-				a.jcc(CC.O, deopt);
-				if (negZero) {
-					var okM = a.newLabel();
-					a.testRR(4, d, d); a.jcc(CC.NE, okM);
-					a.aluRR(Asm.OR, 4, Asm.RDX, r2);
-					a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, deopt);
-					a.bind(okM);
-				}
-				putGpr(ins.id, d);
-
-			case SsaOp.NEG_I32_OVF:
-				var d = gdst(ins.id);
-				getGprIn(ins.a, d);
-				var deopt = deoptLabels[ins.deoptId];
-				a.testRR(4, d, d); a.jcc(CC.E, deopt);
-				a.neg(4, d);
-				a.jcc(CC.O, deopt);
-				putGpr(ins.id, d);
-
-			case SsaOp.ADD_I32 | SsaOp.SUB_I32:
-				emitAlu32(ins, ins.op == SsaOp.ADD_I32 ? Asm.ADD : Asm.SUB);
-				putGpr(ins.id, gdst(ins.id));
-
-			case SsaOp.DIV_I32:
-				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				var deopt = deoptLabels[ins.deoptId];
-				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				var okD = a.newLabel();
-				a.aluRI(Asm.CMP, 4, Asm.RCX, -1); a.jcc(CC.NE, okD);
-				a.aluRI(Asm.CMP, 4, Asm.RAX, -2147483647 - 1); a.jcc(CC.E, deopt);
-				a.bind(okD);
-				a.signExtendAx(4);
-				a.idiv(4, Asm.RCX);
-				putGpr(ins.id, Asm.RAX);
-
-			case SsaOp.MOD_I32_POS:
-				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				var deopt = deoptLabels[ins.deoptId];
-				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.LE, deopt);
-				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.S, deopt);
-				a.signExtendAx(4);
-				a.idiv(4, Asm.RCX);
-				putGpr(ins.id, Asm.RDX);
-
-			case SsaOp.MOD_U32:
-				// edx = eax (uint32) mod |ecx|, by an unsigned divide (|INT_MIN| is 2^31 as a uint32)
-				getGprIn(ins.a, Asm.RAX);
-				getGprIn(ins.b, Asm.RCX);
-				var deopt = deoptLabels[ins.deoptId];
-				var pos = a.newLabel();
-				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				a.jcc(CC.NS, pos);
-				a.neg(4, Asm.RCX);
-				a.bind(pos);
-				a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
-				a.unary(6, 4, Asm.RCX); // div ecx
-				putGpr(ins.id, Asm.RDX);
-
-			case SsaOp.USHR_I32:
-				var d = gdst(ins.id);
-				var bi = fn.insts[ins.b];
-				if (bi.op == SsaOp.CONST_I32) {
-					getGprIn(ins.a, d);
-					a.movRR(4, d, d);
-					var k = bi.imm & 31;
-					if (k != 0) a.shiftI(Asm.SHR, 4, d, k);
-				} else {
-					getGprIn(ins.b, Asm.RCX);
-					getGprIn(ins.a, d);
-					a.shiftCl(Asm.SHR, 4, d);
-				}
-				putGpr(ins.id, d);
-
-			case SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32:
-				emitAlu32(ins, ins.op == SsaOp.BAND_I32 ? Asm.AND : (ins.op == SsaOp.BOR_I32 ? Asm.OR : Asm.XOR));
-				putGpr(ins.id, gdst(ins.id));
-
-			case SsaOp.SHL_I32 | SsaOp.SAR_I32:
-				var d = gdst(ins.id);
-				var bi = fn.insts[ins.b];
-				if (bi.op == SsaOp.CONST_I32) {
-					getGprIn(ins.a, d);
-					var k = bi.imm & 31;
-					if (k != 0) a.shiftI(ins.op == SsaOp.SHL_I32 ? Asm.SHL : Asm.SAR, 4, d, k);
-				} else {
-					getGprIn(ins.b, Asm.RCX);
-					getGprIn(ins.a, d);
-					a.shiftCl(ins.op == SsaOp.SHL_I32 ? Asm.SHL : Asm.SAR, 4, d);
-				}
-				putGpr(ins.id, d);
-
-			case SsaOp.BNOT_I32:
-				var d = gdst(ins.id);
-				getGprIn(ins.a, d);
-				a.not(4, d);
-				putGpr(ins.id, d);
-
-			case SsaOp.MUL_I32:
-				emitAlu32(ins, -1);
-				putGpr(ins.id, gdst(ins.id));
 
 			case SsaOp.USHR_VAL:
 				getGprIn(ins.a, Asm.RAX);
@@ -1684,87 +1723,6 @@ class SsaX64 {
 					a.movqRX(Asm.RAX, Asm.XMM0);
 					a.jmp(done);
 				});
-
-			// ---- F64 Arithmetic ----
-			case SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64:
-				var sseOp = switch ins.op { case SsaOp.ADD_F64: 0x58; case SsaOp.SUB_F64: 0x5C; case SsaOp.MUL_F64: 0x59; case _: 0x5E; };
-				var xd = xdst(ins.id);
-				var lb = fn.loc[ins.b];
-				if (lb >= 0 && Asm.XMM0 + lb == xd && ins.a != ins.b) {
-					// add/mul whose result took b's register (SsaRegAlloc.coalesceSrc): d = b <op> a
-					var f1 = getFpr(ins.a, Asm.XMM0 + 1);
-					a.sdRR(sseOp, xd, f1);
-				} else if (lb < 0 && lb != SsaRegAlloc.LOC_REMAT) {
-					var f1 = getFpr(ins.a, xd);
-					a.movsdRR(xd, f1);
-					a.sdRM(sseOp, xd, JitX64.mem(Asm.RBP, spillOff(lb)));
-				} else {
-					var f2 = getFpr(ins.b, Asm.XMM0 + 1);
-					var f1 = getFpr(ins.a, xd);
-					a.movsdRR(xd, f1);
-					a.sdRR(sseOp, xd, f2);
-				}
-				putFpr(ins.id, xd);
-
-			case SsaOp.POW_F64 | SsaOp.MOD_F64:
-				var f1 = getFpr(ins.a, Asm.XMM0);
-				if (f1 != Asm.XMM0) a.movsdRR(Asm.XMM0, f1);
-				var f2 = getFpr(ins.b, 1);
-				if (f2 != 1) a.movsdRR(1, f2);
-				callHelper(ins.op == SsaOp.POW_F64 ? JitA64.H_POW_F64 : JitA64.H_MOD_F64);
-				putFpr(ins.id, Asm.XMM0);
-
-			case SsaOp.NEG_F64:
-				var f1 = getFpr(ins.a, Asm.XMM0);
-				a.movqRX(Asm.RAX, f1);
-				movI64(Asm.RCX, (1 : I64) << 63);
-				a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-				a.movqXR(Asm.XMM0, Asm.RAX);
-				putFpr(ins.id, Asm.XMM0);
-
-			case SsaOp.SQRT_F64:
-				var xd = xdst(ins.id);
-				var f1 = getFpr(ins.a, xd);
-				a.sdRR(0x51, xd, f1);
-				putFpr(ins.id, xd);
-
-			case SsaOp.FLOOR_F64:
-				var xd = xdst(ins.id);
-				var f1 = getFpr(ins.a, xd);
-				a.roundsd(xd, f1, 9);
-				putFpr(ins.id, xd);
-
-			case SsaOp.MIN_I32 | SsaOp.MAX_I32:
-				var d = gdst(ins.id);
-				var r2 = getGpr(ins.b, Asm.RCX);
-				getGprIn(ins.a, d);
-				a.aluRR(Asm.CMP, 4, d, r2);
-				a.cmovRR(ins.op == SsaOp.MIN_I32 ? CC.G : CC.L, 4, d, r2);
-				putGpr(ins.id, d);
-
-			case SsaOp.MIN_F64 | SsaOp.MAX_F64:
-				var isMax = ins.op == SsaOp.MAX_F64;
-				var f1 = getFpr(ins.a, Asm.XMM0);
-				if (f1 != Asm.XMM0) a.movsdRR(Asm.XMM0, f1);
-				var f2 = getFpr(ins.b, Asm.XMM0 + 1);
-				var done = a.newLabel(), nanL = a.newLabel(), eqL = a.newLabel();
-				a.ucomisdRR(Asm.XMM0, f2);
-				a.jcc(CC.P, nanL);
-				a.jcc(isMax ? CC.A : CC.B, done);
-				a.jcc(CC.E, eqL);
-				a.movsdRR(Asm.XMM0, f2);
-				a.jmp(done);
-				a.bind(nanL);
-				a.sdRR(0x58, Asm.XMM0, f2); // addsd -> NaN
-				a.jmp(done);
-				a.bind(eqL);
-				// Exact ±0 handling: max(-0,+0)=+0 (AND bits), min(-0,+0)=-0 (OR bits)
-				a.movqRX(Asm.RAX, Asm.XMM0);
-				a.movqRX(Asm.RCX, f2);
-				a.aluRR(isMax ? Asm.AND : Asm.OR, 8, Asm.RAX, Asm.RCX);
-				a.movqXR(Asm.XMM0, Asm.RAX);
-				a.bind(done);
-				putFpr(ins.id, Asm.XMM0);
 
 			case SsaOp.STR_CHARCODEAT:
 				var rs = getGpr(ins.a, Asm.RAX);
@@ -1808,40 +1766,7 @@ class SsaX64 {
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
 				putGpr(ins.id, Asm.RAX);
 
-			case SsaOp.ABS_F64:
-				var f1 = getFpr(ins.a, Asm.XMM0);
-				a.movqRX(Asm.RAX, f1);
-				movI64(Asm.RCX, ~((1 : I64) << 63));
-				a.aluRR(Asm.AND, 8, Asm.RAX, Asm.RCX);
-				a.movqXR(Asm.XMM0, Asm.RAX);
-				putFpr(ins.id, Asm.XMM0);
-
 			// ---- Comparisons -> BOOL ----
-			case SsaOp.CMP_I32:
-				var d = bdst(ins.id);
-				var r1 = getGpr(ins.a, Asm.RAX);
-				var bi = fn.insts[ins.b];
-				var r2 = bi.op == SsaOp.CONST_I32 ? -1 : getGpr(ins.b, Asm.RCX);
-				a.aluRR(Asm.XOR, 4, d, d);
-				if (r2 < 0) a.aluRI(Asm.CMP, 4, r1, bi.imm) else a.aluRR(Asm.CMP, 4, r1, r2);
-				a.setcc(intCC(ins.imm), d);
-				putGpr(ins.id, d);
-
-			case SsaOp.CMP_F64:
-				var f1 = getFpr(ins.a, Asm.XMM0), f2 = getFpr(ins.b, Asm.XMM0 + 1);
-				var isNeg = ins.imm >= SsaCmp.NLT;
-				var d = bdst(ins.id);
-				a.movRI(4, d, 0);
-				a.ucomisdRR(f1, f2);
-				var setT = a.newLabel(), done = a.newLabel();
-				a.jcc(CC.P, isNeg ? setT : done);
-				a.jcc(fltCC(ins.imm), setT);
-				a.jmp(done);
-				a.bind(setT);
-				a.movRI(4, d, 1);
-				a.bind(done);
-				putGpr(ins.id, d);
-
 			case SsaOp.CMP_VAL_EQ if (identityConstOf(ins.a) || identityConstOf(ins.b)):
 				var kb = identityConstOf(ins.b);
 				var d = bdst(ins.id);
@@ -4189,31 +4114,8 @@ class SsaX64 {
 		checkExc();
 	}
 
-	function intCC(cmp:Int):CC {
-		return switch cmp {
-			case SsaCmp.LT | SsaCmp.NGTE: CC.L;
-			case SsaCmp.LTE | SsaCmp.NGT: CC.LE;
-			case SsaCmp.GT | SsaCmp.NLTE: CC.G;
-			case SsaCmp.GTE | SsaCmp.NLT: CC.GE;
-			case SsaCmp.EQ: CC.E;
-			case _: CC.NE;
-		};
-	}
-
-	function fltCC(cmp:Int):CC {
-		return switch cmp {
-			case SsaCmp.LT:   CC.B;
-			case SsaCmp.LTE:  CC.BE;
-			case SsaCmp.GT:   CC.A;
-			case SsaCmp.GTE:  CC.AE;
-			case SsaCmp.EQ:   CC.E;
-			case SsaCmp.NEQ:  CC.NE;
-			case SsaCmp.NLT:  CC.AE;
-			case SsaCmp.NLTE: CC.A;
-			case SsaCmp.NGT:  CC.BE;
-			case _:           CC.B;
-		};
-	}
+	inline function intCC(cmp:Int):CC return cc(SsaLower.intCond(cmp));
+	inline function fltCC(cmp:Int):CC return fcc(SsaLower.fltCond(cmp));
 
 	// lhs instanceof ctor (INSTANCEOF_FAST): jumps to retF when false, to retT or falls through when true
 	function emitInstanceof(ins:SsaInst, retT:Int, retF:Int) {

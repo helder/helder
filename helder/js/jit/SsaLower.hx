@@ -32,6 +32,27 @@ enum abstract Cond(Int) to Int {
 	var LE = 13;
 }
 
+// A 32-bit integer operation (SsaGen.int32Op)
+enum abstract IntOp(Int) {
+	var ADD = 0;
+	var SUB = 1;
+	var MUL = 2;
+	var AND = 3;
+	var OR = 4;
+	var XOR = 5;
+	var SHL = 6;
+	var SAR = 7; // >>
+	var SHR = 8; // >>>
+}
+
+// A binary operation on doubles (SsaGen.f64Op)
+enum abstract FpOp(Int) {
+	var FADD = 0;
+	var FSUB = 1;
+	var FMUL = 2;
+	var FDIV = 3;
+}
+
 // An argument of a helper call (SsaGen.callHelperSaving): a register, a constant, or a register's low 32
 // bits plus k
 enum HelperArg {
@@ -64,6 +85,39 @@ class SsaLower {
 			case SsaOp.GUARD_SLOT: guardSlot(g, ins);
 			case SsaOp.GUARD_BOUNDS: guardBounds(g, ins);
 			case SsaOp.GUARD_RANGE: guardRange(g, ins);
+			case SsaOp.CONST_I32: constI32(g, ins);
+			case SsaOp.CONST_F64: constF64(g, ins);
+			case SsaOp.ADD_I32: int32(g, ins, ADD);
+			case SsaOp.SUB_I32: int32(g, ins, SUB);
+			case SsaOp.MUL_I32: int32(g, ins, MUL);
+			case SsaOp.BAND_I32: int32(g, ins, AND);
+			case SsaOp.BOR_I32: int32(g, ins, OR);
+			case SsaOp.BXOR_I32: int32(g, ins, XOR);
+			case SsaOp.SHL_I32: int32(g, ins, SHL);
+			case SsaOp.SAR_I32: int32(g, ins, SAR);
+			case SsaOp.USHR_I32: int32(g, ins, SHR);
+			case SsaOp.ADD_I32_OVF: int32Ovf(g, ins, ADD);
+			case SsaOp.SUB_I32_OVF: int32Ovf(g, ins, SUB);
+			case SsaOp.MUL_I32_OVF: mulI32Ovf(g, ins);
+			case SsaOp.NEG_I32_OVF: negI32Ovf(g, ins);
+			case SsaOp.BNOT_I32: bnotI32(g, ins);
+			case SsaOp.DIV_I32: divI32(g, ins);
+			case SsaOp.MOD_I32_POS: modI32Pos(g, ins);
+			case SsaOp.MOD_U32: modU32(g, ins);
+			case SsaOp.MIN_I32 | SsaOp.MAX_I32: minMaxI32(g, ins);
+			case SsaOp.CMP_I32: cmpI32(g, ins);
+			case SsaOp.ADD_F64: f64(g, ins, FADD);
+			case SsaOp.SUB_F64: f64(g, ins, FSUB);
+			case SsaOp.MUL_F64: f64(g, ins, FMUL);
+			case SsaOp.DIV_F64: f64(g, ins, FDIV);
+			case SsaOp.POW_F64 | SsaOp.MOD_F64: f64Helper(g, ins);
+			case SsaOp.NEG_F64 | SsaOp.ABS_F64 | SsaOp.SQRT_F64 | SsaOp.FLOOR_F64: f64Unary(g, ins);
+			case SsaOp.MIN_F64 | SsaOp.MAX_F64: minMaxF64(g, ins);
+			case SsaOp.CMP_F64: cmpF64(g, ins);
+			case SsaOp.I32_TO_F64: i32ToF64(g, ins);
+			case SsaOp.F64_TO_I32_TRUNC: f64ToI32Trunc(g, ins);
+			case SsaOp.F64_TO_I32_EXACT: f64ToI32Exact(g, ins);
+			case SsaOp.TO_I32_TRUNC: toI32Trunc(g, ins);
 			default: return false;
 		}
 		return true;
@@ -355,5 +409,239 @@ class SsaLower {
 		g.cmp64(trip, edge);
 		g.branchFlags(HS, deopt);
 		g.bind(skip);
+	}
+
+	// The condition of an int32 compare SsaCmp (a negated one is its plain opposite on ints)
+	public static function intCond(cmp:Int):Cond {
+		return switch cmp {
+			case SsaCmp.LT | SsaCmp.NGTE: LT;
+			case SsaCmp.LTE | SsaCmp.NGT: LE;
+			case SsaCmp.GT | SsaCmp.NLTE: GT;
+			case SsaCmp.GTE | SsaCmp.NLT: GE;
+			case SsaCmp.EQ: EQ;
+			case _: NE;
+		}
+	}
+
+	// The condition of a double compare SsaCmp (SsaGen.cmpF64Set): MI <, LS <=, GT >, GE >=, EQ ==, all
+	// false when unordered (a NaN); NE !=, PL !<, HI !<=, LE !>, LT !>=, all true when unordered
+	public static function fltCond(cmp:Int):Cond {
+		return switch cmp {
+			case SsaCmp.LT: MI;
+			case SsaCmp.LTE: LS;
+			case SsaCmp.GT: GT;
+			case SsaCmp.GTE: GE;
+			case SsaCmp.EQ: EQ;
+			case SsaCmp.NEQ: NE;
+			case SsaCmp.NLT: PL;
+			case SsaCmp.NLTE: HI;
+			case SsaCmp.NGT: LE;
+			case _: LT;
+		}
+	}
+
+	// A constant not rematerialized at its uses, in its register or slot
+	static inline function constI32(g:SsaGen, ins:SsaInst) {
+		if (g.fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
+		var d = g.defReg(ins.id);
+		g.move32Imm(d, ins.imm);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function constF64(g:SsaGen, ins:SsaInst) {
+		if (g.fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
+		var fd = g.defFpr(ins.id);
+		g.moveF64Imm(fd, ins.imm64);
+		g.putFpr(ins.id, fd);
+	}
+
+	static inline function commutes(op:IntOp):Bool return op == ADD || op == MUL || op == AND || op == OR || op == XOR;
+
+	// a op b, wrapping. A commutative op whose result took b's register (x64: SsaRegAlloc.coalesceSrc)
+	// computes b op a.
+	static inline function int32(g:SsaGen, ins:SsaInst, op:IntOp) {
+		var d = g.defReg(ins.id);
+		var x = ins.a, y = ins.b;
+		if (commutes(op) && x != y && g.holds(y, d)) { x = ins.b; y = ins.a; }
+		g.int32Op(op, d, g.useRegFor(x, d), y);
+		g.putGpr(ins.id, d);
+	}
+
+	// a + b, a - b, deopting on overflow. When the result took an operand's register (x64:
+	// SsaRegAlloc.coalesceSrc), which the deopt snapshot may read, the wrapped op is undone (exact mod
+	// 2^32) before deopting.
+	static inline function int32Ovf(g:SsaGen, ins:SsaInst, op:IntOp) {
+		var d = g.defReg(ins.id);
+		var deopt = g.deoptLabel(ins);
+		var x = ins.a, y = ins.b;
+		if (op == ADD && x != y && g.holds(y, d)) { x = ins.b; y = ins.a; }
+		var undo = x != y && g.holds(x, d);
+		var rx = g.useRegFor(x, d);
+		if (undo) {
+			var ovf = g.newLabel();
+			g.int32OpOvf(op, d, rx, y, ovf);
+			g.outOfLine(() -> {
+				g.bind(ovf);
+				g.int32Op(op == ADD ? SUB : ADD, d, d, y);
+				g.jump(deopt);
+			});
+		} else {
+			g.int32OpOvf(op, d, rx, y, deopt);
+		}
+		g.putGpr(ins.id, d);
+	}
+
+	// a * b, deopting on overflow and (unless imm2 == 1: SsaOpt.runRangeNarrow found no -0 that
+	// matters) on a -0 result. a times b, or b times a where the result took b's register.
+	static inline function mulI32Ovf(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var x = ins.a, y = ins.b;
+		if (x != y && g.holds(y, d)) { x = ins.b; y = ins.a; }
+		var ry = g.useReg(y, SsaGen.scratchOp1);
+		var rx = g.useRegFor(x, d);
+		g.mul32Ovf(d, rx, ry, g.deoptLabel(ins), ins.imm2 != 1);
+		g.putGpr(ins.id, d);
+	}
+
+	// -a, deopting on -0 (a == 0) and overflow (INT_MIN)
+	static inline function negI32Ovf(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var s = g.useRegFor(ins.a, d);
+		var deopt = g.deoptLabel(ins);
+		g.branchTest32R(EQ, s, deopt);
+		g.neg32Ovf(d, s, deopt);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function bnotI32(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		g.not32(d, g.useRegFor(ins.a, d));
+		g.putGpr(ins.id, d);
+	}
+
+	// a / b truncated, deopting on b == 0 and INT_MIN / -1
+	static inline function divI32(g:SsaGen, ins:SsaInst) {
+		var rx = g.useReg(ins.a, SsaGen.scratchOp0), ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var deopt = g.deoptLabel(ins);
+		g.branchTest32R(EQ, ry, deopt);
+		var ok = g.newLabel();
+		g.branch32RI(NE, ry, -1, ok);
+		g.branch32RI(EQ, rx, -2147483647 - 1, deopt);
+		g.bind(ok);
+		var d = g.defReg(ins.id);
+		g.div32(d, rx, ry);
+		g.putGpr(ins.id, d);
+	}
+
+	// a % b for a >= 0 and b > 0, else deopt
+	static inline function modI32Pos(g:SsaGen, ins:SsaInst) {
+		var rx = g.useReg(ins.a, SsaGen.scratchOp0), ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var deopt = g.deoptLabel(ins);
+		g.branch32RI(LE, ry, 0, deopt);
+		g.branch32RI(LT, rx, 0, deopt);
+		var d = g.defReg(ins.id);
+		g.mod32Pos(d, rx, ry);
+		g.putGpr(ins.id, d);
+	}
+
+	// a (uint32) % |b|, deopting on b == 0
+	static inline function modU32(g:SsaGen, ins:SsaInst) {
+		var rx = g.useReg(ins.a, SsaGen.scratchOp0), ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var d = g.defReg(ins.id);
+		g.modAbsU32(d, rx, ry, g.deoptLabel(ins));
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function minMaxI32(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var rx = g.useRegFor(ins.a, d);
+		g.minMax32(ins.op == SsaOp.MAX_I32, d, rx, ry);
+		g.putGpr(ins.id, d);
+	}
+
+	// a compared with b (imm: SsaCmp) as 1 or 0
+	static inline function cmpI32(g:SsaGen, ins:SsaInst) {
+		var rx = g.useReg(ins.a, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		g.cmp32Set(intCond(ins.imm), d, rx, ins.b);
+		g.putGpr(ins.id, d);
+	}
+
+	// a op b on doubles; an add or multiply whose result took b's register computes b op a
+	static inline function f64(g:SsaGen, ins:SsaInst, op:FpOp) {
+		var fd = g.defFpr(ins.id);
+		var x = ins.a, y = ins.b;
+		if ((op == FADD || op == FMUL) && x != y && g.holds(y, fd)) { x = ins.b; y = ins.a; }
+		g.f64Op(op, fd, g.useFprFor(x, fd), y);
+		g.putFpr(ins.id, fd);
+	}
+
+	// Math.pow(a, b) or a % b on doubles, by a helper
+	static inline function f64Helper(g:SsaGen, ins:SsaInst) {
+		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var fy = g.useFpr(ins.b, SsaGen.scratchF1);
+		g.callHelperF64(ins.op == SsaOp.POW_F64 ? JitA64.H_POW_F64 : JitA64.H_MOD_F64, fx, fy);
+		g.putFpr(ins.id, SsaGen.scratchF0);
+	}
+
+	static inline function f64Unary(g:SsaGen, ins:SsaInst) {
+		var fd = g.defFpr(ins.id);
+		var fs = g.useFprFor(ins.a, fd);
+		switch ins.op {
+			case SsaOp.NEG_F64: g.negF64(fd, fs);
+			case SsaOp.ABS_F64: g.absF64(fd, fs);
+			case SsaOp.SQRT_F64: g.sqrtF64(fd, fs);
+			default: g.floorF64(fd, fs);
+		}
+		g.putFpr(ins.id, fd);
+	}
+
+	static inline function minMaxF64(g:SsaGen, ins:SsaInst) {
+		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var fy = g.useFpr(ins.b, SsaGen.scratchF1);
+		var fd = g.defFpr(ins.id);
+		g.minMaxF64(ins.op == SsaOp.MAX_F64, fd, fx, fy);
+		g.putFpr(ins.id, fd);
+	}
+
+	// a compared with b (imm: SsaCmp) as 1 or 0
+	static inline function cmpF64(g:SsaGen, ins:SsaInst) {
+		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var fy = g.useFpr(ins.b, SsaGen.scratchF1);
+		var d = g.defReg(ins.id);
+		g.cmpF64Set(fltCond(ins.imm), d, fx, fy);
+		g.putGpr(ins.id, d);
+	}
+
+	static inline function i32ToF64(g:SsaGen, ins:SsaInst) {
+		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var fd = g.defFpr(ins.id);
+		g.convertInt32ToF64(fd, s);
+		g.putFpr(ins.id, fd);
+	}
+
+	// ToInt32(a) of a double, deopting where the processor cannot convert it (SsaGen.truncF64ToInt32)
+	static inline function f64ToI32Trunc(g:SsaGen, ins:SsaInst) {
+		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var d = g.defReg(ins.id);
+		g.truncF64ToInt32(d, fx, g.deoptLabel(ins));
+		g.putGpr(ins.id, d);
+	}
+
+	// a double that is an int32, deopting otherwise
+	static inline function f64ToI32Exact(g:SsaGen, ins:SsaInst) {
+		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var d = g.defReg(ins.id);
+		g.convertF64ToInt32Exact(d, fx, g.deoptLabel(ins));
+		g.putGpr(ins.id, d);
+	}
+
+	// ToInt32(a) of a boxed number, deopting on anything else
+	static inline function toI32Trunc(g:SsaGen, ins:SsaInst) {
+		var d = g.defReg(ins.id);
+		var s = g.useRegFor(ins.a, d);
+		g.truncValueToInt32(d, s, g.deoptLabel(ins));
+		g.putGpr(ins.id, d);
 	}
 }
