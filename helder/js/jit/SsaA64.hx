@@ -68,6 +68,10 @@ class SsaA64 {
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
 	var lastSelectCondId:Int = -1;
+	// The GUARD_CTOR_PROTO emitted last in this block, while only guards and constants have followed it
+	// (nothing that could change a function's prototype): null otherwise
+	var ctorProtoGuard:SsaInst = null;
+	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
 	var fastEntry:Bool = false;
 	var fastEntryLabel:Int = -1;
 	var usedCallerFprs:Array<Int>;
@@ -118,6 +122,52 @@ class SsaA64 {
 	}
 
 	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
+
+	// 64-bit constants placed after the code (emitLitPool), each read by one PC-relative LDR (literal)
+	var litVals:Array<I64> = [];
+	var litLabels:Array<Int> = [];
+	var litRefs:Array<{at:Int, label:Int}> = [];
+
+	function ldrConst(rt:Int, v:I64) {
+		var l = -1;
+		for (i in 0...litVals.length) if (litVals[i] == v) { l = litLabels[i]; break; }
+		if (l < 0) {
+			l = a.newLabel();
+			litVals.push(v);
+			litLabels.push(l);
+		}
+		litRefs.push({at: a.b.len, label: l});
+		a.b.u32(0x58000000 | rt); // LDR Xt, <literal>: offset patched by patchLitRefs
+	}
+
+	function emitLitPool() {
+		if (litVals.length == 0) return;
+		if ((a.b.len & 7) != 0) a.b.u32(0xD4200000); // brk: pad to 8 bytes
+		for (i in 0...litVals.length) {
+			a.bind(litLabels[i]);
+			a.b.u32(litVals[i].toInt());
+			a.b.u32((litVals[i] >>> 32).toInt());
+		}
+	}
+
+	// After Asm.finish (map: where branch relaxation moved an offset, null if nothing moved)
+	function patchLitRefs(map:Null<Int -> Int>):Bool {
+		for (r in litRefs) {
+			var at = map != null ? map(r.at) : r.at;
+			var d = a.labelPos(r.label) - at;
+			if ((d & 3) != 0 || d < -(1 << 20) || d >= (1 << 20)) return false;
+			a.b.set32(at, a.b.get32(at) | (((d >> 2) & 0x7FFFF) << 5));
+		}
+		return true;
+	}
+
+	// The function a CONST_VAL holds, else 0
+	function constFnOf(id:Int):I64 {
+		if (id < 0) return 0;
+		var c = fn.insts[id];
+		return c.op == SsaOp.CONST_VAL && Val.isFn(c.imm64) ? c.imm64 : (0 : I64);
+	}
+
 	inline function smull(xd:Int, wn:Int, wm:Int) a.b.u32(0x9B207C00 | (wm << 16) | (wn << 5) | xd);
 	inline function fmovD(dd:Int, dn:Int) a.b.u32(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
 	inline function strD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD000000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
@@ -579,7 +629,7 @@ class SsaA64 {
 			}
 			fusedBool = -1;
 			if (b.term == SsaTerm.BRANCH_BOOL && lastLive != null && lastLive.id == b.termA
-				&& (lastLive.op == SsaOp.IS_NULLISH || lastLive.op == SsaOp.IS_UNDEF || lastLive.op == SsaOp.IS_NULL)
+				&& (lastLive.op == SsaOp.IS_NULLISH || lastLive.op == SsaOp.IS_UNDEF || lastLive.op == SsaOp.IS_NULL || lastLive.op == SsaOp.INSTANCEOF_FAST)
 				&& soleUseIsTerm(lastLive.id)) {
 				fusedBool = lastLive.id;
 			}
@@ -594,9 +644,17 @@ class SsaA64 {
 					}
 				}
 			}
+			ctorProtoGuard = null;
 			for (ins in b.insts) {
 				if (ins.id == fusedGsId || ins.id == fusedBool || ins.id == skipArg3Id) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
+				var cpg = ctorProtoGuard;
+				switch ins.op {
+					case SsaOp.GUARD_CTOR_PROTO: ctorProtoGuard = ins;
+					case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.GUARD_FN_PID | SsaOp.GUARD_EPOCH | SsaOp.GUARD_GLOB_EPOCH | SsaOp.NOP:
+					case _: ctorProtoGuard = null;
+				}
+				if (ins.op == SsaOp.ALLOC_CTOR_OBJ) knownCtorProto = cpg != null && cpg.a == ins.a ? cpg.imm64 : (0 : I64);
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
@@ -850,7 +908,8 @@ class SsaA64 {
 			}
 		}
 
-		a.finish(0, p.name);
+		emitLitPool();
+		if (!patchLitRefs(a.finish(0, p.name))) return Ptr.nil();
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
 		if (!ptr.isNull()) {
 			p.jitCodeBytes += a.b.len;
@@ -1040,7 +1099,7 @@ class SsaA64 {
 				a.logicI(0, true, 16, s, -1, 0xFFFF); // Fn*
 				ldr64(17, 16, Val.FN_CTOR_PROTO);
 				Gc.jitPinnedVals.push(ins.imm64);
-				movI64(16, ins.imm64);
+				ldrConst(16, ins.imm64);
 				a.cmpR(true, 17, 16);
 				a.bcond(Asm.NE, deopt);
 
@@ -2718,39 +2777,101 @@ class SsaA64 {
 
 			case SsaOp.ALLOC_CTOR_OBJ:
 				// Guard newTarget (ins.a) is T_FN with marked ctorProto (else deopt!); bump-alloc Obj (cold H_NEW_OBJ on full!)
-				var ntR = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
 				var deopt = deoptLabels[ins.deoptId];
-				var slowAlloc = a.newLabel(), done = a.newLabel();
-				checkTag(ntR, 6); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, ntR, -1, 0xFFFF); // ntFn*
-				ldr64(2, 16, Val.FN_CTOR_PROTO); // x2 = ctorProto Val
-				checkTag(2, 4); a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, 2, -1, 0xFFFF); // protoObj*
-				a.ldst(true, 4, false, false, 3, 16, Val.OBJ_SHAPE_ID);
-				a.cbz(false, 3, deopt, true); // sid != 0 -> not yet marked -> deopt
-				ldr64(4, 16, Val.OBJ_OVERFLOW); // x4 = rootShape*
-				a.cbz(true, 4, deopt);
-				// Inline bump-pointer allocate Obj (x4 = rootShape*, size = [x4 + SH_ALLOC_SZ])
-				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
-				a.pair(true, 0, 3, 16, 0, 0);
-				a.ldst(true, 4, false, false, 5, 4, Val.SH_ALLOC_SZ);
-				a.addSubR(0, true, 1, 0, 5);
-				a.cmpR(true, 1, 3);
-				a.bcond(Asm.HI, slowAlloc);
-				str64(1, 16, Val.HCTL_BUMP);
-				a.ldst(false, 4, false, false, 5, 0, 0);
-				a.movI(false, 3, Val.GC_OBJ, 0);
-				a.ldst(false, 4, false, false, 3, 0, 4);
-				a.addSubI(0, true, 0, 0, Val.GC_HDR);
-				a.ldst(true, 4, false, false, 3, 4, Val.SH_ID);
-				str64(3, 0, Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0 in one 64-bit store
-				a.pair(false, 4, Asm.ZR, 0, Val.OBJ_SHAPE, 0); // STP rootShape, XZR -> OBJ_SHAPE + OBJ_OVERFLOW
-				str64(2, 0, Val.OBJ_PROTO);
-				movI64(16, Val.TAG_OBJ());
-				a.logicR(1, true, d, 0, 16);
-				a.bind(done);
-				putGpr(ins.id, d);
+				var slowAlloc = a.newLabel(), done = a.newLabel(), generic = a.newLabel();
+				var ntConst = constFnOf(ins.a);
+				var known = knownCtorProto != (0 : I64);
+				if (known) {
+					ldrConst(2, knownCtorProto); // x2 = ctorProto Val, as the guard just checked
+				} else {
+					if (ntConst != (0 : I64)) {
+						Gc.jitPinnedVals.push(ntConst);
+						ldrConst(16, Val.asPtr(ntConst).toI64()); // ntFn*
+					} else {
+						var ntR = getGpr(ins.a, 0);
+						checkTag(ntR, 6); a.bcond(Asm.NE, deopt);
+						a.logicI(0, true, 16, ntR, -1, 0xFFFF); // ntFn*
+					}
+					ldr64(2, 16, Val.FN_CTOR_PROTO); // x2 = ctorProto Val
+				}
+				var hint = known ? knownCtorProto : SsaOp.ctorProtoHint(fn, ins);
+				var rsh = SsaOp.ctorRootShape(hint);
+				if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
+				var sz = rsh.isNull() ? 0 : Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+				if (!rsh.isNull() && sz < 4096) {
+					// The prototype seen when compiling, and its root shape: when both still hold, size, shape id and
+					// shape are constants. Checked here, so nothing is assumed of the code before. x2 stays ctorProto.
+					if (!known) {
+						ldrConst(3, hint);
+						a.cmpR(true, 2, 3);
+						a.bcond(Asm.NE, generic);
+					}
+					ldrConst(3, Val.asPtr(hint).toI64());
+					ldr64(4, 3, Val.OBJ_OVERFLOW); // x4 = rootShape*
+					ldrConst(3, rsh.toI64());
+					a.cmpR(true, 4, 3);
+					a.bcond(Asm.NE, generic);
+					ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+					a.pair(true, 0, 3, 16, 0, 0);
+					a.addSubI(0, true, 1, 0, sz);
+					a.cmpR(true, 1, 3);
+					a.bcond(Asm.HI, slowAlloc);
+					str64(1, 16, Val.HCTL_BUMP);
+					ldrConst(5, (sz : I64) | ((Val.GC_OBJ : I64) << 32)); // header: size, kind GC_OBJ, mark 0, flags 0
+					str64(5, 0, 0);
+					a.movI(false, 3, Mem.getI32(rsh, Val.SH_ID), 0);
+					str64(3, 0, Val.GC_HDR + Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0 in one 64-bit store
+					a.pair(false, 4, Asm.ZR, 0, Val.GC_HDR + Val.OBJ_SHAPE, 0); // STP rootShape, XZR -> OBJ_SHAPE + OBJ_OVERFLOW
+					str64(2, 0, Val.GC_HDR + Val.OBJ_PROTO);
+					ldrConst(16, Val.TAG_OBJ() + (Val.GC_HDR : I64));
+					a.addSubR(0, true, d, 0, 16);
+					a.bind(done);
+					putGpr(ins.id, d);
+				}
+				// Any prototype: read its root shape (x2 = ctorProto Val)
+				var emitGeneric = () -> {
+					a.bind(generic);
+					checkTag(2, 4); a.bcond(Asm.NE, deopt);
+					a.logicI(0, true, 16, 2, -1, 0xFFFF); // protoObj*
+					a.ldst(true, 4, false, false, 3, 16, Val.OBJ_SHAPE_ID);
+					a.cbz(false, 3, deopt, true); // sid != 0 -> not yet marked -> deopt
+					ldr64(4, 16, Val.OBJ_OVERFLOW); // x4 = rootShape*
+					a.cbz(true, 4, deopt);
+					// imm: the root shape it promised (SsaOpt dropped a shape guard on that)
+					if (ins.imm != 0) {
+						a.ldst(true, 4, false, false, 3, 4, Val.SH_ID);
+						a.movI(false, 5, ins.imm, 0);
+						a.cmpR(false, 3, 5);
+						a.bcond(Asm.NE, deopt);
+					}
+					// Inline bump-pointer allocate Obj (x4 = rootShape*, size = [x4 + SH_ALLOC_SZ])
+					ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
+					a.pair(true, 0, 3, 16, 0, 0);
+					a.ldst(true, 4, false, false, 5, 4, Val.SH_ALLOC_SZ);
+					a.addSubR(0, true, 1, 0, 5);
+					a.cmpR(true, 1, 3);
+					a.bcond(Asm.HI, slowAlloc);
+					str64(1, 16, Val.HCTL_BUMP);
+					a.logicI(1, true, 5, 5, 0, 1); // | GC_OBJ << 32: kind GC_OBJ, mark 0, flags 0
+					str64(5, 0, 0);
+					a.ldst(true, 4, false, false, 3, 4, Val.SH_ID);
+					str64(3, 0, Val.GC_HDR + Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0 in one 64-bit store
+					a.pair(false, 4, Asm.ZR, 0, Val.GC_HDR + Val.OBJ_SHAPE, 0); // STP rootShape, XZR -> OBJ_SHAPE + OBJ_OVERFLOW
+					str64(2, 0, Val.GC_HDR + Val.OBJ_PROTO);
+					ldrConst(16, Val.TAG_OBJ() + (Val.GC_HDR : I64));
+					a.addSubR(0, true, d, 0, 16);
+				};
+				if (rsh.isNull() || sz >= 4096) {
+					emitGeneric();
+					a.bind(done);
+					putGpr(ins.id, d);
+				} else {
+					cold.push(() -> {
+						emitGeneric();
+						a.bLabel(done);
+					});
+				}
 				cold.push(() -> {
 					a.bind(slowAlloc);
 					a.movR(true, 0, 2); // x0 = ctorProto Val
@@ -2771,34 +2892,8 @@ class SsaA64 {
 
 			case SsaOp.INSTANCEOF_FAST:
 				var d = dstGpr(ins.id, 0);
-				var dl = deoptLabels[ins.deoptId];
 				var retF = a.newLabel(), retT = a.newLabel(), done = a.newLabel();
-				var loop = a.newLabel(), notObj = a.newLabel();
-				getGprIn(ins.a, 0); // lhs
-				getGprIn(ins.b, 1); // ctor
-				checkTag(1, 6); a.bcond(Asm.NE, dl); // !isFn(ctor) -> deopt (TypeError!)
-				a.logicI(0, true, 16, 1, -1, 0xFFFF); // x16 = Fn*
-				ldr64(2, 16, Val.FN_CTOR_PROTO); // x2 = targetProto
-				checkTag(2, 4); a.bcond(Asm.NE, dl); // lazy ctorProto -> deopt
-				checkTag(0, 4); a.bcond(Asm.NE, notObj); // T_OBJ (-4)
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				ldr64(3, 16, Val.OBJ_PROTO);
-				a.bLabel(loop);
-				a.bind(notObj);
-				var notArr = a.newLabel();
-				checkTag(0, 5); a.bcond(Asm.NE, notArr); // T_ARR (-5)
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				ldr64(3, 16, Val.ARR_PROTO);
-				a.bLabel(loop);
-				a.bind(notArr);
-				checkTag(0, 6); a.bcond(Asm.EQ, dl); // T_FN (-6) -> deopt; all primitives -> false!
-				a.bLabel(retF);
-				a.bind(loop);
-				a.cmpR(true, 3, 2); a.bcond(Asm.EQ, retT);
-				checkTag(3, 4); a.bcond(Asm.NE, retF);
-				a.logicI(0, true, 16, 3, -1, 0xFFFF);
-				ldr64(3, 16, Val.OBJ_PROTO);
-				a.bLabel(loop);
+				emitInstanceof(ins, retT, retF);
 				a.bind(retT);
 				a.movI(false, d, 1, 0);
 				a.bLabel(done);
@@ -3193,10 +3288,7 @@ class SsaA64 {
 						subSp(fbytes);
 						a.movSp(3, Asm.SP);
 						str64(0, 3, callP.thisReg * 8);
-						for (i in 0...copyN) {
-							getGprIn(ins.args[i], 4);
-							str64(4, 3, i * 8);
-						}
+						for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
 						if (copyN < callP.localCount) {
 							movI64(4, Val.UNDEF());
 							for (i in copyN...callP.localCount) str64(4, 3, i * 8);
@@ -3211,10 +3303,7 @@ class SsaA64 {
 					subSp(fbytes);
 					a.movSp(3, Asm.SP);
 					str64(0, 3, callP.thisReg * 8);
-					for (i in 0...copyN) {
-						getGprIn(ins.args[i], 4);
-						str64(4, 3, i * 8);
-					}
+					for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
 					if (copyN < callP.localCount) {
 						movI64(4, Val.UNDEF());
 						for (i in copyN...callP.localCount) str64(4, 3, i * 8);
@@ -3298,19 +3387,31 @@ class SsaA64 {
 
 		if (targets.length > 0) {
 			var slow = a.newLabel(), done = a.newLabel();
-			getGprIn(ins.b, 1);
-			checkTag(1, 6); // T_FN (-6)
-			a.bcond(Asm.NE, slow);
-			a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
-			a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+			// A constant callee: its code (protoId) is known here and never changes
+			var calleeConst = constFnOf(ins.b);
+			var knownPid = calleeConst != (0 : I64) ? Mem.getI32(Val.asPtr(calleeConst), Val.FN_PROTO_ID) : -1;
+			if (knownPid >= 0 && targets.indexOf(knownPid) >= 0) {
+				targets = [knownPid];
+				Gc.jitPinnedVals.push(calleeConst);
+				ldrConst(1, Val.asPtr(calleeConst).toI64()); // x1 = Fn*
+			} else {
+				knownPid = -1;
+				getGprIn(ins.b, 1);
+				checkTag(1, 6); // T_FN (-6)
+				a.bcond(Asm.NE, slow);
+				a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
+				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
+			}
 
 			for (ti in 0...targets.length) {
 				var pid = targets[ti];
 				var cp = Ir.protos[pid];
 				var nextL = ti + 1 < targets.length ? a.newLabel() : slow;
-				if (pid < 4096) a.cmpI(false, 16, pid);
-				else { a.movI(false, 17, pid, 0); a.cmpR(false, 16, 17); }
-				a.bcond(Asm.NE, nextL);
+				if (knownPid < 0) {
+					if (pid < 4096) a.cmpI(false, 16, pid);
+					else { a.movI(false, 17, pid, 0); a.cmpR(false, 16, 17); }
+					a.bcond(Asm.NE, nextL);
+				}
 				if (pid == fn.p.id && fastEntry) {
 					// Direct PC-relative self-recursive call to own FAST_ENTRY (zero meta/entry loads, zero indirect branch!)
 					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
@@ -3350,10 +3451,7 @@ class SsaA64 {
 						a.movSp(3, Asm.SP);
 						if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
 						str64(4, 3, cp.thisReg * 8);
-						for (i in 0...copyN) {
-							getGprIn(ins.args[i], 4);
-							str64(4, 3, i * 8);
-						}
+						for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
 						if (copyN < cp.localCount) {
 							movI64(4, Val.UNDEF());
 							for (i in copyN...cp.localCount) str64(4, 3, i * 8);
@@ -3374,10 +3472,7 @@ class SsaA64 {
 					if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
 					str64(4, 3, cp.thisReg * 8);
 					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-					for (i in 0...copyN) {
-						getGprIn(ins.args[i], 4);
-						str64(4, 3, i * 8);
-					}
+					for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
 					if (copyN < cp.localCount) {
 						movI64(4, Val.UNDEF());
 						for (i in copyN...cp.localCount) str64(4, 3, i * 8);
@@ -3572,9 +3667,74 @@ class SsaA64 {
 		return boolUses[v] == 1;
 	}
 
+	// lhs instanceof ctor (INSTANCEOF_FAST): jumps to retF when false, to retT or falls through when true
+	function emitInstanceof(ins:SsaInst, retT:Int, retF:Int) {
+		var dl = deoptLabels[ins.deoptId];
+		var loop = a.newLabel(), walk = a.newLabel(), notObj = a.newLabel(), chk = a.newLabel(), anyProto = a.newLabel();
+		var lr = getGpr(ins.a, 0); // lhs (its own register, else x0)
+		// x2 = the ctor's prototype, an object (else deopt: lazy prototype or TypeError)
+		var cfn = constFnOf(ins.b);
+		var cproto = cfn != (0 : I64) ? Mem.getI64(Val.asPtr(cfn), Val.FN_CTOR_PROTO) : (0 : I64);
+		if (Val.isObj(cproto)) {
+			// A constant function (kept alive by the code) whose prototype was this object when compiled:
+			// one compare shows it still is, so it is an object.
+			Gc.jitPinnedVals.push(cfn);
+			ldrConst(16, Val.asPtr(cfn).toI64());
+			ldr64(2, 16, Val.FN_CTOR_PROTO);
+			ldrConst(16, cproto);
+			a.cmpR(true, 2, 16);
+			a.bcond(Asm.NE, anyProto);
+			cold.push(() -> {
+				a.bind(anyProto);
+				checkTag(2, 4); a.bcond(Asm.NE, dl); // not an object -> deopt
+				a.bLabel(chk);
+			});
+			a.bind(chk);
+		} else {
+			getGprIn(ins.b, 1); // ctor
+			checkTag(1, 6); a.bcond(Asm.NE, dl); // !isFn(ctor) -> deopt (TypeError!)
+			a.logicI(0, true, 16, 1, -1, 0xFFFF); // x16 = Fn*
+			ldr64(2, 16, Val.FN_CTOR_PROTO); // x2 = targetProto
+			checkTag(2, 4); a.bcond(Asm.NE, dl); // lazy ctorProto -> deopt
+		}
+		// x16 = v - TAG_OBJ: the pointer of an object, else some of the top 16 bits are set
+		ldrConst(4, Val.TAG_OBJ());
+		a.addSubR(2, true, 16, lr, 4);
+		a.logicI(3, true, Asm.ZR, 16, 0, 0xFFFF0000); // tst x16, #0xFFFF << 48
+		a.bcond(Asm.NE, notObj);
+		ldr64(3, 16, Val.OBJ_PROTO);
+		// x3 = a prototype of lhs: walk the chain while it holds objects
+		a.bind(walk);
+		a.cmpR(true, 3, 2); a.bcond(Asm.EQ, retT);
+		a.bind(loop);
+		a.addSubR(2, true, 16, 3, 4);
+		a.logicI(3, true, Asm.ZR, 16, 0, 0xFFFF0000);
+		a.bcond(Asm.NE, retF);
+		ldr64(3, 16, Val.OBJ_PROTO);
+		a.cmpR(true, 3, 2); a.bcond(Asm.NE, loop);
+		cold.push(() -> {
+			a.bind(notObj);
+			var notArr = a.newLabel();
+			checkTag(lr, 5); a.bcond(Asm.NE, notArr); // T_ARR (-5)
+			a.logicI(0, true, 16, lr, -1, 0xFFFF);
+			ldr64(3, 16, Val.ARR_PROTO);
+			a.bLabel(walk);
+			a.bind(notArr);
+			checkTag(lr, 6); a.bcond(Asm.EQ, dl); // T_FN (-6) -> deopt; all primitives -> false!
+			a.bLabel(retF);
+		});
+	}
+
 	function boolBranch(v:Int, ifTrue:Bool, target:Int) {
 		if (v == fusedBool) {
 			var ins = fn.insts[v];
+			if (ins.op == SsaOp.INSTANCEOF_FAST) {
+				var other = a.newLabel();
+				if (ifTrue) { emitInstanceof(ins, target, other); a.bLabel(target); }
+				else emitInstanceof(ins, other, target);
+				a.bind(other);
+				return;
+			}
 			var r1 = getGpr(ins.a, 0);
 			if (ins.op == SsaOp.IS_NULLISH) {
 				movI64(16, Val.UNDEF());

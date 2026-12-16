@@ -212,6 +212,34 @@ class SsaOp {
 			|| op == NEW_CELL_H || op == CLOSURE_H;
 	}
 
+	// The root shape objects made with prototype `proto` get, if proto is a prototype object that has one, else
+	// nil. Shapes are permanent and never change; which root shape a prototype holds can, so code that uses the
+	// result as a constant compares it with the prototype's OBJ_OVERFLOW when it runs.
+	@:hxmc.unsafe(gc)
+	public static function ctorRootShape(proto:I64):Ptr {
+		if (!Val.isObj(proto)) return Ptr.nil();
+		var po = Val.asPtr(proto);
+		if (!Heap.isProtoObj(po) || Mem.getI32(po, Val.OBJ_SHAPE_ID) != 0) return Ptr.nil();
+		return Mem.getPtr(po, Val.OBJ_OVERFLOW);
+	}
+
+	// The prototype ALLOC_CTOR_OBJ `al`'s new.target is expected to have: its own if it is a constant, else the
+	// one the call site saw (imm64, set when inlining). A hint: code that relies on it checks it.
+	@:hxmc.unsafe(gc)
+	public static function ctorProtoHint(fn:SsaFunc, al:SsaInst):I64 {
+		var c = al.a >= 0 ? fn.insts[al.a] : null;
+		if (c != null && c.op == CONST_VAL && Val.isFn(c.imm64)) return Mem.getI64(Val.asPtr(c.imm64), Val.FN_CTOR_PROTO);
+		return al.imm64;
+	}
+
+	// The shape id of the root shape ALLOC_CTOR_OBJ `al` expects to give its object, else 0. With al.imm set to it,
+	// the allocation deopts unless its object gets that root shape.
+	@:hxmc.unsafe(gc)
+	public static function ctorRootSid(fn:SsaFunc, al:SsaInst):Int {
+		var rsh = ctorRootShape(ctorProtoHint(fn, al));
+		return rsh.isNull() ? 0 : Mem.getI32(rsh, Val.SH_ID);
+	}
+
 	public static function isInlineNewArr(fn:SsaFunc, ins:SsaInst):Bool {
 		var n = ins.args != null ? ins.args.length : 0;
 		if (n == 0 || n <= Val.ARR_INLINE_VAL_CAP) return true;

@@ -1823,6 +1823,19 @@ class SsaOpt {
 
 		var localShape:Map<Int, Int> = new Map();
 		var localPtr:Map<Int, Int> = new Map();
+		var allocBlk:Map<Int, Int> = new Map();
+		// Block `to` runs whenever block `from` does: the same block, or reached by jumps into blocks with one predecessor
+		function straightChain(from:Null<Int>, to:Int):Bool {
+			if (from == null) return false;
+			var cur:Int = from;
+			for (_ in 0...16) {
+				if (cur == to) return true;
+				var cb = fn.blocks[cur];
+				if (cb.term != SsaTerm.JUMP || cb.succs.length != 1 || fn.blocks[cb.succs[0]].preds.length != 1) return false;
+				cur = cb.succs[0];
+			}
+			return false;
+		}
 		var ptrToObj:Map<Int, Int> = new Map();
 		var undoLocK:Array<Int> = [];
 		var undoLocS:Array<Int> = [];
@@ -2090,6 +2103,16 @@ class SsaOpt {
 							var lsid = localShape.get(ins.a);
 							if (lsid == 0) {
 								// First GUARD_OBJ_SHAPE on fresh ALLOC_CTOR_OBJ: keep guard to verify dynamic root shape, then track!
+								// Unless the allocation can promise that root shape: it does when the prototype it expects
+								// has it, and this guard runs whenever the allocation does (a straight chain of blocks).
+								// The allocation then deopts (before the constructor runs) where this guard would have.
+								var al = fn.insts[ins.a];
+								if (al.op == SsaOp.ALLOC_CTOR_OBJ && (al.imm == 0 || al.imm == ins.imm)
+									&& SsaOp.ctorRootSid(fn, al) == ins.imm && straightChain(allocBlk.get(ins.a), bid)) {
+									al.imm = ins.imm;
+									ins.imm2 = 1; // proven fresh-object shape: untag-only!
+									ins.deoptId = -1;
+								}
 								setLocal(ins.a, ins.imm, ins.id);
 								ptrToObj.set(ins.id, ins.a);
 							} else if (lsid == ins.imm) {
@@ -2392,6 +2415,7 @@ class SsaOpt {
 					case SsaOp.ALLOC_CTOR_OBJ:
 						escapeLocal(ins.a); escapeLocal(ins.b);
 						setLocal(ins.id, 0, -1);
+						allocBlk.set(ins.id, bid);
 					case SsaOp.NEW_ARR_H:
 						escapeLocal(ins.a); escapeLocal(ins.b);
 						if (ins.args != null) for (av in ins.args) escapeLocal(av);
