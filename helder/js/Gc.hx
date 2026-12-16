@@ -52,6 +52,8 @@ class Gc {
 	static var bypassMajorLeft:Int = 0;
 	static var curGcStart:Float = 0.0;
 	static var lastMajorEnd:Float = 0.0;
+	static var cycleSlabs:Int = 0; // the most slabs in use at a collection since the last major one
+	static var lastCycleSlabs:Int = 0; // the same, for the cycle before
 	static var majorMultX2:Int = 5; // half-units for >32MB live: 5=2.5x .. 8=4.0x
 	static var youngProtoStart:Int = 0;
 	public static var minorTotal:Int = 0;
@@ -1093,7 +1095,7 @@ class Gc {
 		var rsz = (end.toI64() - runStart.toI64()).toInt();
 		Mem.setI32(runStart, 0, rsz);
 		Mem.setI32(runStart, 4, 0); // GC_FREE
-		if (rsz >= 16384) {
+		if (rsz >= Heap.MIN_SPAN) {
 			sweepSpanStarts.push(runStart);
 			sweepSpanEnds.push(end);
 		} else if (rsz >= 56 && sweepSpanStarts.length == 0) {
@@ -1112,7 +1114,7 @@ class Gc {
 		var rsz = (end.toI64() - runStart.toI64()).toInt();
 		Mem.setI32(runStart, 0, rsz);
 		Mem.setI32(runStart, 4, 0); // GC_FREE
-		if (rsz >= 16384) {
+		if (rsz >= Heap.MIN_SPAN) {
 			sweepSpanStarts.push(runStart);
 			sweepSpanEnds.push(end);
 		}
@@ -1297,14 +1299,35 @@ class Gc {
 		return sweepRangeMajorImpl(cur, end, true);
 	}
 
+	// Whether a minor sweep of `slab` must look at each dead object for storage to free (sweepRangeMinorExt).
+	// Only young objects die in a minor collection, and the young objects that own storage are listed
+	// (slab.youngExtObjs, unless more than it holds: youngExtOverflow): the dead ones are finalized here,
+	// so that the walk is the plain one, unless the list overflowed. Old objects with storage (slab.hasExt)
+	// do not matter to it.
+	static function minorSweepsExt(slab:GcSlab):Bool {
+		if (!slab.hasExt) return false;
+		if (slab.youngExtOverflow) return true;
+		for (hdr in slab.youngExtObjs) {
+			var kind = Mem.getU8(hdr, 4);
+			if (kind != Val.GC_FREE && Mem.getU8(hdr, 5) == 0) {
+				finalizeDeadObject(hdr, kind);
+				Mem.setI8(hdr, 4, Val.GC_FREE);
+			}
+		}
+		slab.youngExtObjs.resize(0);
+		return false;
+	}
+
 	static function sweep(minor:Bool) {
 		if (minor) {
 			// Keep free spans that do NOT overlap the swept [dirtyLo, dirtyHi) range of dirty slabs!
 			Heap.freeSpans = filterMinorSpans(Heap.freeSpans);
 			Heap.medSpans = filterMinorSpans(Heap.medSpans);
+			Heap.smallSpans = filterMinorSpans(Heap.smallSpans);
 		} else {
 			Heap.freeSpans.resize(0);
 			Heap.medSpans.resize(0);
+			Heap.smallSpans.resize(0);
 			Heap.clearSmallFree();
 		}
 		var keepSlabs:Array<GcSlab> = [];
@@ -1312,7 +1335,15 @@ class Gc {
 		var liveExt:I64 = (0 : I64);
 		var promoted:I64 = (0 : I64);
 		var reclaimed:I64 = (0 : I64);
-		var limFree = (Heap.slabs.length * 3) >>> 2;
+		// Empty slabs kept for reuse: up to 3/4 of the slabs in use, or of the most the heap had in use in the
+		// previous major cycle, so that the slabs a major collection empties are kept for the next cycle as long as
+		// the heap regrows to that size (it maps no slab while one is kept, so keeping them adds nothing to its peak).
+		if (Heap.slabs.length > cycleSlabs) cycleSlabs = Heap.slabs.length;
+		if (!minor) {
+			lastCycleSlabs = cycleSlabs;
+			cycleSlabs = 0;
+		}
+		var limFree = ((Heap.slabs.length > lastCycleSlabs ? Heap.slabs.length : lastCycleSlabs) * 3) >>> 2;
 		var maxFreeSlabs = limFree > 24 ? (limFree < 192 ? limFree : 192) : 24;
 
 		for (slab in Heap.slabs) {
@@ -1331,24 +1362,7 @@ class Gc {
 				}
 				if (!slab.hasOld) {
 					reclaimed += (slab.used.toI64() - slab.base.toI64());
-					if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
-						slab.used = slab.base;
-						slab.dirty = true;
-						slab.bmValid = false;
-						slab.hasOld = false;
-						slab.hasMarked = false;
-						slab.hasExt = false;
-						slab.dirtyLo = slab.base;
-						slab.dirtyHi = slab.base.add(slab.cap);
-						slab.dirtySpans.resize(0);
-						slab.youngExtObjs.resize(0);
-						slab.youngExtOverflow = false;
-						Heap.freeSlabs.push(slab);
-					} else {
-						LibC.free(slab.base);
-						LibC.free(slab.bitmap);
-						Heap.currentSlabBytes -= (slab.cap : I64);
-					}
+					Heap.retireSlab(slab, maxFreeSlabs);
 					continue;
 				} else {
 					for (sp in slab.dirtySpans) {
@@ -1378,7 +1392,7 @@ class Gc {
 
 			// Exact dirtySpans minor sweep for surviving hasOld slabs (avoids scanning untouched old objects!)
 			if (minor && slab.hasOld) {
-				var oldHasExt = slab.hasExt;
+				var oldHasExt = minorSweepsExt(slab);
 				for (sp in slab.dirtySpans) {
 					var end = sp.isTail ? slab.used : sp.limit;
 					sweepSpanStarts.resize(0);
@@ -1393,12 +1407,12 @@ class Gc {
 					if (sp.isTail) {
 						if (!runStart.isNull()) slab.used = runStart;
 						var tailRem = (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt();
-						if (tailRem >= 16384) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
+						if (tailRem >= Heap.MIN_SPAN) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
 					} else if (!runStart.isNull()) {
 						var rsz = (end.toI64() - runStart.toI64()).toInt();
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0);
-						if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
+						if (rsz >= Heap.MIN_SPAN) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
 					}
 				}
 				slab.dirty = false;
@@ -1437,25 +1451,7 @@ class Gc {
 					}
 				}
 				reclaimed += (slab.used.toI64() - slab.base.toI64());
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
-					slab.used = slab.base;
-					slab.dirty = true;
-					slab.bmValid = false;
-					slab.hasOld = false;
-					slab.hasMarked = false;
-					slab.hasExt = false;
-					slab.dirtyLo = slab.base;
-					slab.dirtyHi = slab.base.add(slab.cap);
-					slab.dirtySpans.resize(0);
-					slab.youngExtObjs.resize(0);
-					slab.youngExtOverflow = false;
-					slab.dirtyBmValid = false;
-					Heap.freeSlabs.push(slab);
-				} else {
-					LibC.free(slab.base);
-					LibC.free(slab.bitmap);
-					Heap.currentSlabBytes -= (slab.cap : I64);
-				}
+				Heap.retireSlab(slab, maxFreeSlabs);
 				continue;
 			}
 			var walkStart = slab.base;
@@ -1504,7 +1500,7 @@ class Gc {
 				if (swLive > (0 : I64)) slabLive++;
 				slabHadDead = swReclaimed > (0 : I64);
 			} else {
-				runStart = oldHasExt ? sweepRangeMinorExt(cur, end, bm, baseI, bmValid) : sweepRangeMinor(cur, end, bm, baseI, bmValid);
+				runStart = minorSweepsExt(slab) ? sweepRangeMinorExt(cur, end, bm, baseI, bmValid) : sweepRangeMinor(cur, end, bm, baseI, bmValid);
 				promoted += swPromoted;
 				reclaimed += swReclaimed;
 				if (swLive > (0 : I64)) slabLive++;
@@ -1512,25 +1508,7 @@ class Gc {
 
 			if (slabLive == 0) {
 				// Entire slab is dead! Reclaim immediately!
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
-					slab.used = slab.base;
-					slab.dirty = true;
-					slab.bmValid = false;
-					slab.hasOld = false;
-					slab.hasMarked = false;
-					slab.hasExt = false;
-					slab.dirtyLo = slab.base;
-					slab.dirtyHi = slab.base.add(slab.cap);
-					slab.dirtySpans.resize(0);
-					slab.youngExtObjs.resize(0);
-					slab.youngExtOverflow = false;
-					slab.dirtyBmValid = false;
-					Heap.freeSlabs.push(slab);
-				} else {
-					LibC.free(slab.base);
-					LibC.free(slab.bitmap);
-					Heap.currentSlabBytes -= (slab.cap : I64);
-				}
+				Heap.retireSlab(slab, maxFreeSlabs);
 			} else {
 				var reachedUsed = end.toI64() == slab.used.toI64();
 				if (!runStart.isNull()) {
@@ -1540,7 +1518,7 @@ class Gc {
 						var rsz = (end.toI64() - runStart.toI64()).toInt();
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0); // GC_FREE
-						if (rsz >= 16384) {
+						if (rsz >= Heap.MIN_SPAN) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(end);
 						} else if (!minor && rsz >= 56 && sweepSpanStarts.length == 0) {
@@ -1565,14 +1543,14 @@ class Gc {
 					Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
 				}
 				var tailRem = reachedUsed ? (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt() : 0;
-				if (!minor && sweepSpanStarts.length == 0 && tailRem < 16384 && sweepSmallStarts.length > 0) {
-					// Fragmented old slab with no >=16KB spans: recycle all 48..16383B holes via intrusive free-lists!
+				if (!minor && sweepSpanStarts.length == 0 && tailRem < Heap.MIN_SPAN && sweepSmallStarts.length > 0) {
+					// Fragmented old slab with no spans of MIN_SPAN or more: recycle all smaller holes via intrusive free-lists!
 					for (k in 0...sweepSmallStarts.length) {
 						Heap.pushSmallFree(sweepSmallStarts[k], sweepSmallSizes[k]);
 					}
 					slab.bmValid = false;
 				}
-				if (reachedUsed && tailRem >= 16384) {
+				if (reachedUsed && tailRem >= Heap.MIN_SPAN) {
 					Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
 				}
 			}
@@ -1584,7 +1562,7 @@ class Gc {
 		var allocInNurs = Heap.bytesSinceGC;
 		Heap.bytesSinceGC = (0 : I64);
 		var minNurs = (8 * 1024 * 1024 : I64);
-		var maxNurs = (32 * 1024 * 1024 : I64);
+		var maxNurs = (16 * 1024 * 1024 : I64);
 		var maxBypass = (224 * 1024 * 1024 : I64);
 		if (minor) {
 			oldBytes += promoted;
@@ -1596,10 +1574,9 @@ class Gc {
 			} else {
 				highSurvStreak = 0;
 			}
-			var adaptCap = Heap.currentSlabBytes >= (40 * 1024 * 1024 : I64) ? (32 * 1024 * 1024 : I64) : (24 * 1024 * 1024 : I64);
 			if (promoted <= (Heap.gcThreshold >>> 3)) {
 				lowSurvStreak++;
-				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < adaptCap) {
+				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < maxNurs) {
 					adaptNurs += (4 * 1024 * 1024 : I64);
 					lowSurvStreak = 0;
 				}
@@ -1705,9 +1682,10 @@ class Gc {
 		internMs += (t2 - t1) * 1000.0;
 		sweepMs += (t3 - t2) * 1000.0;
 		// Install a fresh bump span so JIT inline allocation resumes at full speed
-		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0) {
+		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0 || Heap.smallSpans.length > 0) {
 			Heap.installBestSpan(4096);
 		}
+		Heap.settleSlack(Ptr.nil());
 		Heap.youngShapeStart = Heap.allShapes.length;
 		youngProtoStart = Ir.protos.length;
 		Heap.dirtyIcVals.resize(0);

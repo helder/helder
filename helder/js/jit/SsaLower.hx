@@ -1770,7 +1770,7 @@ class SsaLower {
 		if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
 		var d = g.defReg(ins.id);
 		if (!rsh.isNull()) {
-			var size = Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+			var size = Heap.ctorAllocSize(rsh);
 			if (!known) g.branchPtrConst(NE, proto, hint, generic);
 			g.movePtrConst(ctl, Val.asPtr(hint).toI64());
 			g.loadPtr(ctl, ctl, Val.OBJ_OVERFLOW);
