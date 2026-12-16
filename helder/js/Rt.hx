@@ -1079,6 +1079,7 @@ class Rt {
 		symToStringTag        = Heap.newSym(Heap.internHx("Symbol.toStringTag"), Ptr.nil());
 		symToPrimitive        = Heap.newSym(Heap.internHx("Symbol.toPrimitive"), Ptr.nil());
 		symHasInstance        = Heap.newSym(Heap.internHx("Symbol.hasInstance"), Ptr.nil());
+		Heap.hasInstanceKey = symHasInstance;
 		symSpecies            = Heap.newSym(Heap.internHx("Symbol.species"), Ptr.nil());
 		symIsConcatSpreadable = Heap.newSym(Heap.internHx("Symbol.isConcatSpreadable"), Ptr.nil());
 		symMatch              = Heap.newSym(Heap.internHx("Symbol.match"), Ptr.nil());
@@ -2717,20 +2718,51 @@ class Rt {
 		return false;
 	}
 
+	// InstanceofOperator (ECMA-262 13.10.2) and OrdinaryHasInstance (7.3.21). Throws (hasExc) on a TypeError.
+	// Bound functions do not exist in this runtime yet, so OrdinaryHasInstance has no bound-target step.
 	public static function instanceofOp(v:I64, ctor:I64):Bool {
-		if (!Val.isFn(ctor)) return false;
-		var targetProto = fnGetCtorProto(Val.asPtr(ctor));
-		if (!Val.isObj(targetProto)) return false;
-		var cur:I64;
-		if (Val.isObj(v)) cur = Mem.getI64(Val.asPtr(v), Val.OBJ_PROTO);
-		else if (Val.isArr(v)) cur = Mem.getI64(Val.asPtr(v), Val.ARR_PROTO);
-		else if (Val.isFn(v)) cur = fnProto;
-		else return false;
-		while (Val.isObj(cur)) {
-			if (cur == targetProto) return true;
-			cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
+		if (!Val.isObj(ctor) && !Val.isArr(ctor) && !Val.isFn(ctor)) {
+			throwError("TypeError", "Right-hand side of 'instanceof' is not an object");
+			return false;
 		}
-		return false;
+		// GetMethod(target, @@hasInstance): Function.prototype's is the ordinary one and cannot change, so only a
+		// key some object was given, or a proxy, can make a difference
+		if (Heap.hasInstanceSeen || ProxyRt.hasAnyProxy) {
+			var h = getProp(ctor, symHasInstance);
+			if (hasExc) return false;
+			if (h != Val.UNDEF() && h != Val.NULL()) {
+				if (!Val.isFn(h)) {
+					throwError("TypeError", "Symbol.hasInstance is not a function");
+					return false;
+				}
+				var arg = Mem.stack(8);
+				Mem.setI64(arg, 0, v);
+				var r = callJsFn(h, ctor, arg, 1);
+				if (r == Val.EXC() || hasExc) return false;
+				return truthy(r);
+			}
+		}
+		if (!Val.isFn(ctor)) {
+			throwError("TypeError", "Right-hand side of 'instanceof' is not callable");
+			return false;
+		}
+		if (!Val.isObj(v) && !Val.isArr(v) && !Val.isFn(v)) return false;
+		var targetProto = fnGetCtorProto(Val.asPtr(ctor));
+		if (!Val.isObj(targetProto) && !Val.isArr(targetProto) && !Val.isFn(targetProto)) {
+			throwError("TypeError", "Function has non-object prototype in instanceof check");
+			return false;
+		}
+		var plain = !ProxyRt.hasAnyProxy; // without proxies, an object's prototype is its OBJ_PROTO
+		var cur = plain && Val.isObj(v) ? Mem.getI64(Val.asPtr(v), Val.OBJ_PROTO) : getPrototypeOf(v);
+		while (true) {
+			if (cur == targetProto) return true;
+			if (plain && Val.isObj(cur)) {
+				cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
+				continue;
+			}
+			if (cur == Val.NULL() || hasExc) return false;
+			cur = getPrototypeOf(cur);
+		}
 	}
 
 	// ---- ArrayBuffer & DataView Helpers ----

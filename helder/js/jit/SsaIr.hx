@@ -2,6 +2,7 @@ package helder.js.jit;
 
 import helder.js.Gc;
 import helder.js.Ir;
+import helder.js.ProxyRt;
 import helder.js.Rt;
 import helder.js.Val;
 import helder.js.jit.JitA64;
@@ -1523,7 +1524,11 @@ class SsaBuilder {
 						cur[ra] = h.id;
 
 					case IrOp.INSTANCEOF:
-						if (!p.hasDeoptedPc1(pc)) {
+						if (!p.hasDeoptedPc1(pc) && !Heap.hasInstanceSeen && !ProxyRt.hasAnyProxy) {
+							// the inline walk is ordinary instanceof: valid while no object has a Symbol.hasInstance key
+							// (giving one bumps the prototype epoch)
+							var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+							ge.imm = Heap.protoEpoch; ge.deoptId = deoptAt(pc);
 							var r = fn.addInst(b, SsaOp.INSTANCEOF_FAST, SsaRep.BOOL);
 							r.a = boxIfNeeded(readVal(rb));
 							r.b = boxIfNeeded(readVal(c));

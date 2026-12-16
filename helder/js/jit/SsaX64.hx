@@ -3827,11 +3827,19 @@ class SsaX64 {
 		a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.E, retT);
 		movI64(Asm.RAX, -Val.TAG_OBJ()); // RDX + RAX: the pointer of an object, else >= 2^48
 		a.bind(loop);
+		var notObjLink = a.newLabel();
 		a.lea(8, Asm.R11, JitX64.mem(Asm.RDX, 0, Asm.RAX, 1));
 		aluRipConst(Asm.CMP, Asm.R11, (1 : I64) << 48);
-		a.jcc(CC.AE, retF);
+		a.jcc(CC.AE, notObjLink);
 		a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.OBJ_PROTO));
 		a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.NE, loop);
+		cold.push(() -> {
+			// the chain ends at null; a function or array link takes the generic walk
+			a.bind(notObjLink);
+			aluRipConst(Asm.CMP, Asm.RDX, Val.NULL());
+			a.jcc(CC.E, retF);
+			a.jmp(dl);
+		});
 		cold.push(() -> {
 			a.bind(notObj);
 			var notArr = a.newLabel();

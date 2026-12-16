@@ -3754,12 +3754,21 @@ class SsaA64 {
 		// x3 = a prototype of lhs: walk the chain while it holds objects
 		a.bind(walk);
 		a.cmpR(true, 3, 2); a.bcond(Asm.EQ, retT);
+		var notObjLink = a.newLabel();
 		a.bind(loop);
 		a.addSubR(2, true, 16, 3, 4);
 		a.logicI(3, true, Asm.ZR, 16, 0, 0xFFFF0000);
-		a.bcond(Asm.NE, retF);
+		a.bcond(Asm.NE, notObjLink);
 		ldr64(3, 16, Val.OBJ_PROTO);
 		a.cmpR(true, 3, 2); a.bcond(Asm.NE, loop);
+		cold.push(() -> {
+			// the chain ends at null; a function or array link takes the generic walk
+			a.bind(notObjLink);
+			ldrConst(16, Val.NULL());
+			a.cmpR(true, 3, 16);
+			a.bcond(Asm.EQ, retF);
+			a.bLabel(dl);
+		});
 		cold.push(() -> {
 			a.bind(notObj);
 			var notArr = a.newLabel();

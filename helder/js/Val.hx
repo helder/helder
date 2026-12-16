@@ -1443,6 +1443,18 @@ class Heap {
 		return -1;
 	}
 
+	// Symbol.hasInstance, and whether any object was ever given it as a key: until then instanceof is ordinary
+	// everywhere (compiled code relies on it through the prototype epoch, bumped when that changes)
+	public static var hasInstanceKey:Ptr = Ptr.nil();
+	public static var hasInstanceSeen:Bool = false;
+
+	static inline function noteNewKey(key:Ptr) {
+		if (key == hasInstanceKey && !hasInstanceSeen && !key.isNull()) {
+			hasInstanceSeen = true;
+			bumpEpoch();
+		}
+	}
+
 	public static function shapeAdd(sh:Ptr, key:Ptr):Ptr {
 		var tk = Mem.getPtr(sh, Val.SH_TKEY);
 		if (tk == key) return Mem.getPtr(sh, Val.SH_TDST);
@@ -1454,6 +1466,7 @@ class Heap {
 			}
 		}
 		noteShapeLeft(Mem.getI32(sh, Val.SH_ID)); // the first transition from sh
+		noteNewKey(key);
 		var nsh = permAllocZero(Val.SH_SIZE);
 		Mem.setI32(nsh, Val.SH_ID, nextShapeId++);
 		Mem.setI32(nsh, Val.SH_COUNT, Mem.getI32(sh, Val.SH_COUNT) + 1);
@@ -1565,6 +1578,7 @@ class Heap {
 		while (true) {
 			var k = Mem.getPtr(entries, idx * 16);
 			if (k.isNull()) {
+				noteNewKey(key);
 				var slot = firstTomb >= 0 ? firstTomb : idx;
 				Mem.setPtr(entries, slot * 16, key);
 				Mem.setI64(entries, slot * 16 + 8, val);

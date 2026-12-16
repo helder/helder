@@ -696,7 +696,10 @@ class JitA64 {
 	}
 	@:hxmc.callback @:hxmc.fast static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
 	@:hxmc.callback @:hxmc.fast static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));
-	@:hxmc.callback @:hxmc.fast static function hInstOf(v:I64, c:I64):I64 return Val.ofBool(Rt.instanceofOp(v, c));
+	@:hxmc.callback @:hxmc.fast static function hInstOf(v:I64, c:I64):I64 {
+		var r = Rt.instanceofOp(v, c);
+		return Rt.hasExc ? Val.EXC() : Val.ofBool(r);
+	}
 	@:hxmc.callback @:hxmc.fast static function hDelElem(o:I64, k:I64):I64 return Rt.delElem(o, k);
 	@:hxmc.callback @:hxmc.fast static function hStrSplit(s:I64, sep:I64):I64 return Rt.strSplit1(s, sep);
 	@:hxmc.callback @:hxmc.fast static function hStrMatch(s:I64, pat:I64):I64 return Rt.strMatch1(s, pat);
@@ -2608,7 +2611,7 @@ class JitA64 {
 				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); storeV(ra, 0);
 				setKnownInt(ra, false);
 			case IrOp.INSTANCEOF:
-				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); storeV(ra, 0);
+				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); checkExc(); storeV(ra, 0);
 				setKnownInt(ra, false);
 			case IrOp.IS_NULLISH:
 				var r1 = regOf(rb, 0);
