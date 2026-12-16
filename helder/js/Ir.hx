@@ -477,6 +477,17 @@ class Ir {
 	public static inline function bOf(w0:Int):Int return (w0 >>> 20) & 0xFFF;
 
 	// Compile a helder.js.eval.Code (and all nested child functions) into Proto IR
+	// the closure just made, which a set_name or a define_method that follows names (its proto id, -1: none)
+	static var namedClosure = -1;
+
+	// a function's code given the name SetFunctionName gives it (prefix "get "/"set " for accessors), where its
+	// own is empty: the name its functions report (Rt.fnVirtualName)
+	static function nameClosure(pid:Int, name:String, prefix:String) {
+		if (pid < 0 || pid >= protos.length) return;
+		var p = protos[pid];
+		if (p.name == "<anon>" || p.name == "" || prefix != "" && p.name == name) p.name = prefix + name;
+	}
+
 	public static function compile(c:Code, isScript:Bool = false):Proto {
 		Resolve.ensureCompiled(c);
 		var pid = protos.length;
@@ -869,6 +880,8 @@ class Ir {
 			var op = qcode[pc];
 			var sz = Op.SIZE[op];
 			var next = pc + 1 + sz;
+			// (the function a set_name or define_method next names: only through these)
+			if (op != Op.set_name && op != Op.set_home_object && op != Op.define_method && op != Op.line_num && op != Op.nop) namedClosure = -1;
 
 			switch op {
 				case Op.nop | Op.line_num | Op.enter_scope | Op.leave_scope | Op.label:
@@ -914,6 +927,7 @@ class Ir {
 				case Op.fclosure:
 					var cid = childProtoIds.get(qcode[pc + 1]);
 					emit(IrOp.CLOSURE, S(sp), 0, cid != null ? cid : 0);
+					namedClosure = cid != null ? cid : -1;
 
 				case Op.array_from:
 					var n = qcode[pc + 1];
@@ -1114,7 +1128,9 @@ class Ir {
 				case Op.set_proto:
 					emit(IrOp.SET_PROTO, S(sp - 2), S(sp - 1), 0);
 				case Op.set_name | Op.set_name_computed:
-					// no-op for perf (optional name)
+					// (SetFunctionName where the name is known when compiled: the function's code is named, so its
+					// `name` costs nothing when the closure is made; a computed one stays anonymous)
+					if (op == Op.set_name) nameClosure(namedClosure, constName(qcode[pc + 1]), "");
 				case Op.delete_:
 					emit(IrOp.DEL_ELEM, S(sp - 2), S(sp - 2), S(sp - 1));
 
@@ -1330,6 +1346,7 @@ class Ir {
 				case Op.define_method:
 					var mname = constName(qcode[pc + 1]);
 					var flags = qcode[pc + 2];
+					nameClosure(namedClosure, mname, (flags & 3) == 1 ? "get " : (flags & 3) == 2 ? "set " : "");
 					var ki = addConst(Val.ofStr(Heap.internHx(mname)));
 					emit(IrOp.DEF_METHOD, S(sp - 2), S(sp - 1), (ki & 0xFFFF) | (flags << 16));
 				case Op.define_method_computed:

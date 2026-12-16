@@ -20,6 +20,7 @@ import hxmc.unsafe.Ptr;
 // Per-engine-instance Haxe <-> JS host binding state (zero global leaks, GC-safe slot table).
 class HostState {
 	public var nativeFns:Array<(I64, Array<I64>, I64) -> I64> = [];
+	public var nativeNames:Array<String> = []; // each host function's name (Rt.fnVirtualValue)
 	public var hostObjs:Array<Dynamic> = [];
 	public var freeSlots:Array<Int> = [];
 	public var hasHostObjs:Bool = false;
@@ -125,6 +126,21 @@ class Host {
 		return Val.ofObj(o);
 	}
 
+	// a host function's name (its id is its FN_HOME), or set it: false where the function is no host function
+	public static function nativeName(f:Ptr):String {
+		var idv = Mem.getI64(f, Val.FN_HOME);
+		if (state == null || !Val.isInt(idv)) return "";
+		var id = Val.asInt(idv);
+		return id >= 0 && id < state.nativeNames.length && state.nativeNames[id] != null ? state.nativeNames[id] : "";
+	}
+
+	public static function setNativeName(f:Ptr, name:String):Bool {
+		var idv = Mem.getI64(f, Val.FN_HOME);
+		if (state == null || !Val.isInt(idv)) return false;
+		state.nativeNames[Val.asInt(idv)] = name;
+		return true;
+	}
+
 	public static function getHostObj(v:I64):Dynamic {
 		if (!Val.isObj(v) || state == null || symHostSlot.isNull()) return null;
 		var o = Val.asPtr(v);
@@ -139,9 +155,7 @@ class Host {
 		var id = state.nativeFns.length;
 		state.nativeFns.push(cb);
 		var fn = Rt.makeBoundNative(B_HOST_CALL, arity, Val.ofInt(id));
-		if (name != null && name.length > 0) {
-			Rt.fnSetProp(Val.asPtr(fn), Rt.sName, Val.ofStr(Heap.internHx(name)));
-		}
+		state.nativeNames[id] = name == null ? "" : name;
 		return fn;
 	}
 

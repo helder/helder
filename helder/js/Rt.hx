@@ -713,9 +713,14 @@ class Rt {
 		}
 		var kind = flags & 3;
 		var en = (flags & 4) != 0;
+		// (a method or accessor is defined, not assigned: a function's virtual name or length is replaced)
+		if (Val.isFn(objVal)) fnMaterialize(Val.asPtr(objVal), key);
 		if (kind == 0) {
-			setProp(objVal, key, fnVal);
-			if (!en) markNonEnum(objVal, key);
+			// (no setter run)
+			var mo = objBackingPtr(objVal);
+			if (mo.isNull()) return;
+			defineOwnRaw(mo, key, fnVal, en ? 0 : Val.A_HIDDEN);
+			if (Heap.isProtoObj(mo)) Heap.bumpEpoch();
 			return;
 		}
 		var o = objBackingPtr(objVal);
@@ -730,11 +735,22 @@ class Rt {
 	public static function defineMethodComp(objVal:I64, keyVal:I64, fnVal:I64, flags:Int):I64 {
 		var kp = toPropKey(keyVal);
 		if (hasExc) return Val.EXC();
+		// (SetFunctionName with the key computed: "[description]" for a symbol, "get "/"set " for an accessor)
+		if (Val.isFn(fnVal) && Mem.getI32(Val.asPtr(fnVal), Val.FN_PROTO_ID) >= 0 && fnVirtual(Val.asPtr(fnVal), sName)
+			&& Heap.strLen(Val.asPtr(fnVirtualValue(Val.asPtr(fnVal), sName))) == 0) {
+			var base = if (Heap.isSymPtr(kp)) {
+				var d = Mem.getPtr(kp, Val.SYM_DESC);
+				d.isNull() ? "" : "[" + Heap.toHx(d) + "]";
+			} else Heap.toHx(kp);
+			var kind = flags & 3;
+			fnDefineOwn(Val.asPtr(fnVal), sName, Val.ofStr(Heap.fromHx((kind == 1 ? "get " : kind == 2 ? "set " : "") + base)));
+		}
 		defineMethod(objVal, kp, fnVal, flags);
 		return Val.UNDEF();
 	}
 
 	public static function defineAccessorFast(objVal:I64, key:Ptr, getVal:I64, setVal:I64, en:Bool, cf:Bool):Void {
+		if (Val.isFn(objVal)) fnMaterialize(Val.asPtr(objVal), key);
 		var o = objBackingPtr(objVal);
 		if (o.isNull()) return;
 		defineOwnRaw(o, key, accessorPair(getVal, setVal), Val.A_ACCESSOR | (en ? 0 : Val.A_HIDDEN) | (cf ? 0 : Val.A_PERMANENT));
@@ -826,6 +842,7 @@ class Rt {
 	}
 
 	public static function defineOwnPropDesc(objVal:I64, key:Ptr, d:FullDesc):I64 {
+		if (Val.isFn(objVal)) fnMaterialize(Val.asPtr(objVal), key);
 		var o = objBackingPtr(objVal);
 		if (o.isNull()) return throwError("TypeError", "Object.defineProperty called on non-object");
 		var hasGet = d.hasG, hasSet = d.hasS, hasVal = d.hasV, hasW = d.hasW, hasE = d.hasE, hasC = d.hasC;
@@ -907,20 +924,9 @@ class Rt {
 			var pr = Mem.getPtr(fp, Val.FN_PROPS);
 			var hasInProps = !pr.isNull() && objGetOwn(pr, key) != Val.HOLE();
 			if (!hasInProps) {
-				if (key == sName) {
-					var pid = Mem.getI32(fp, Val.FN_PROTO_ID);
-					var nm = (pid >= 0 && pid < Ir.protos.length) ? Ir.protos[pid].name : "";
-					if (nm == "<anon>" || nm == "<script>") nm = "";
+				if (fnVirtual(fp, key)) {
 					var out = Heap.newObj(objProto);
-					objSetOwn(out, sValue, Val.ofStr(Heap.fromHx(nm)));
-					objSetOwn(out, Heap.internHx("writable"), Val.FALSE());
-					objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
-					objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
-					return Val.ofObj(out);
-				}
-				if (key == sLength) {
-					var out = Heap.newObj(objProto);
-					objSetOwn(out, sValue, Val.ofInt(Mem.getI32(fp, Val.FN_ARITY)));
+					objSetOwn(out, sValue, fnVirtualValue(fp, key));
 					objSetOwn(out, Heap.internHx("writable"), Val.FALSE());
 					objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
 					objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
@@ -1136,6 +1142,80 @@ class Rt {
 		return Val.isFn(v) && Mem.getI32(Val.asPtr(v), Val.FN_PROTO_ID) == -(bid + 1);
 	}
 
+	// ---- A function's name and length ----
+	// Own properties, not writable, enumerable or configurable... configurable: ECMA-262 10.2.9-10. Until a
+	// program redefines or deletes one they are virtual, made from the function: a JS function's code's name
+	// (Ir.nameClosure for inferred names) and arity, a native's registered name (builtinNames, by builtin id;
+	// a host function's in Host) and arity. FN_OWN_NAME/FN_OWN_LENGTH (header bits) say the property is its
+	// properties object's from then on (or gone). No function needs a properties object for them.
+	public static inline var FN_OWN_NAME = 0x10;
+	public static inline var FN_OWN_LENGTH = 0x20;
+	static var builtinNames:Array<String> = [];
+
+	public static inline function fnVirtual(f:Ptr, key:Ptr):Bool {
+		return key == sName ? (Mem.getU16(f, -2) & FN_OWN_NAME) == 0 : key == sLength && (Mem.getU16(f, -2) & FN_OWN_LENGTH) == 0;
+	}
+
+	public static function fnVirtualValue(f:Ptr, key:Ptr):I64 {
+		if (key == sLength) return Val.ofInt(Mem.getI32(f, Val.FN_ARITY));
+		var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+		var n:String = null;
+		if (pid >= 0) {
+			n = pid < Ir.protos.length ? Ir.protos[pid].name : "";
+			if (n == "<anon>" || n == "<script>") n = "";
+		} else {
+			var bid = -pid - 1;
+			n = bid == Host.B_HOST_CALL ? Host.nativeName(f) : bid < builtinNames.length ? builtinNames[bid] : null;
+		}
+		return n == null || n == "" ? Val.ofStr(Heap.emptyStr) : Val.ofStr(Heap.internHx(n));
+	}
+
+	// the virtual name or length made a real property (before a program redefines or deletes it)
+	public static function fnMaterialize(f:Ptr, key:Ptr) {
+		if (fnVirtual(f, key)) fnDefineOwn(f, key, fnVirtualValue(f, key));
+	}
+
+	static function fnDefineOwn(f:Ptr, key:Ptr, val:I64) {
+		Mem.setI16(f, -2, Mem.getU16(f, -2) | (key == sName ? FN_OWN_NAME : FN_OWN_LENGTH));
+		defineOwnRaw(fnEnsureProps(f), key, val, Val.A_HIDDEN | Val.A_READONLY);
+	}
+
+	// a native function made with its name
+	public static function nativeFn(name:String, bid:Int, arity:Int):I64 {
+		var f = makeNativeFn(bid, arity);
+		setNativeName(f, name);
+		return f;
+	}
+
+	// a native's name: by its builtin id where that is its own, else (an id shared by functions of other names,
+	// a bound function) its own property
+	public static function setNativeName(fnVal:I64, name:String) {
+		var f = Val.asPtr(fnVal);
+		var pid = Mem.getI32(f, Val.FN_PROTO_ID);
+		var bid = -pid - 1;
+		if (pid < 0 && bid == Host.B_HOST_CALL && Host.setNativeName(f, name)) return;
+		if (pid < 0 && bid != Host.B_HOST_CALL && bid != B_BOUND_CALL) {
+			while (builtinNames.length <= bid) builtinNames.push(null);
+			if (builtinNames[bid] == null) {
+				builtinNames[bid] = name;
+				return;
+			}
+			if (builtinNames[bid] == name) return;
+		}
+		fnDefineOwn(f, sName, Val.ofStr(Heap.internHx(name)));
+	}
+
+	// the builtins left unnamed when installed: a global's value is named after the global
+	static function nameGlobalNatives() {
+		for (g in 0...Ir.globalNames.length) {
+			var v = Mem.getI64(Ir.globals, g * 8);
+			if (!Val.isFn(v)) continue;
+			var pid = Mem.getI32(Val.asPtr(v), Val.FN_PROTO_ID);
+			var bid = -pid - 1;
+			if (pid < 0 && bid != Host.B_HOST_CALL && (bid >= builtinNames.length || builtinNames[bid] == null)) setNativeName(v, Ir.globalNames[g]);
+		}
+	}
+
 	public static function makeNativeFn(builtinId:Int, arity:Int):I64 {
 		return Val.ofFn(Heap.newFn(-(builtinId + 1), arity, Ptr.nil(), Ptr.nil(), Val.NULL()));
 	}
@@ -1234,7 +1314,7 @@ class Rt {
 
 		inline function defM(proto:I64, name:String, bid:Int, arity:Int) {
 			var ks = Heap.internHx(name);
-			objSetOwn(Val.asPtr(proto), ks, makeNativeFn(bid, arity));
+			objSetOwn(Val.asPtr(proto), ks, nativeFn(name, bid, arity));
 			markNonEnum(proto, ks);
 		}
 
@@ -1384,38 +1464,38 @@ class Rt {
 
 		// Global console
 		var cons = Heap.newObj(objProto);
-		objSetOwn(cons, Heap.internHx("log"), makeNativeFn(B_CONSOLE_LOG, 1));
-		objSetOwn(cons, Heap.internHx("error"), makeNativeFn(B_CONSOLE_ERR, 1));
+		objSetOwn(cons, Heap.internHx("log"), nativeFn("log", B_CONSOLE_LOG, 1));
+		objSetOwn(cons, Heap.internHx("error"), nativeFn("error", B_CONSOLE_ERR, 1));
 		Ir.setGlobal("console", Val.ofObj(cons));
 
 		// Global Math
 		var math = Heap.newObj(objProto);
-		objSetOwn(math, Heap.internHx("abs"), makeNativeFn(B_MATH_ABS, 1));
-		objSetOwn(math, Heap.internHx("floor"), makeNativeFn(B_MATH_FLOOR, 1));
-		objSetOwn(math, Heap.internHx("ceil"), makeNativeFn(B_MATH_CEIL, 1));
-		objSetOwn(math, Heap.internHx("round"), makeNativeFn(B_MATH_ROUND, 1));
-		objSetOwn(math, Heap.internHx("trunc"), makeNativeFn(B_MATH_TRUNC, 1));
-		objSetOwn(math, Heap.internHx("sqrt"), makeNativeFn(B_MATH_SQRT, 1));
-		objSetOwn(math, Heap.internHx("sin"), makeNativeFn(B_MATH_SIN, 1));
-		objSetOwn(math, Heap.internHx("cos"), makeNativeFn(B_MATH_COS, 1));
-		objSetOwn(math, Heap.internHx("tan"), makeNativeFn(B_MATH_TAN, 1));
-		objSetOwn(math, Heap.internHx("atan2"), makeNativeFn(B_MATH_ATAN2, 2));
-		objSetOwn(math, Heap.internHx("log1p"), makeNativeFn(B_MATH_LOG1P, 1));
-		objSetOwn(math, Heap.internHx("expm1"), makeNativeFn(B_MATH_EXPM1, 1));
-		objSetOwn(math, Heap.internHx("cbrt"), makeNativeFn(B_MATH_CBRT, 1));
-		objSetOwn(math, Heap.internHx("hypot"), makeNativeFn(B_MATH_HYPOT, 2));
+		objSetOwn(math, Heap.internHx("abs"), nativeFn("abs", B_MATH_ABS, 1));
+		objSetOwn(math, Heap.internHx("floor"), nativeFn("floor", B_MATH_FLOOR, 1));
+		objSetOwn(math, Heap.internHx("ceil"), nativeFn("ceil", B_MATH_CEIL, 1));
+		objSetOwn(math, Heap.internHx("round"), nativeFn("round", B_MATH_ROUND, 1));
+		objSetOwn(math, Heap.internHx("trunc"), nativeFn("trunc", B_MATH_TRUNC, 1));
+		objSetOwn(math, Heap.internHx("sqrt"), nativeFn("sqrt", B_MATH_SQRT, 1));
+		objSetOwn(math, Heap.internHx("sin"), nativeFn("sin", B_MATH_SIN, 1));
+		objSetOwn(math, Heap.internHx("cos"), nativeFn("cos", B_MATH_COS, 1));
+		objSetOwn(math, Heap.internHx("tan"), nativeFn("tan", B_MATH_TAN, 1));
+		objSetOwn(math, Heap.internHx("atan2"), nativeFn("atan2", B_MATH_ATAN2, 2));
+		objSetOwn(math, Heap.internHx("log1p"), nativeFn("log1p", B_MATH_LOG1P, 1));
+		objSetOwn(math, Heap.internHx("expm1"), nativeFn("expm1", B_MATH_EXPM1, 1));
+		objSetOwn(math, Heap.internHx("cbrt"), nativeFn("cbrt", B_MATH_CBRT, 1));
+		objSetOwn(math, Heap.internHx("hypot"), nativeFn("hypot", B_MATH_HYPOT, 2));
 		var mUnaries = ["asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "log2", "log10"];
 		for (mi in 0...mUnaries.length) objSetOwn(math, Heap.internHx(mUnaries[mi]), makeBoundNative(B_MATH_UNARY, 1, Val.ofInt(mi)));
-		objSetOwn(math, Heap.internHx("exp"), makeNativeFn(B_MATH_EXP, 1));
-		objSetOwn(math, Heap.internHx("log"), makeNativeFn(B_MATH_LOG, 1));
-		objSetOwn(math, Heap.internHx("pow"), makeNativeFn(B_MATH_POW, 2));
-		objSetOwn(math, Heap.internHx("min"), makeNativeFn(B_MATH_MIN, 2));
-		objSetOwn(math, Heap.internHx("max"), makeNativeFn(B_MATH_MAX, 2));
-		objSetOwn(math, Heap.internHx("imul"), makeNativeFn(B_MATH_IMUL, 2));
-		objSetOwn(math, Heap.internHx("clz32"), makeNativeFn(B_MATH_CLZ32, 1));
-		objSetOwn(math, Heap.internHx("fround"), makeNativeFn(B_MATH_FROUND, 1));
-		objSetOwn(math, Heap.internHx("sign"), makeNativeFn(B_MATH_SIGN, 1));
-		objSetOwn(math, Heap.internHx("random"), makeNativeFn(B_MATH_RANDOM, 0));
+		objSetOwn(math, Heap.internHx("exp"), nativeFn("exp", B_MATH_EXP, 1));
+		objSetOwn(math, Heap.internHx("log"), nativeFn("log", B_MATH_LOG, 1));
+		objSetOwn(math, Heap.internHx("pow"), nativeFn("pow", B_MATH_POW, 2));
+		objSetOwn(math, Heap.internHx("min"), nativeFn("min", B_MATH_MIN, 2));
+		objSetOwn(math, Heap.internHx("max"), nativeFn("max", B_MATH_MAX, 2));
+		objSetOwn(math, Heap.internHx("imul"), nativeFn("imul", B_MATH_IMUL, 2));
+		objSetOwn(math, Heap.internHx("clz32"), nativeFn("clz32", B_MATH_CLZ32, 1));
+		objSetOwn(math, Heap.internHx("fround"), nativeFn("fround", B_MATH_FROUND, 1));
+		objSetOwn(math, Heap.internHx("sign"), nativeFn("sign", B_MATH_SIGN, 1));
+		objSetOwn(math, Heap.internHx("random"), nativeFn("random", B_MATH_RANDOM, 0));
 		objSetOwn(math, Heap.internHx("PI"), Val.ofDbl(Math.PI));
 		objSetOwn(math, Heap.internHx("E"), Val.ofDbl(2.718281828459045));
 		objSetOwn(math, Heap.internHx("LN2"), Val.ofDbl(0.6931471805599453));
@@ -1427,28 +1507,28 @@ class Rt {
 		// Global Object
 		var objCtor = makeNativeFn(B_OBJ_CTOR, 1);
 		fnSetProp(Val.asPtr(objCtor), sPrototype, objProto);
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("keys"), makeNativeFn(B_OBJ_KEYS, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("values"), makeNativeFn(B_OBJ_VALUES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("entries"), makeNativeFn(B_OBJ_ENTRIES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("assign"), makeNativeFn(B_OBJ_ASSIGN, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("create"), makeNativeFn(B_OBJ_CREATE, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("hasOwn"), makeNativeFn(B_OBJ_HASOWN, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("is"), makeNativeFn(B_OBJ_IS, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("fromEntries"), makeNativeFn(B_OBJ_FROMENTRIES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getPrototypeOf"), makeNativeFn(B_OBJ_GETPROTO, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("setPrototypeOf"), makeNativeFn(B_OBJ_SETPROTO, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperty"), makeNativeFn(B_OBJ_DEFPROP, 3));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperties"), makeNativeFn(B_OBJ_DEFPROPS, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptor"), makeNativeFn(B_OBJ_GETDESC, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptors"), makeNativeFn(B_OBJ_GETDESCS, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyNames"), makeNativeFn(B_OBJ_GETNAMES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("freeze"), makeNativeFn(B_OBJ_FREEZE, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("seal"), makeNativeFn(B_OBJ_SEAL, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("preventExtensions"), makeNativeFn(B_OBJ_PREVENTEXT, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isFrozen"), makeNativeFn(B_OBJ_ISFROZEN, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isSealed"), makeNativeFn(B_OBJ_ISSEALED, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isExtensible"), makeNativeFn(B_OBJ_ISEXT, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertySymbols"), makeNativeFn(B_OBJ_GETOWNSYMS, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("keys"), nativeFn("keys", B_OBJ_KEYS, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("values"), nativeFn("values", B_OBJ_VALUES, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("entries"), nativeFn("entries", B_OBJ_ENTRIES, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("assign"), nativeFn("assign", B_OBJ_ASSIGN, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("create"), nativeFn("create", B_OBJ_CREATE, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("hasOwn"), nativeFn("hasOwn", B_OBJ_HASOWN, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("is"), nativeFn("is", B_OBJ_IS, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("fromEntries"), nativeFn("fromEntries", B_OBJ_FROMENTRIES, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getPrototypeOf"), nativeFn("getPrototypeOf", B_OBJ_GETPROTO, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("setPrototypeOf"), nativeFn("setPrototypeOf", B_OBJ_SETPROTO, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperty"), nativeFn("defineProperty", B_OBJ_DEFPROP, 3));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperties"), nativeFn("defineProperties", B_OBJ_DEFPROPS, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptor"), nativeFn("getOwnPropertyDescriptor", B_OBJ_GETDESC, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptors"), nativeFn("getOwnPropertyDescriptors", B_OBJ_GETDESCS, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyNames"), nativeFn("getOwnPropertyNames", B_OBJ_GETNAMES, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("freeze"), nativeFn("freeze", B_OBJ_FREEZE, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("seal"), nativeFn("seal", B_OBJ_SEAL, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("preventExtensions"), nativeFn("preventExtensions", B_OBJ_PREVENTEXT, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isFrozen"), nativeFn("isFrozen", B_OBJ_ISFROZEN, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isSealed"), nativeFn("isSealed", B_OBJ_ISSEALED, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isExtensible"), nativeFn("isExtensible", B_OBJ_ISEXT, 1));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertySymbols"), nativeFn("getOwnPropertySymbols", B_OBJ_GETOWNSYMS, 1));
 		Ir.setGlobal("Object", objCtor);
 
 		// Global Function
@@ -1491,8 +1571,8 @@ class Rt {
 		objSetOwn(Val.asPtr(setProto), symToStringTag, Val.ofStr(Heap.internHx("Set")));
 		var symCtor = makeNativeFn(B_SYM_CTOR, 0);
 		fnSetProp(Val.asPtr(symCtor), sPrototype, symProto);
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("for"), makeNativeFn(B_SYM_FOR, 1));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("keyFor"), makeNativeFn(B_SYM_KEYFOR, 1));
+		fnSetProp(Val.asPtr(symCtor), Heap.internHx("for"), nativeFn("for", B_SYM_FOR, 1));
+		fnSetProp(Val.asPtr(symCtor), Heap.internHx("keyFor"), nativeFn("keyFor", B_SYM_KEYFOR, 1));
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("iterator"), Val.ofSym(symIterator));
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("asyncIterator"), Val.ofSym(symAsyncIterator));
 		fnSetProp(Val.asPtr(symCtor), Heap.internHx("toStringTag"), Val.ofSym(symToStringTag));
@@ -1511,24 +1591,24 @@ class Rt {
 		var arrCtor = makeNativeFn(B_ARR_CTOR, 1);
 		arrCtorVal = arrCtor;
 		fnSetProp(Val.asPtr(arrCtor), sPrototype, arrProto);
-		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("isArray"), makeNativeFn(B_ARR_ISARRAY, 1));
-		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("from"), makeNativeFn(B_ARR_FROM, 1));
+		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("isArray"), nativeFn("isArray", B_ARR_ISARRAY, 1));
+		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("from"), nativeFn("from", B_ARR_FROM, 1));
 		Ir.setGlobal("Array", arrCtor);
 
 		// Global String
 		var strCtor = makeNativeFn(B_STR_CTOR, 1);
 		fnSetProp(Val.asPtr(strCtor), sPrototype, strProto);
-		fnSetProp(Val.asPtr(strCtor), Heap.internHx("fromCharCode"), makeNativeFn(B_STR_FROMCC, 1));
+		fnSetProp(Val.asPtr(strCtor), Heap.internHx("fromCharCode"), nativeFn("fromCharCode", B_STR_FROMCC, 1));
 		Ir.setGlobal("String", strCtor);
 
 		// Global Number
 		var numCtor = makeNativeFn(B_NUM_CTOR, 1);
 		fnSetProp(Val.asPtr(numCtor), sPrototype, numProto);
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isNaN"), makeNativeFn(B_NUM_ISNAN, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isFinite"), makeNativeFn(B_NUM_ISFINITE, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isInteger"), makeNativeFn(B_NUM_ISINT, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("parseInt"), makeNativeFn(B_PARSE_INT, 2));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("parseFloat"), makeNativeFn(B_PARSE_FLOAT, 1));
+		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isNaN"), nativeFn("isNaN", B_NUM_ISNAN, 1));
+		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isFinite"), nativeFn("isFinite", B_NUM_ISFINITE, 1));
+		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isInteger"), nativeFn("isInteger", B_NUM_ISINT, 1));
+		fnSetProp(Val.asPtr(numCtor), Heap.internHx("parseInt"), nativeFn("parseInt", B_PARSE_INT, 2));
+		fnSetProp(Val.asPtr(numCtor), Heap.internHx("parseFloat"), nativeFn("parseFloat", B_PARSE_FLOAT, 1));
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("MAX_SAFE_INTEGER"), Val.ofDbl(9007199254740991.0));
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("MIN_SAFE_INTEGER"), Val.ofDbl(-9007199254740991.0));
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("EPSILON"), Val.ofDbl(2.220446049250313e-16));
@@ -1537,19 +1617,19 @@ class Rt {
 		fnSetProp(Val.asPtr(numCtor), Heap.internHx("NaN"), Val.CANON_NAN());
 		Ir.setGlobal("Number", numCtor);
 
-		Ir.setGlobal("Boolean", makeNativeFn(B_BOOL_CTOR, 1));
-		Ir.setGlobal("parseInt", makeNativeFn(B_PARSE_INT, 2));
-		Ir.setGlobal("parseFloat", makeNativeFn(B_PARSE_FLOAT, 1));
-		Ir.setGlobal("isNaN", makeNativeFn(B_NUM_ISNAN, 1));
-		Ir.setGlobal("isFinite", makeNativeFn(B_NUM_ISFINITE, 1));
+		Ir.setGlobal("Boolean", nativeFn("Boolean", B_BOOL_CTOR, 1));
+		Ir.setGlobal("parseInt", nativeFn("parseInt", B_PARSE_INT, 2));
+		Ir.setGlobal("parseFloat", nativeFn("parseFloat", B_PARSE_FLOAT, 1));
+		Ir.setGlobal("isNaN", nativeFn("isNaN", B_NUM_ISNAN, 1));
+		Ir.setGlobal("isFinite", nativeFn("isFinite", B_NUM_ISFINITE, 1));
 		Ir.setGlobal("Infinity", Val.ofDbl(Math.POSITIVE_INFINITY));
 		Ir.setGlobal("NaN", Val.CANON_NAN());
 		Ir.setGlobal("undefined", Val.UNDEF());
 
 		// Global JSON
 		var jsonObj = Heap.newObj(objProto);
-		objSetOwn(jsonObj, Heap.internHx("stringify"), makeNativeFn(B_JSON_STRINGIFY, 3));
-		objSetOwn(jsonObj, Heap.internHx("parse"), makeNativeFn(B_JSON_PARSE, 1));
+		objSetOwn(jsonObj, Heap.internHx("stringify"), nativeFn("stringify", B_JSON_STRINGIFY, 3));
+		objSetOwn(jsonObj, Heap.internHx("parse"), nativeFn("parse", B_JSON_PARSE, 1));
 		Ir.setGlobal("JSON", Val.ofObj(jsonObj));
 
 		// Errors (ECMA-262 20.5): Error and the native errors, each prototype with its name, an empty message and
@@ -1558,8 +1638,7 @@ class Rt {
 		inline function regErr(name:String, bid:Int, arity:Int, proto:I64) {
 			var c = makeNativeFn(bid, arity);
 			fnSetProp(Val.asPtr(c), sPrototype, proto);
-			fnSetProp(Val.asPtr(c), sName, Val.ofStr(Heap.internHx(name)));
-			markNonEnum(c, sName);
+			setNativeName(c, name);
 			var pp = Val.asPtr(proto);
 			defineOwnRaw(pp, sConstructor, c, Val.A_HIDDEN);
 			defineOwnRaw(pp, sName, Val.ofStr(Heap.internHx(name)), Val.A_HIDDEN);
@@ -1585,7 +1664,7 @@ class Rt {
 		Heap.markProto(dvProto);
 		var abCtor = makeNativeFn(B_AB_CTOR, 1);
 		fnSetProp(Val.asPtr(abCtor), sPrototype, abProto);
-		fnSetProp(Val.asPtr(abCtor), Heap.internHx("isView"), makeNativeFn(B_AB_ISVIEW, 1));
+		fnSetProp(Val.asPtr(abCtor), Heap.internHx("isView"), nativeFn("isView", B_AB_ISVIEW, 1));
 		Ir.setGlobal("ArrayBuffer", abCtor);
 		var dvCtor = makeNativeFn(B_DV_CTOR, 1);
 		fnSetProp(Val.asPtr(dvCtor), sPrototype, dvProto);
@@ -1593,13 +1672,13 @@ class Rt {
 
 		// %TypedArray%: not constructible itself; its prototype has the kinds' shared methods and the accessors
 		typedCtor = makeNativeFn(B_TA_ABSTRACT, 0);
-		fnSetProp(Val.asPtr(typedCtor), sName, Val.ofStr(Heap.internHx("TypedArray")));
+		setNativeName(typedCtor, "TypedArray");
 		fnSetProp(Val.asPtr(typedCtor), sPrototype, typedProto);
 		objSetOwn(Val.asPtr(typedProto), sConstructor, typedCtor);
 		markNonEnum(typedProto, sConstructor);
 		inline function taGetter(name:String, bid:Int, key:Ptr) {
 			var g = makeNativeFn(bid, 0);
-			fnSetProp(Val.asPtr(g), sName, Val.ofStr(Heap.internHx("get " + name)));
+			setNativeName(g, "get " + name);
 			defineAccessorFast(typedProto, key, g, Val.UNDEF(), false, true);
 		}
 		taGetter("buffer", B_TA_GET_BUFFER, sBuffer);
@@ -1619,7 +1698,7 @@ class Rt {
 			defineOwnRaw(pr, sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
 			Heap.markProto(prv);
 			fnSetProp(Val.asPtr(c), sPrototype, prv);
-			fnSetProp(Val.asPtr(c), sName, Val.ofStr(Heap.internHx(name)));
+			setNativeName(c, name);
 			defineOwnRaw(fnEnsureProps(Val.asPtr(c)), sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
 			Mem.setI64(Val.asPtr(c), Val.FN_PROTO, typedCtor);
 			typedKindProtos[kind] = prv;
@@ -1666,15 +1745,15 @@ class Rt {
 		}
 		var dateCtor = makeNativeFn(B_DATE_CTOR, 7);
 		fnSetProp(Val.asPtr(dateCtor), sPrototype, dateProto);
-		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("now"), makeNativeFn(B_DATE_NOW, 0));
-		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("parse"), makeNativeFn(B_DATE_PARSE, 1));
-		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("UTC"), makeNativeFn(B_DATE_UTC, 7));
+		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("now"), nativeFn("now", B_DATE_NOW, 0));
+		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("parse"), nativeFn("parse", B_DATE_PARSE, 1));
+		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("UTC"), nativeFn("UTC", B_DATE_UTC, 7));
 		objSetOwn(Val.asPtr(dateProto), sConstructor, dateCtor);
 		markNonEnum(dateProto, sConstructor);
 		Ir.setGlobal("Date", dateCtor);
 
 		var perfObj = Heap.newObj(objProto);
-		objSetOwn(perfObj, Heap.internHx("now"), makeNativeFn(B_PERF_NOW, 0));
+		objSetOwn(perfObj, Heap.internHx("now"), nativeFn("now", B_PERF_NOW, 0));
 		Ir.setGlobal("performance", Val.ofObj(perfObj));
 
 		RegExpRt.init();
@@ -1683,6 +1762,7 @@ class Rt {
 		evalFnVal = makeNativeFn(B_EVAL, 1);
 		Ir.setGlobal("eval", evalFnVal);
 		initGlobalObject();
+		nameGlobalNatives();
 	}
 
 	// ---- The global object ----
@@ -2137,7 +2217,7 @@ class Rt {
 		if (t == Val.T_FN) {
 			var f = Val.asPtr(v);
 			if (key == sPrototype) return fnGetCtorProto(f);
-			if (key == sLength) return Val.ofInt(Mem.getI32(f, Val.FN_ARITY));
+			if ((key == sLength || key == sName) && fnVirtual(f, key)) return fnVirtualValue(f, key);
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			if (!pr.isNull()) {
 				var r = objGetOwnRaw(pr, key);
@@ -2219,6 +2299,8 @@ class Rt {
 			return val;
 		}
 		if (t == Val.T_FN) {
+			// (a virtual name or length: not writable)
+			if (fnVirtual(Val.asPtr(v), key)) return val;
 			fnSetProp(Val.asPtr(v), key, val);
 			return val;
 		}
@@ -2527,7 +2609,7 @@ class Rt {
 				}
 			}
 			return res;
-		} else if (Val.isFn(v) && key != sLength && key != sPrototype) {
+		} else if (Val.isFn(v) && key != sLength && key != sName && key != sPrototype) {
 			var f = Val.asPtr(v);
 			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
 			if (pid < 0 && pid != -(B_BOUND_CALL + 1) && Mem.getPtr(f, Val.FN_PROPS).isNull()) {
@@ -2972,6 +3054,19 @@ class Rt {
 			Heap.dictDel(Mem.getPtr(o, Val.OBJ_SHAPE), ik);
 			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 			return Val.TRUE();
+		}
+		if (Val.isFn(obj)) {
+			var f = Val.asPtr(obj);
+			var ks = Val.isSym(key) ? Val.asPtr(key) : toStrPtr(key);
+			if (hasExc) return Val.EXC();
+			var ik = Heap.internStr(ks);
+			// (a virtual name or length: configurable, so deleted, and gone from then on)
+			if (fnVirtual(f, ik)) {
+				Mem.setI16(f, -2, Mem.getU16(f, -2) | (ik == sName ? FN_OWN_NAME : FN_OWN_LENGTH));
+				return Val.TRUE();
+			}
+			var pr = Mem.getPtr(f, Val.FN_PROPS);
+			return pr.isNull() ? Val.TRUE() : delElem(Val.ofObj(pr), Val.ofStr(ik));
 		}
 		if (Val.isArr(obj) && Val.isInt(key)) {
 			var a = Val.asPtr(obj);
@@ -3863,8 +3958,16 @@ class Rt {
 			return arr;
 		}
 		if (Val.isFn(v)) {
-			var pr = Mem.getPtr(Val.asPtr(v), Val.FN_PROPS);
-			if (!pr.isNull()) return getOwnKeysArr(Val.ofObj(pr), includeNonEnum);
+			var f = Val.asPtr(v);
+			var pr = Mem.getPtr(f, Val.FN_PROPS);
+			var own = !pr.isNull() ? getOwnKeysArr(Val.ofObj(pr), includeNonEnum) : Heap.newArr(0, 0, Val.ELEM_VAL, arrProto);
+			// (the virtual length and name first, as a function is made with them; not enumerable)
+			if (!includeNonEnum || !fnVirtual(f, sLength) && !fnVirtual(f, sName)) return own;
+			var out = Heap.newArr(0, 2 + Mem.getI32(own, Val.ARR_LEN), Val.ELEM_VAL, arrProto);
+			if (fnVirtual(f, sLength)) Heap.arrPush(out, Val.ofStr(sLength));
+			if (fnVirtual(f, sName)) Heap.arrPush(out, Val.ofStr(sName));
+			for (i in 0...Mem.getI32(own, Val.ARR_LEN)) Heap.arrPush(out, Heap.arrGet(own, i));
+			return out;
 		}
 		return Heap.newArr(0, 0, Val.ELEM_VAL, arrProto);
 	}
@@ -3891,6 +3994,7 @@ class Rt {
 		if (Val.isFn(o)) {
 			var f = Val.asPtr(o);
 			if (k == sPrototype && Mem.getI32(f, Val.FN_PROTO_ID) >= 0) return true;
+			if (fnVirtual(f, k)) return true;
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			return !pr.isNull() && objGetOwn(pr, k) != Val.HOLE();
 		}
@@ -6020,6 +6124,13 @@ class Rt {
 					var pr = Mem.getPtr(Val.asPtr(self), Val.ARR_PROPS);
 					return Val.ofBool(pr.isNull() || !isNonEnum(pr, kp));
 				}
+				if (Val.isFn(self)) {
+					var f = Val.asPtr(self);
+					// (name, length while virtual, and prototype: not enumerable)
+					if (fnVirtual(f, kp) || kp == sPrototype) return Val.FALSE();
+					var pr = Mem.getPtr(f, Val.FN_PROPS);
+					return Val.ofBool(pr.isNull() || !isNonEnum(pr, kp));
+				}
 				return Val.TRUE();
 			case B_OBJ_IS_PROTO_OF:
 				if (self == Val.UNDEF() || self == Val.NULL()) return throwError("TypeError", "Cannot convert undefined or null to object");
@@ -6431,7 +6542,7 @@ class Rt {
 				var bfn = makeBoundNative(B_BOUND_CALL, arity, Val.ofArr(state));
 				var nameV = getProp(self, sName);
 				var bname = "bound " + (Val.isStr(nameV) ? Heap.toHx(Val.asPtr(nameV)) : "");
-				fnSetProp(Val.asPtr(bfn), sName, Val.ofStr(Heap.fromHx(bname)));
+				setNativeName(bfn, bname);
 				return bfn;
 
 			case B_BOUND_CALL:

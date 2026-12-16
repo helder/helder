@@ -131,7 +131,7 @@ class RegExpRt {
 		var rp = Val.asPtr(regExpProto);
 		inline function addM(name:String, bid:Int, arity:Int) {
 			var k = Heap.internHx(name);
-			Rt.objSetOwn(rp, k, Rt.makeNativeFn(bid, arity));
+			Rt.objSetOwn(rp, k, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(regExpProto, k);
 		}
 		addM("exec", Rt.B_RX_EXEC, 1);

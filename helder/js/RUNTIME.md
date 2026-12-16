@@ -137,6 +137,7 @@ neither side sees the other's later writes.
 | engine, with attributes in the object model | 18377 | 43.9% |
 | engine, with `%TypedArray%` | 19945 | 47.6% |
 | engine, with the error model | 23180 | 55.4% |
+| engine, with functions' name and length | 24511 | 58.5% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -358,6 +359,9 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: functions' name and length as own properties (virtual until
+  redefined), inferred names at compile time; methods defined, not
+  assigned (58.5%).
 - Dec 16: the errors (Error, the native errors, EvalError, URIError,
   AggregateError; prototypes, newTarget, cause, Error.prototype.toString),
   moved out of the Bridge (55.4%).

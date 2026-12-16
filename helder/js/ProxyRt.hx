@@ -85,14 +85,14 @@ class ProxyRt {
 
 		// Global Proxy
 		var pCtor = Rt.makeNativeFn(B_PROXY_CTOR, 2);
-		Rt.fnSetProp(Val.asPtr(pCtor), Heap.internHx("revocable"), Rt.makeNativeFn(B_PROXY_REVOC, 2));
+		Rt.fnSetProp(Val.asPtr(pCtor), Heap.internHx("revocable"), Rt.nativeFn("revocable", B_PROXY_REVOC, 2));
 		Ir.setGlobal("Proxy", pCtor);
 
 		// Global Reflect
 		var refl = Heap.newObj(Rt.objProto);
 		inline function defR(name:String, bid:Int, arity:Int) {
 			var k = Heap.internHx(name);
-			Rt.objSetOwn(refl, k, Rt.makeNativeFn(bid, arity));
+			Rt.objSetOwn(refl, k, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(Val.ofObj(refl), k);
 		}
 		defR("get", B_REF_GET, 2);
@@ -116,7 +116,7 @@ class ProxyRt {
 		wsProto = Val.ofObj(Heap.newObj(Rt.objProto));
 		inline function defW(proto:I64, name:String, bid:Int, arity:Int) {
 			var k = Heap.internHx(name);
-			Rt.objSetOwn(Val.asPtr(proto), k, Rt.makeNativeFn(bid, arity));
+			Rt.objSetOwn(Val.asPtr(proto), k, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(proto, k);
 		}
 		defW(wmProto, "get", B_WM_GET, 1);
