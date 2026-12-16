@@ -777,8 +777,6 @@ class Gc {
 	static function drainMarkStackMajor() {
 		var objProto = Rt.objProto;
 		var arrProto = Rt.arrProto;
-		var lastSh = Ptr.nil();
-		var lastCnt = 0;
 		var ring = markRing;
 		var rHead = 0;
 		var rCount = 0;
@@ -813,14 +811,7 @@ class Gc {
 				var sid = sc.toInt();
 				if (sid != 0) {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
-					var cnt:Int;
-					if (sh == lastSh) {
-						cnt = lastCnt;
-					} else {
-						cnt = Mem.getI32(sh, Val.SH_COUNT);
-						lastSh = sh;
-						lastCnt = cnt;
-					}
+					var cnt = Mem.getI32(sh, Val.SH_COUNT);
 					var cap = (sc >>> 32).toInt();
 					if (cap == 0) {
 						if (cnt == 2) {
@@ -909,8 +900,6 @@ class Gc {
 	static function drainMarkStackMinor() {
 		var objProto = Rt.objProto;
 		var arrProto = Rt.arrProto;
-		var lastSh = Ptr.nil();
-		var lastCnt = 0;
 		minorSlabBase = (0 : I64);
 		minorSlabEnd = (0 : I64);
 		if (lastMarkedSlab != null) {
@@ -938,14 +927,7 @@ class Gc {
 				var sid = sc.toInt();
 				if (sid != 0) {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
-					var cnt:Int;
-					if (sh == lastSh) {
-						cnt = lastCnt;
-					} else {
-						cnt = Mem.getI32(sh, Val.SH_COUNT);
-						lastSh = sh;
-						lastCnt = cnt;
-					}
+					var cnt = Mem.getI32(sh, Val.SH_COUNT);
 					var cap = (sc >>> 32).toInt();
 					if (cap == 0) {
 						if (cnt == 2) {
