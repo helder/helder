@@ -1316,14 +1316,17 @@ class SsaX64 {
 				var r2 = getGpr(bInD ? ins.a : ins.b, Asm.RCX);
 				getGprIn(bInD ? ins.b : ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
-				a.movRR(4, Asm.RDX, d);
+				var negZero = ins.imm2 != 1; // imm2 1: SsaOpt.runRangeNarrow found no -0 that matters
+				if (negZero) a.movRR(4, Asm.RDX, d);
 				a.imulRR(4, d, r2);
 				a.jcc(CC.O, deopt);
-				var okM = a.newLabel();
-				a.testRR(4, d, d); a.jcc(CC.NE, okM);
-				a.aluRR(Asm.OR, 4, Asm.RDX, r2);
-				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, deopt);
-				a.bind(okM);
+				if (negZero) {
+					var okM = a.newLabel();
+					a.testRR(4, d, d); a.jcc(CC.NE, okM);
+					a.aluRR(Asm.OR, 4, Asm.RDX, r2);
+					a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, deopt);
+					a.bind(okM);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.NEG_I32_OVF:

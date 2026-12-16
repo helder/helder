@@ -1296,11 +1296,13 @@ class SsaA64 {
 				a.sxtw(17, 16);
 				a.cmpR(true, 16, 17);
 				a.bcond(Asm.NE, deopt);
-				var okM = a.newLabel();
-				a.cbz(false, 16, okM, true);
-				a.logicR(1, false, 17, r1, r2);
-				a.tbz(17, 31, deopt, true); // -0 -> deopt
-				a.bind(okM);
+				if (ins.imm2 != 1) { // imm2 1: SsaOpt.runRangeNarrow found no -0 that matters
+					var okM = a.newLabel();
+					a.cbz(false, 16, okM, true);
+					a.logicR(1, false, 17, r1, r2);
+					a.tbz(17, 31, deopt, true); // -0 -> deopt
+					a.bind(okM);
+				}
 				a.movR(false, d, 16);
 				putGpr(ins.id, d);
 

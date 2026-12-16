@@ -1228,6 +1228,7 @@ class SsaOpt {
 		}
 
 		var mayNegZero:Array<SsaInst> = [];
+		var ovfMuls:Array<SsaInst> = [];
 		var minV = [for (_ in 0...nv) -2147483648.0];
 		var maxV = [for (_ in 0...nv) 2147483647.0];
 		var at:SsaInst = null;
@@ -1310,6 +1311,11 @@ class SsaOpt {
 							if (ins.op == SsaOp.MUL_I32_OVF && noNegZero) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
 							else if (ins.op == SsaOp.MUL_I32_OVF) mayNegZero.push(ins);
 							minV[id] = lo; maxV[id] = hi;
+						} else if (ins.op == SsaOp.MUL_I32_OVF) {
+							// keeps its overflow check; the -0 check goes if no -0 can come out or none is observed
+							// (-0 needs one side 0 and the other negative)
+							if ((mnA > 0.0 || mxA < 0.0 || mnB >= 0.0) && (mnB > 0.0 || mxB < 0.0 || mnA >= 0.0)) ins.imm2 = 1;
+							else ovfMuls.push(ins);
 						}
 					case SsaOp.MIN_I32:
 						minV[id] = Math.min(minV[ins.a], minV[ins.b]);
@@ -1321,9 +1327,10 @@ class SsaOpt {
 				}
 			}
 		}
-		if (mayNegZero.length == 0) return;
+		if (mayNegZero.length == 0 && ovfMuls.length == 0) return;
 		computeNegZeroObs();
 		for (ins in mayNegZero) if (!negZeroObs[ins.id]) { ins.op = SsaOp.MUL_I32; ins.deoptId = -1; }
+		for (ins in ovfMuls) if (!negZeroObs[ins.id]) ins.imm2 = 1;
 	}
 
 	// ---- LICM: hoist loop-invariant ops & guards into dedicated preheader ----
