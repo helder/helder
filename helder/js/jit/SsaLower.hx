@@ -192,6 +192,12 @@ class SsaLower {
 			case SsaOp.CLOSURE_H: closure(g, ins);
 			case SsaOp.CALL_IC: callIc(g, ins);
 			case SsaOp.CALL_NEW_IC: callNewIc(g, ins);
+			case SsaOp.GET_PROP_POLY: getPropPoly(g, ins);
+			case SsaOp.GET_PROP_IC: getPropIc(g, ins);
+			case SsaOp.SET_PROP_IC: setPropIc(g, ins);
+			case SsaOp.GET_ELEM_IC: getElemIc(g, ins);
+			case SsaOp.SET_ELEM_IC: setElemIc(g, ins);
+			case SsaOp.GET_LEN_IC: getLenIc(g, ins);
 			case SsaOp.PARAM: param(g, ins);
 			default: return false;
 		}
@@ -351,11 +357,8 @@ class SsaLower {
 	}
 
 	// The constants epoch is still imm
-	static inline function guardEpoch(g:SsaGen, ins:SsaInst) {
-		var p = SsaGen.scratchPtr;
-		g.loadHelperSlot(p, JitA64.H_CONST_EPOCH_PTR);
-		g.branch32(NE, p, 0, ins.imm, g.deoptLabel(ins));
-	}
+	static inline function guardEpoch(g:SsaGen, ins:SsaInst)
+		branchConstEpoch(g, SsaGen.scratchPtr, ins.imm, g.deoptLabel(ins));
 
 	// A helper's arguments into its argument registers: those from registers as one parallel move (a
 	// cycle broken through argTmp), then the constants
@@ -1407,13 +1410,7 @@ class SsaLower {
 	// Slot imm of the object a (an Obj*): inline, or in its overflow array
 	static inline function loadSlot(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		var o = g.useRegFor(ins.a, d);
-		if (ins.imm < Val.OBJ_INLINE_N) {
-			g.loadPtr(d, o, Val.OBJ_INLINE + ins.imm * 8);
-		} else {
-			g.loadPtr(d, o, Val.OBJ_OVERFLOW);
-			g.loadPtr(d, d, (ins.imm - Val.OBJ_INLINE_N) * 8);
-		}
+		loadSlotOf(g, d, g.useRegFor(ins.a, d), ins.imm);
 		g.putGpr(ins.id, d);
 	}
 
@@ -1549,6 +1546,551 @@ class SsaLower {
 		g.movePtrImm(d, Val.UNDEF());
 		g.bind(done);
 		g.putGpr(ins.id, d);
+	}
+
+	// The PropIC imm of icProto (inlined code's), else of this function
+	static inline function propIc(g:SsaGen, ins:SsaInst):Ptr {
+		var ip = ins.icProto != null ? ins.icProto : g.fn.p;
+		return ip.propIcs.add(ins.imm * Val.PIC_SIZE);
+	}
+
+	// The ElemIC imm, the same way
+	static inline function elemIc(g:SsaGen, ins:SsaInst):Ptr {
+		var ip = ins.icProto != null ? ins.icProto : g.fn.p;
+		return ip.elemIcs.add(ins.imm * Val.EIC_SIZE);
+	}
+
+	// Where a PropIC's way w starts: its shape id, slot (+ 4) and value or shape (+ 8)
+	static inline function wayOff(w:Int):Int return Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
+
+	// d = slot sl of the object obj (an Obj*): inline, or in its overflow array (through d; d may be obj)
+	static inline function loadSlotOf(g:SsaGen, d:Int, obj:Int, sl:Int) {
+		if (sl < Val.OBJ_INLINE_N) {
+			g.loadPtr(d, obj, Val.OBJ_INLINE + sl * 8);
+		} else {
+			g.loadPtr(d, obj, Val.OBJ_OVERFLOW);
+			g.loadPtr(d, d, (sl - Val.OBJ_INLINE_N) * 8);
+		}
+	}
+
+	// to l if the constants epoch is not ep (through t)
+	static inline function branchConstEpoch(g:SsaGen, t:Int, ep:Int, l:Int) {
+		g.loadHelperSlot(t, JitA64.H_CONST_EPOCH_PTR);
+		g.branch32(NE, t, 0, ep, l);
+	}
+
+	// Property imm of the object a by its PropIC's ways (at most PIC_MAX_WAYS; a way: a slot, or a
+	// constant the frontend pinned and guarded by GUARD_EPOCH); any other shape deopts. imm2 == 2: a is
+	// the Obj* of a guard that found its shape among sids, all but the last tested here.
+	static inline function getPropPoly(g:SsaGen, ins:SsaInst) {
+		var ic = propIc(g, ins);
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
+		var d = g.defReg(ins.id);
+		var sid = SsaGen.scratchVal;
+		var done = g.newLabel();
+		if (ins.imm2 == 2) {
+			var obj = g.useRegFor(ins.a, d);
+			var n = ins.sids.length;
+			if (n > 1) g.load32(sid, obj, Val.OBJ_SHAPE_ID);
+			for (k in 0...n) {
+				var w = 0;
+				while (Mem.getI32(ic, wayOff(w)) != ins.sids[k]) w++;
+				var next = g.newLabel();
+				if (k < n - 1) g.branch32RI(NE, sid, ins.sids[k], next);
+				polyWay(g, d, obj, ic, w);
+				if (k < n - 1) {
+					g.jump(done);
+					g.bind(next);
+				}
+			}
+		} else {
+			var deopt = g.deoptLabel(ins);
+			g.untagChecked(d, g.useRegFor(ins.a, d), 4, deopt);
+			g.load32(sid, d, Val.OBJ_SHAPE_ID);
+			for (w in 0...cnt) {
+				var last = w == cnt - 1;
+				var next = last ? deopt : g.newLabel();
+				g.branch32RI(NE, sid, Mem.getI32(ic, wayOff(w)), next);
+				polyWay(g, d, d, ic, w);
+				if (!last) {
+					g.jump(done);
+					g.bind(next);
+				}
+			}
+		}
+		g.bind(done);
+		g.putGpr(ins.id, d);
+	}
+
+	// d = way w's value for the object obj: its slot, or (slot < 0) its constant (d may be obj)
+	static inline function polyWay(g:SsaGen, d:Int, obj:Int, ic:Ptr, w:Int) {
+		var sl = Mem.getI32(ic, wayOff(w) + 4);
+		if (sl < 0) g.movePtrImm(d, Mem.getI64(ic, wayOff(w) + 8));
+		else loadSlotOf(g, d, obj, sl);
+	}
+
+	// H_GET_PROP(a, ic), H_SET_PROP(a, ic, b): a property by the runtime (may run JS, so may throw); the
+	// result in helperRet
+	static inline function getPropHelper(g:SsaGen, aId:Int, ic:Ptr) {
+		g.callHelperArgs(JitA64.H_GET_PROP, [Reg(g.useReg(aId, SsaGen.scratchOp0)), I64(ic.toI64())]);
+		g.checkExc();
+	}
+
+	static inline function setPropHelper(g:SsaGen, aId:Int, bId:Int, ic:Ptr) {
+		var x = g.useReg(aId, SsaGen.scratchOp0), v = g.useReg(bId, SsaGen.scratchOp1);
+		g.callHelperArgs(JitA64.H_SET_PROP, [Reg(x), I64(ic.toI64()), Reg(v)]);
+		g.checkExc();
+	}
+
+	// Property imm of a by its PropIC (a call: the caller-saved registers are free). Inline: for 1 to
+	// PIC_MAX_WAYS ways, an object's own slot by shape, and constants found on the prototypes (while the
+	// constants epoch holds) of a dictionary-mode object by its root shape, of an object by shape, of an
+	// array without flags, a string and a function (by its own properties' shape or proto id), and a
+	// function's own slot; a function's `prototype` once made. Anything else by H_GET_PROP.
+	static function getPropIc(g:SsaGen, ins:SsaInst) {
+		var ic = propIc(g, ins);
+		var isProto = Mem.getPtr(ic, Val.PIC_NAME) == Rt.sPrototype;
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		var hasObj = false, hasArr = false, hasStr = false, hasFn = false;
+		var arrVal:I64 = 0, strVal:I64 = 0;
+		if (!isProto && cnt >= 1 && cnt <= Val.PIC_MAX_WAYS) for (w in 0...cnt) {
+			var ws = Mem.getI32(ic, wayOff(w)), sl = Mem.getI32(ic, wayOff(w) + 4);
+			if (ws > 0 || ws <= -100000000) hasObj = true;
+			else if (ws == -5 && sl == -1) { hasArr = true; arrVal = Mem.getI64(ic, wayOff(w) + 8); }
+			else if (ws == -3 && sl == -1) { hasStr = true; strVal = Mem.getI64(ic, wayOff(w) + 8); }
+			else if (ws == -6 || (ws <= -10000 && ws > -100000000) || (ws < -1000 && ws > -10000)) hasFn = true;
+		}
+		if (!isProto && !hasObj && !hasArr && !hasStr && !hasFn) {
+			getPropHelper(g, ins.a, ic);
+			g.putGpr(ins.id, SsaGen.helperRet);
+			return;
+		}
+		// x: the value; p: its Obj*, Arr* or Fn*; t: the epoch's (x may be built there: no way reads x
+		// once it has matched)
+		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		var p = SsaGen.scratchOp2, t = SsaGen.scratchOp0;
+		var slow = g.newLabel(), done = g.newLabel();
+		if (isProto) {
+			g.branchTag(NE, x, 6, slow);
+			g.untagKnown(p, x, 6);
+			g.loadPtr(d, p, Val.FN_CTOR_PROTO);
+			g.branchTestPtr(EQ, d, slow);
+			g.branchPtrImm(EQ, d, Val.NULL(), slow);
+		} else {
+			var ep = Mem.getI32(ic, Val.PIC_EPOCH);
+			if (hasObj) {
+				var notObj = g.newLabel(), sid = SsaGen.scratchOp1, sh = SsaGen.scratchOp3;
+				g.branchTag(NE, x, 4, notObj);
+				g.untagKnown(p, x, 4);
+				g.load32(sid, p, Val.OBJ_SHAPE_ID);
+				for (w in 0...cnt) {
+					var ws = Mem.getI32(ic, wayOff(w)), sl = Mem.getI32(ic, wayOff(w) + 4);
+					if (ws <= 0 && ws > -100000000) continue;
+					var next = g.newLabel();
+					if (ws <= -100000000) {
+						// a dictionary-mode object (shape id 0) of root shape -100000000 - ws
+						g.branchTest32R(NE, sid, next);
+						g.loadPtr(sh, p, Val.OBJ_OVERFLOW);
+						g.branchTestPtr(EQ, sh, next);
+						g.branch32(NE, sh, Val.SH_ID, -100000000 - ws, next);
+						icConst(g, d, t, Mem.getI64(ic, wayOff(w) + 8), ep, slow, done);
+					} else {
+						g.branch32RI(NE, sid, ws, next);
+						if (sl >= 0) {
+							loadSlotOf(g, d, p, sl);
+							g.jump(done);
+						} else if (sl == -1) {
+							icConst(g, d, t, Mem.getI64(ic, wayOff(w) + 8), ep, slow, done);
+						}
+					}
+					g.bind(next);
+				}
+				g.jump(slow);
+				g.bind(notObj);
+			}
+			if (hasArr) {
+				var notArr = g.newLabel();
+				g.branchTag(NE, x, 5, notArr);
+				g.untagKnown(p, x, 5);
+				g.branchTest32(NE, p, Val.ARR_FLAGS, slow);
+				icConst(g, d, t, arrVal, ep, slow, done);
+				g.bind(notArr);
+			}
+			if (hasStr) {
+				var notStr = g.newLabel();
+				g.branchTag(NE, x, 3, notStr);
+				icConst(g, d, t, strVal, ep, slow, done);
+				g.bind(notStr);
+			}
+			if (hasFn) {
+				// props: the function's own properties (an Obj*, or 0); proto: its prototype slot, as t
+				var notFn = g.newLabel(), props = SsaGen.scratchOp3, proto = t;
+				g.branchTag(NE, x, 6, notFn);
+				g.untagKnown(p, x, 6);
+				g.loadPtr(props, p, Val.FN_PROPS);
+				for (w in 0...cnt) {
+					var ws = Mem.getI32(ic, wayOff(w)), sl = Mem.getI32(ic, wayOff(w) + 4);
+					var v = Mem.getI64(ic, wayOff(w) + 8);
+					var next = g.newLabel();
+					if (ws == -6 && sl >= 0) {
+						// an own property (the value's low 32 bits: the properties' shape id)
+						g.branchTestPtr(EQ, props, next);
+						g.branch32(NE, props, Val.OBJ_SHAPE_ID, v.toInt(), next);
+						loadSlotOf(g, d, props, sl);
+						g.jump(done);
+					} else if (ws == -6 && sl == -1) {
+						// no own properties and no prototype object
+						g.branchTestPtr(NE, props, next);
+						g.loadPtr(proto, p, Val.FN_PROTO);
+						g.branchPtrImm(NE, proto, Val.NULL(), next);
+						icConst(g, d, t, v, ep, slow, done);
+					} else if (ws <= -10000 && ws > -100000000 && sl == -1) {
+						// own properties of shape -10000 - ws and no prototype object
+						g.branchTestPtr(EQ, props, next);
+						g.branch32(NE, props, Val.OBJ_SHAPE_ID, -10000 - ws, next);
+						g.loadPtr(proto, p, Val.FN_PROTO);
+						g.branchPtrImm(NE, proto, Val.NULL(), next);
+						icConst(g, d, t, v, ep, slow, done);
+					} else if (ws < -1000 && ws > -10000 && sl == -1) {
+						// a function of proto id ws + 1000
+						g.branch32(NE, p, Val.FN_PROTO_ID, ws + 1000, next);
+						icConst(g, d, t, v, ep, slow, done);
+					}
+					g.bind(next);
+				}
+				g.bind(notFn);
+			}
+			g.jump(slow);
+		}
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var aId = ins.a;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			getPropHelper(g, aId, ic);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// d = v, a constant the code embeds (pinned), while the constants epoch is still ep (else to slow;
+	// through t), then to done
+	static function icConst(g:SsaGen, d:Int, t:Int, v:I64, ep:Int, slow:Int, done:Int) {
+		branchConstEpoch(g, t, ep, slow);
+		Gc.jitPinnedVals.push(v);
+		g.movePtrImm(d, v);
+		g.jump(done);
+	}
+
+	// Property imm of a = b by its PropIC's 1 to 4 ways (a call: the caller-saved registers are free):
+	// an object of a way's shape stores into the slot (a way with a shape to move to: an inline slot it
+	// adds), with the write barrier; a way to a tracked field (Heap.fieldTypes) only a value of its type.
+	// Anything else by H_SET_PROP.
+	static function setPropIc(g:SsaGen, ins:SsaInst) {
+		var ic = propIc(g, ins);
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		if (cnt < 1 || cnt > 4) {
+			setPropHelper(g, ins.a, ins.b, ic);
+			return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		var p = SsaGen.scratchOp2, sid = SsaGen.scratchOp1, t = SsaGen.scratchOp3;
+		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		g.branchTag(NE, x, 4, slow);
+		g.untagKnown(p, x, 4);
+		g.load32(sid, p, Val.OBJ_SHAPE_ID);
+		var v = g.useReg(ins.b, SsaGen.scratchOp0);
+		for (w in 0...cnt) {
+			var ws = Mem.getI32(ic, wayOff(w)), sl = Mem.getI32(ic, wayOff(w) + 4);
+			var dstSh = Mem.getPtr(ic, wayOff(w) + 8);
+			if (ws <= 0 || sl < 0) continue;
+			if (!dstSh.isNull() && sl >= Val.OBJ_INLINE_N) continue;
+			var ft = (ws & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(ws, sl, dstSh) : Val.Heap.FT_GENERIC;
+			if (ft == Val.Heap.FT_NONE) continue;
+			var next = g.newLabel();
+			g.branch32RI(NE, sid, ws & ~Val.Heap.FT_WAY_BIT, next);
+			if (ft == Val.Heap.FT_INT) {
+				g.branchInt(false, v, slow);
+			} else if (ft > 0) {
+				// an object of shape ft
+				g.untagChecked(t, v, 4, slow);
+				g.branch32(NE, t, Val.OBJ_SHAPE_ID, ft, slow);
+			}
+			if (sl < Val.OBJ_INLINE_N) {
+				g.storePtr(p, Val.OBJ_INLINE + sl * 8, v);
+			} else {
+				g.loadPtr(t, p, Val.OBJ_OVERFLOW);
+				g.storePtr(t, (sl - Val.OBJ_INLINE_N) * 8, v);
+			}
+			if (!dstSh.isNull()) {
+				g.movePtrImm(t, dstSh.toI64());
+				g.storePtr(p, Val.OBJ_SHAPE, t);
+				g.store32Imm(p, Val.OBJ_SHAPE_ID, Mem.getI32(dstSh, Val.SH_ID));
+			}
+			writeBarrier(g, p, ins.b);
+			g.jump(done);
+			g.bind(next);
+		}
+		g.jump(slow);
+		g.bind(done);
+		var aId = ins.a, bId = ins.b;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			setPropHelper(g, aId, bId, ic);
+			g.jump(done);
+		});
+	}
+
+	// The length of an array or a string a, else by H_GET_LEN (a call)
+	static inline function getLenIc(g:SsaGen, ins:SsaInst) {
+		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		var t = SsaGen.scratchOp1;
+		var notArr = g.newLabel(), slow = g.newLabel(), done = g.newLabel();
+		g.loadTag(t, x);
+		g.branchTagIn(NE, t, 5, notArr);
+		g.untagKnown(d, x, 5);
+		g.load32(d, d, Val.ARR_LEN);
+		g.boxInt32Zx(d, d);
+		g.jump(done);
+		g.bind(notArr);
+		g.branchTagIn(NE, t, 3, slow);
+		g.untagKnown(d, x, 3);
+		g.load32(d, d, Val.STR_LEN);
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var aId = ins.a;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperArgs(JitA64.H_GET_LEN, [Reg(g.useReg(aId, SsaGen.scratchOp0))]);
+			g.checkExc();
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// H_GET_ELEM(a, b, eic), H_SET_ELEM(a, b, c, eic): an element by the runtime (may run JS, so may
+	// throw); the result in helperRet
+	static inline function getElemHelper(g:SsaGen, aId:Int, bId:Int, eic:Ptr) {
+		var x = g.useReg(aId, SsaGen.scratchOp0), k = g.useReg(bId, SsaGen.scratchOp1);
+		g.callHelperArgs(JitA64.H_GET_ELEM, [Reg(x), Reg(k), I64(eic.toI64())]);
+		g.checkExc();
+	}
+
+	static inline function setElemHelper(g:SsaGen, aId:Int, bId:Int, cId:Int, eic:Ptr) {
+		var x = g.useReg(aId, SsaGen.scratchOp0), k = g.useReg(bId, SsaGen.scratchOp1);
+		var v = g.useReg(cId, SsaGen.scratchOp2);
+		g.callHelperArgs(JitA64.H_SET_ELEM, [Reg(x), Reg(k), Reg(v), I64(eic.toI64())]);
+		g.checkExc();
+	}
+
+	// a[b] by its ElemIC (a call: the caller-saved registers are free). Inline: an array the IC saw (no
+	// keyed object), b an int or an integral double, within its length, of any kind but a typed array's
+	// (a hole goes the slow way); a dictionary-mode object's dense element at an int b. Anything else by
+	// H_GET_ELEM.
+	static function getElemIc(g:SsaGen, ins:SsaInst) {
+		var eic = elemIc(g, ins);
+		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
+		var isArr = kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0;
+		if (!isArr && (kinds & Val.EIC_BIT_OBJ_INT) == 0) {
+			getElemHelper(g, ins.a, ins.b, eic);
+			g.putGpr(ins.id, SsaGen.helperRet);
+			return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var d = g.defReg(ins.id);
+		// i: the index; p: the Arr* or Obj*, then its elements; k: the kind or capacity
+		var i = SsaGen.scratchOp1, p = SsaGen.scratchOp2, k = SsaGen.scratchOp3;
+		if (isArr) {
+			var notInt = g.newLabel(), notVal = g.newLabel(), isHi = g.newLabel();
+			g.branchTag(NE, x, 5, slow);
+			g.unboxIndex(i, g.useReg(ins.b, i), slow);
+			g.untagKnown(p, x, 5);
+			g.branch32RM(HS, i, p, Val.ARR_LEN, slow);
+			g.load32(k, p, Val.ARR_KIND);
+			g.loadPtr(p, p, Val.ARR_DATA);
+			g.branchTest32R(NE, k, notInt);
+			g.load32Index(d, p, i);
+			g.boxInt32Zx(d, d);
+			g.jump(done);
+			g.bind(notInt);
+			g.branch32RI(HI, k, Val.ELEM_VAL, notVal); // ELEM_DBL and ELEM_VAL: the value's bits
+			g.loadPtrIndex(d, p, i);
+			g.jump(done);
+			g.bind(notVal);
+			g.branch32RI(EQ, k, Val.ELEM_HOLEY_INT, isHi);
+			g.branch32RI(HI, k, Val.ELEM_HOLEY_DBL, slow); // ELEM_HOLEY and ELEM_HOLEY_DBL
+			g.loadPtrIndex(d, p, i);
+			g.branchPtrImm(EQ, d, Val.HOLE(), slow);
+			g.outOfLine(() -> {
+				g.bind(isHi);
+				g.load32Index(d, p, i);
+				g.branch32RI(EQ, d, Val.HOLE_I32, slow);
+				g.boxInt32Zx(d, d);
+				g.jump(done);
+			});
+		} else {
+			var s = g.useReg(ins.b, i);
+			g.branchTag(NE, x, 4, slow);
+			g.branchInt(false, s, slow);
+			i = g.zextIndex(s, i);
+			g.untagKnown(p, x, 4);
+			dictElements(g, k, p, i, slow);
+			g.loadPtrIndex(d, k, i);
+			g.branchPtrImm(EQ, d, Val.HOLE(), slow);
+		}
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		var aId = ins.a, bId = ins.b;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			getElemHelper(g, aId, bId, eic);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// e = the elements of the object p (an Obj*) where it is a dictionary-mode object (shape id 0), not
+	// a prototype object (OBJ_CAP's bit 30), with the index i below their capacity (OBJ_CAP's low bits);
+	// else to slow
+	static inline function dictElements(g:SsaGen, e:Int, p:Int, i:Int, slow:Int) {
+		g.branchTest32(NE, p, Val.OBJ_SHAPE_ID, slow);
+		g.load32(e, p, Val.OBJ_CAP);
+		g.branchTestMask32(NE, e, 0x40000000, slow);
+		g.cmp32(i, e);
+		g.branchFlags(HS, slow);
+		g.loadPtr(e, p, Val.OBJ_OVERFLOW);
+	}
+
+	// a[b] = c by its ElemIC (a call: the caller-saved registers are free). Inline: an array the IC saw,
+	// b an int or an integral double, within its length or at it (appending where the capacity allows:
+	// an int to ELEM_INT, an int but HOLE_I32 to ELEM_HOLEY_INT, anything to ELEM_VAL and ELEM_HOLEY);
+	// within it: an int to ELEM_INT, a double or an int (converted) to ELEM_DBL, anything to ELEM_VAL and
+	// ELEM_HOLEY, an int but HOLE_I32 to ELEM_HOLEY_INT, a double to ELEM_HOLEY_DBL, which anything else
+	// turns ELEM_HOLEY; a dictionary-mode object's dense element at an int b. With the write barrier
+	// where a value may be a reference. Anything else by H_SET_ELEM.
+	static function setElemIc(g:SsaGen, ins:SsaInst) {
+		var eic = elemIc(g, ins);
+		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
+		var isArr = kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0;
+		if (!isArr && (kinds & Val.EIC_BIT_OBJ_INT) == 0) {
+			setElemHelper(g, ins.a, ins.b, ins.c, eic);
+			return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		// p: the Arr* or Obj* (x is then free); i: the index; v: the value; t: the length, kind,
+		// capacity or elements
+		var p = SsaGen.scratchOp0, i = SsaGen.scratchOp1, t = SsaGen.scratchOp3;
+		var v = -1;
+		if (isArr) {
+			var inBounds = g.newLabel();
+			g.branchTag(NE, x, 5, slow);
+			g.unboxIndex(i, g.useReg(ins.b, i), slow);
+			g.untagKnown(p, x, 5);
+			v = g.useReg(ins.c, SsaGen.scratchOp2);
+			g.load32(t, p, Val.ARR_LEN);
+			g.cmp32(i, t);
+			g.branchFlags(LO, inBounds);
+			// at the length: an append where there is room
+			g.branchFlags(NE, slow);
+			g.branch32RM(HS, i, p, Val.ARR_CAP, slow);
+			var appNotInt = g.newLabel(), appNotHi = g.newLabel();
+			g.load32(t, p, Val.ARR_KIND);
+			g.branchTest32R(NE, t, appNotInt);
+			g.branchInt(false, v, slow);
+			arrAppend(g, p, i, v, t, true);
+			g.jump(done);
+			g.bind(appNotInt);
+			g.branch32RI(NE, t, Val.ELEM_HOLEY_INT, appNotHi);
+			g.branchInt(false, v, slow);
+			g.branch32RI(EQ, v, Val.HOLE_I32, slow);
+			arrAppend(g, p, i, v, t, true);
+			g.jump(done);
+			g.bind(appNotHi);
+			g.branch32RI(LO, t, Val.ELEM_VAL, slow);
+			g.branch32RI(HI, t, Val.ELEM_HOLEY, slow);
+			arrAppend(g, p, i, v, t, false);
+			writeBarrier(g, p, ins.c);
+			g.jump(done);
+			// within the length
+			var notInt = g.newLabel(), notDbl = g.newLabel(), dblInt = g.newLabel();
+			var notHoley = g.newLabel(), notHi = g.newLabel(), hdNonDbl = g.newLabel();
+			g.bind(inBounds);
+			g.load32(t, p, Val.ARR_KIND);
+			g.branchTest32R(NE, t, notInt);
+			g.branchInt(false, v, slow);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.store32Index(t, i, v);
+			g.jump(done);
+			g.bind(notInt);
+			g.branch32RI(NE, t, Val.ELEM_DBL, notDbl);
+			g.branchDouble(false, v, dblInt);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.storePtrIndex(t, i, v);
+			g.jump(done);
+			g.bind(dblInt);
+			g.branchInt(false, v, slow);
+			g.convertInt32ToF64(SsaGen.scratchF0, v);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.storeF64Index(t, i, SsaGen.scratchF0);
+			g.jump(done);
+			g.bind(notDbl);
+			g.branch32RI(LO, t, Val.ELEM_VAL, slow);
+			g.branch32RI(HI, t, Val.ELEM_HOLEY, notHoley);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.storePtrIndex(t, i, v);
+			writeBarrier(g, p, ins.c);
+			g.jump(done);
+			g.bind(notHoley);
+			g.branch32RI(NE, t, Val.ELEM_HOLEY_INT, notHi);
+			g.branchInt(false, v, slow);
+			g.branch32RI(EQ, v, Val.HOLE_I32, slow);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.store32Index(t, i, v);
+			g.jump(done);
+			g.bind(notHi);
+			g.branch32RI(NE, t, Val.ELEM_HOLEY_DBL, slow);
+			g.branchDouble(false, v, hdNonDbl);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.storePtrIndex(t, i, v);
+			g.jump(done);
+			g.bind(hdNonDbl);
+			g.store32Imm(p, Val.ARR_KIND, Val.ELEM_HOLEY);
+			g.loadPtr(t, p, Val.ARR_DATA);
+			g.storePtrIndex(t, i, v);
+			writeBarrier(g, p, ins.c);
+		} else {
+			var s = g.useReg(ins.b, i);
+			g.branchTag(NE, x, 4, slow);
+			g.branchInt(false, s, slow);
+			i = g.zextIndex(s, i);
+			g.untagKnown(p, x, 4);
+			v = g.useReg(ins.c, SsaGen.scratchOp2);
+			dictElements(g, t, p, i, slow);
+			g.storePtrIndex(t, i, v);
+			writeBarrier(g, p, ins.c);
+		}
+		g.bind(done);
+		var aId = ins.a, bId = ins.b, cId = ins.c;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			setElemHelper(g, aId, bId, cId, eic);
+			g.jump(done);
+		});
+	}
+
+	// Element i (the array p's length) = v, an int32 (as32) or a value, and the length i + 1 (through t;
+	// i is clobbered)
+	static inline function arrAppend(g:SsaGen, p:Int, i:Int, v:Int, t:Int, as32:Bool) {
+		g.loadPtr(t, p, Val.ARR_DATA);
+		if (as32) g.store32Index(t, i, v) else g.storePtrIndex(t, i, v);
+		g.add32Imm(i, i, 1);
+		g.store32(p, Val.ARR_LEN, i);
 	}
 
 	// The function a CONST_VAL holds, else 0
