@@ -29,14 +29,15 @@ class SsaSra {
 	static function runOnce(fn:SsaFunc):Int {
 		// 1. Find candidate allocations (NEW_OBJ_H and ALLOC_CTOR_OBJ)
 		var cands:Array<Int> = [];
-		var isCand:Map<Int, Bool> = new Map();
+		var nv = fn.insts.length;
+		var isCand = SsaArr.bools(nv);
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (ins in b.insts) {
 				if (ins.dead) continue;
 				if (ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.ALLOC_CTOR_OBJ) {
 					cands.push(ins.id);
-					isCand.set(ins.id, true);
+					isCand[ins.id] = true;
 				}
 			}
 		}
@@ -47,25 +48,29 @@ class SsaSra {
 		for (bid in fn.rpo) {
 			for (ins in fn.blocks[bid].insts) {
 				if (ins.dead) continue;
-				if (ins.op == SsaOp.GUARD_OBJ_SHAPE && isCand.exists(ins.a)) {
+				if (ins.op == SsaOp.GUARD_OBJ_SHAPE && ins.a >= 0 && ins.a < nv && isCand[ins.a]) {
 					guardToAlloc.set(ins.id, ins.a);
 				}
 			}
 		}
 
 		// 3. Nested fixed-point escape analysis over all instructions, Phis, terminators
-		var escaped:Map<Int, Bool> = new Map();
+		var escaped = SsaArr.bools(nv); // by candidate
 		var storeDeps:Array<{container:Int, val:Int}> = [];
 		// value id -> its candidate + 1 (a candidate, or a shape guard of one), else 0
-		var nv = fn.insts.length;
 		var candPlus1:Array<Int> = [];
 		candPlus1.resize(nv);
 		for (aid in cands) candPlus1[aid] = aid + 1;
 		for (gid in guardToAlloc.keys()) candPlus1[gid] = guardToAlloc.get(gid) + 1;
 		inline function candOf(vid:Int):Int return vid >= 0 && vid < nv ? candPlus1[vid] - 1 : -1;
+		// value id -> its candidate + 1 if it is a shape guard of one, else 0
+		var guardPlus1:Array<Int> = [];
+		guardPlus1.resize(nv);
+		for (gid in guardToAlloc.keys()) guardPlus1[gid] = guardToAlloc.get(gid) + 1;
+		inline function guardOf(vid:Int):Int return vid >= 0 && vid < nv ? guardPlus1[vid] - 1 : -1;
 		inline function markEsc(vid:Int) {
 			var c = candOf(vid);
-			if (c >= 0) escaped.set(c, true);
+			if (c >= 0) escaped[c] = true;
 		}
 
 		for (bid in fn.rpo) {
@@ -80,19 +85,19 @@ class SsaSra {
 					case SsaOp.GUARD_OBJ_SHAPE:
 						// Allowed when ins.a is a candidate
 					case SsaOp.LOAD_SLOT:
-						if (guardToAlloc.exists(ins.a)) {
-							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped.set(guardToAlloc.get(ins.a), true);
+						if (guardOf(ins.a) >= 0) {
+							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped[guardOf(ins.a)] = true;
 						} else {
 							markEsc(ins.a);
 						}
 					case SsaOp.STORE_SLOT:
-						var cont = guardToAlloc.exists(ins.a) ? guardToAlloc.get(ins.a) : -1;
+						var cont = guardOf(ins.a);
 						if (cont >= 0) {
-							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped.set(cont, true);
+							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped[cont] = true;
 							var valC = candOf(ins.b);
 							if (valC >= 0) {
 								// Storing a candidate into another candidate only escapes if the container escapes!
-								if (valC == cont) escaped.set(valC, true)
+								if (valC == cont) escaped[valC] = true
 								else storeDeps.push({container: cont, val: valC});
 							}
 						} else {
@@ -117,8 +122,8 @@ class SsaSra {
 		while (propChanged) {
 			propChanged = false;
 			for (dep in storeDeps) {
-				if (escaped.exists(dep.container) && !escaped.exists(dep.val)) {
-					escaped.set(dep.val, true);
+				if (escaped[dep.container] && !escaped[dep.val]) {
+					escaped[dep.val] = true;
 					propChanged = true;
 				}
 			}
@@ -126,15 +131,15 @@ class SsaSra {
 
 		// Order survivors OUTER-before-INNER so container STORE_SLOTs vanish before inner candidates run!
 		var survivors:Array<Int> = [];
-		for (aid in cands) if (!escaped.exists(aid)) survivors.push(aid);
-		var idom = SsaOpt.computeDom(fn);
-		var dt = new SsaDomTree(fn, idom);
+		for (aid in cands) if (!escaped[aid]) survivors.push(aid);
+		var dt:SsaDomTree = null; // only once something may be replaced
 		var anyReplaced = false;
 		if (survivors.length > 0) {
+			dt = new SsaDomTree(fn, SsaOpt.computeDom(fn));
 			if (storeDeps.length > 0 && survivors.length > 1) {
 				var outerCount:Map<Int, Int> = new Map();
 				for (dep in storeDeps) {
-					if (!escaped.exists(dep.container) && !escaped.exists(dep.val)) {
+					if (!escaped[dep.container] && !escaped[dep.val]) {
 						outerCount.set(dep.container, (outerCount.exists(dep.container) ? outerCount.get(dep.container) : 0) + 1);
 					}
 				}
@@ -161,13 +166,16 @@ class SsaSra {
 		return anyReplaced ? 1 : 0;
 	}
 
-	static function tryReplacePhiClusters(fn:SsaFunc, dt:SsaDomTree):Bool {
-		var isAlloc:Map<Int, Bool> = new Map();
+	// dt: null until needed
+	static function tryReplacePhiClusters(fn:SsaFunc, dt:Null<SsaDomTree>):Bool {
+		var nv = fn.insts.length; // ids at least nv: none of the below (added by replacePhiCluster)
+		inline function has(set:Array<Bool>, id:Int):Bool return id >= 0 && id < nv && set[id];
+		var isAlloc = SsaArr.bools(nv);
 		var allocs:Array<Int> = [];
 		for (bid in fn.rpo) {
 			for (ins in fn.blocks[bid].insts) {
 				if (!ins.dead && (ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.ALLOC_CTOR_OBJ)) {
-					isAlloc.set(ins.id, true);
+					isAlloc[ins.id] = true;
 					allocs.push(ins.id);
 				}
 			}
@@ -175,12 +183,12 @@ class SsaSra {
 		if (allocs.length == 0) return false;
 
 		// Optimistic fixed-point: find PHIs whose every incoming arg is an alloc, another candPhi, or a GUARD_OBJ_SHAPE of one
-		var isPhiCand:Map<Int, Bool> = new Map();
+		var isPhiCand = SsaArr.bools(nv);
 		var allPhis:Array<SsaInst> = [];
 		for (bid in fn.rpo) {
 			for (phi in fn.blocks[bid].phis) {
 				if (!phi.dead && phi.args != null && phi.args.length > 0) {
-					isPhiCand.set(phi.id, true);
+					isPhiCand[phi.id] = true;
 					allPhis.push(phi);
 				}
 			}
@@ -198,51 +206,54 @@ class SsaSra {
 		while (ch) {
 			ch = false;
 			for (phi in allPhis) {
-				if (!isPhiCand.exists(phi.id)) continue;
+				if (!has(isPhiCand, phi.id)) continue;
 				var hasAllocArg = false;
 				var ok = true;
 				for (a in phi.args) {
 					var b = baseOf(a);
-					if (isAlloc.exists(b)) { hasAllocArg = true; }
-					else if (!isPhiCand.exists(b)) { ok = false; break; }
+					if (has(isAlloc, b)) { hasAllocArg = true; }
+					else if (!has(isPhiCand, b)) { ok = false; break; }
 				}
 				if (!ok) {
-					isPhiCand.remove(phi.id);
+					isPhiCand[phi.id] = false;
 					ch = true;
 				}
 			}
 		}
 		var candPhis:Array<SsaInst> = [];
-		for (phi in allPhis) if (isPhiCand.exists(phi.id)) candPhis.push(phi);
+		for (phi in allPhis) if (has(isPhiCand, phi.id)) candPhis.push(phi);
 		if (candPhis.length == 0) return false;
 
 		// Map GUARD_OBJ_SHAPE(cand) -> cand
 		var guardToCand:Map<Int, Int> = new Map();
+		var guardPlus1:Array<Int> = []; // the same, + 1
+		guardPlus1.resize(nv);
+		inline function guardOf(vid:Int):Int return vid >= 0 && vid < nv ? guardPlus1[vid] - 1 : -1;
 		for (bid in fn.rpo) {
 			for (ins in fn.blocks[bid].insts) {
-				if (!ins.dead && ins.op == SsaOp.GUARD_OBJ_SHAPE && (isAlloc.exists(ins.a) || isPhiCand.exists(ins.a))) {
+				if (!ins.dead && ins.op == SsaOp.GUARD_OBJ_SHAPE && (has(isAlloc, ins.a) || has(isPhiCand, ins.a))) {
 					guardToCand.set(ins.id, ins.a);
+					guardPlus1[ins.id] = ins.a + 1;
 				}
 			}
 		}
 
 		// Escape analysis across allocs + candPhis
-		var escaped:Map<Int, Bool> = new Map();
+		var escaped = SsaArr.bools(nv);
 		function candOf(vid:Int):Int {
 			if (vid < 0) return -1;
-			if (isAlloc.exists(vid) || isPhiCand.exists(vid)) return vid;
-			if (guardToCand.exists(vid)) return guardToCand.get(vid);
-			return -1;
+			if (has(isAlloc, vid) || has(isPhiCand, vid)) return vid;
+			return guardOf(vid);
 		}
 		function markEsc(vid:Int) {
 			var c = candOf(vid);
-			if (c >= 0) escaped.set(c, true);
+			if (c >= 0) escaped[c] = true;
 		}
 
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (phi in b.phis) {
-				if (phi.dead || isPhiCand.exists(phi.id)) continue;
+				if (phi.dead || has(isPhiCand, phi.id)) continue;
 				for (a in phi.args) markEsc(a);
 			}
 			for (ins in b.insts) {
@@ -250,15 +261,15 @@ class SsaSra {
 				switch ins.op {
 					case SsaOp.GUARD_OBJ_SHAPE:
 					case SsaOp.LOAD_SLOT:
-						if (guardToCand.exists(ins.a)) {
-							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped.set(guardToCand.get(ins.a), true);
+						if (guardOf(ins.a) >= 0) {
+							if (ins.imm < 0 || ins.imm >= Val.OBJ_INLINE_N) escaped[guardOf(ins.a)] = true;
 						} else {
 							markEsc(ins.a);
 						}
 					case SsaOp.STORE_SLOT:
-						var cont = guardToCand.exists(ins.a) ? guardToCand.get(ins.a) : -1;
+						var cont = guardOf(ins.a);
 						// Allow STORE_SLOT only on allocs (inside their defBlk), never on PHIs
-						if (cont >= 0 && isAlloc.exists(cont) && ins.blk == fn.insts[cont].blk && ins.imm >= 0 && ins.imm < Val.OBJ_INLINE_N) {
+						if (cont >= 0 && has(isAlloc, cont) && ins.blk == fn.insts[cont].blk && ins.imm >= 0 && ins.imm < Val.OBJ_INLINE_N) {
 							markEsc(ins.b);
 						} else {
 							markEsc(ins.a);
@@ -279,12 +290,12 @@ class SsaSra {
 		while (ch) {
 			ch = false;
 			for (phi in candPhis) {
-				var pEsc = escaped.exists(phi.id);
+				var pEsc = has(escaped, phi.id);
 				for (a in phi.args) {
 					var c = candOf(a);
 					if (c < 0) continue;
-					if (pEsc && !escaped.exists(c)) { escaped.set(c, true); ch = true; }
-					if (!pEsc && escaped.exists(c)) { escaped.set(phi.id, true); pEsc = true; ch = true; }
+					if (pEsc && !has(escaped, c)) { escaped[c] = true; ch = true; }
+					if (!pEsc && has(escaped, c)) { escaped[phi.id] = true; pEsc = true; ch = true; }
 				}
 			}
 		}
@@ -293,7 +304,7 @@ class SsaSra {
 		var survPhis:Array<SsaInst> = [];
 		var isSurvPhi:Map<Int, Bool> = new Map();
 		for (phi in candPhis) {
-			if (!escaped.exists(phi.id)) {
+			if (!has(escaped, phi.id)) {
 				survPhis.push(phi);
 				isSurvPhi.set(phi.id, true);
 			}
@@ -312,7 +323,7 @@ class SsaSra {
 		for (phi in survPhis) {
 			for (a in phi.args) {
 				var c = candOf(a);
-				if (c >= 0 && !escaped.exists(c)) addEdge(phi.id, c);
+				if (c >= 0 && !has(escaped, c)) addEdge(phi.id, c);
 			}
 		}
 
@@ -326,11 +337,12 @@ class SsaSra {
 			while (queue.length > 0) {
 				var cur = queue.pop();
 				if (isSurvPhi.exists(cur)) clPhis.push(fn.insts[cur]);
-				else if (isAlloc.exists(cur)) clAllocs.push(cur);
+				else if (has(isAlloc, cur)) clAllocs.push(cur);
 				var nb = adj.get(cur);
 				if (nb != null) for (nx in nb) if (!visited.exists(nx)) { visited.set(nx, true); queue.push(nx); }
 			}
 			if (clAllocs.length == 0 || clPhis.length == 0) continue;
+			if (dt == null) dt = new SsaDomTree(fn, SsaOpt.computeDom(fn));
 			if (replacePhiCluster(fn, dt, clPhis, clAllocs, guardToCand)) anyReplaced = true;
 		}
 		return anyReplaced;
@@ -395,7 +407,7 @@ class SsaSra {
 			var firstSid = isCtor ? -1 : (aIns.imm == 2 ? 2 : (aIns.imm == 8 ? 3 : 1));
 			var curSid = isCtor ? -1 : firstSid;
 			var curSh:I64 = (0 : I64);
-			var curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+			var curF = SsaArr.ints(Val.OBJ_INLINE_N, -1);
 			var seen = false;
 			for (ins in fn.blocks[defBlk].insts) {
 				if (ins.dead) continue;
@@ -568,7 +580,7 @@ class SsaSra {
 			for (sp in slotPhis.get(p.id)) fn.blocks[p.blk].phis.push(sp);
 			p.dead = true;
 		}
-		var subst = [for (_ in 0...fn.insts.length) -1];
+		var subst = SsaArr.ints(fn.insts.length, -1);
 		var anySubst = false;
 		for (lid in loadRepl.keys()) {
 			fn.insts[lid].dead = true;
@@ -651,7 +663,7 @@ class SsaSra {
 		var nb = fn.blocks.length;
 
 		// Per-block exit state: { sid, shPtr, fields[0..OBJ_INLINE_N-1] }
-		var exitSid = [for (_ in 0...nb) -2];
+		var exitSid = SsaArr.ints(nb, -2);
 		var exitSh  = [for (_ in 0...nb) (0 : I64)];
 		var exitFld:Array<Array<Int>> = [for (_ in 0...nb) null];
 
@@ -673,7 +685,7 @@ class SsaSra {
 				var x = work.pop();
 				for (p in fn.blocks[x].preds) if (!inBody.exists(p) && fn.blocks[p].rpoIdx >= 0) { inBody.set(p, true); work.push(p); }
 			}
-			var st = [for (_ in 0...Val.OBJ_INLINE_N) false];
+			var st = SsaArr.bools(Val.OBJ_INLINE_N);
 			for (bb in inBody.keys()) for (si in fn.blocks[bb].insts)
 				if (!si.dead && si.op == SsaOp.STORE_SLOT && guardToAlloc.get(si.a) == aid && si.imm >= 0 && si.imm < Val.OBJ_INLINE_N) st[si.imm] = true;
 			return st;
@@ -837,7 +849,7 @@ class SsaSra {
 				for (pi in 1...activePreds.length) {
 					if (exitSid[activePreds[pi]] != curSid || exitSh[activePreds[pi]] != curSh) return false;
 				}
-				curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+				curF = SsaArr.ints(Val.OBJ_INLINE_N, -1);
 				var loopPhis:Array<SsaInst> = backPreds > 0 ? [for (_ in 0...Val.OBJ_INLINE_N) null] : null;
 				var loopStored = backPreds > 0 ? storedInLoop(bid) : null;
 				for (sl in 0...Val.OBJ_INLINE_N) {
@@ -890,7 +902,7 @@ class SsaSra {
 					seenDef = true;
 					curSid = isCtor ? -1 : firstSid;
 					curSh = (0 : I64);
-					curF = [for (_ in 0...Val.OBJ_INLINE_N) -1];
+					curF = SsaArr.ints(Val.OBJ_INLINE_N, -1);
 					continue;
 				}
 				if (!seenDef || curF == null) continue;
@@ -1017,7 +1029,7 @@ class SsaSra {
 		for (cb in clearEntry) fn.blocks[cb].entryDeoptId = -1;
 		for (pp in pendingPhis) fn.blocks[pp.blk].phis.push(pp.phi);
 
-		var subst = [for (_ in 0...fn.insts.length) -1];
+		var subst = SsaArr.ints(fn.insts.length, -1);
 		var anySubst = false;
 
 		for (lid in loadRepl.keys()) {

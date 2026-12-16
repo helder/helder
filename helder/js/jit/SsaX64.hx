@@ -157,7 +157,7 @@ class SsaX64 {
 		if (valReg >= 0 && !isFreshYoung && valReg != Asm.R11 && objReg != Asm.R11) {
 			// Hot path: 3 ins (not taken for ALL young=0 & already-rem=4 objects!).
 			// Cold stub: filter non-pointers & non-young targets before calling H_WB_STUB!
-			a.movzx8(Asm.R11, new M(objReg, -3));
+			a.movzx8(Asm.R11, JitX64.mem(objReg, -3));
 			a.testRI(4, Asm.R11, 2);
 			a.jcc(CC.NE, wbL);
 			a.bind(wbDone);
@@ -169,21 +169,21 @@ class SsaX64 {
 				a.aluRI(Asm.CMP, 8, Asm.R11, 4);
 				a.jcc(CC.A, wbDone); // skip primitives
 				untagPtr(Asm.R11, valReg);
-				a.movzx8(Asm.R11, new M(Asm.R11, -3));
+				a.movzx8(Asm.R11, JitX64.mem(Asm.R11, -3));
 				a.testRR(4, Asm.R11, Asm.R11);
 				a.jcc(CC.NE, wbDone); // skip OLD/REM targets
 				a.push(Asm.R10);
 				a.push(Asm.R10);
 				a.movRR(8, Asm.R11, objReg);
-				a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
-				a.callM(new M(Asm.R10, JitA64.H_WB_STUB * 8));
+				a.load(8, Asm.R10, JitX64.mem(Asm.RBP, slotHelp()));
+				a.callM(JitX64.mem(Asm.R10, JitA64.H_WB_STUB * 8));
 				a.pop(Asm.R10);
 				a.pop(Asm.R10);
 				a.jmp(wbDone);
 			});
 			return;
 		}
-		a.movzx8(Asm.R11, new M(objReg, -3));
+		a.movzx8(Asm.R11, JitX64.mem(objReg, -3));
 		a.testRI(4, Asm.R11, 2);
 		a.jcc(CC.NE, wbL);
 		a.bind(wbDone);
@@ -192,8 +192,8 @@ class SsaX64 {
 			a.push(Asm.R10);
 			a.push(Asm.R10);
 			if (objReg != Asm.R11) a.movRR(8, Asm.R11, objReg);
-			a.load(8, Asm.R10, new M(Asm.RBP, slotHelp()));
-			a.callM(new M(Asm.R10, JitA64.H_WB_STUB * 8));
+			a.load(8, Asm.R10, JitX64.mem(Asm.RBP, slotHelp()));
+			a.callM(JitX64.mem(Asm.R10, JitA64.H_WB_STUB * 8));
 			a.pop(Asm.R10);
 			a.pop(Asm.R10);
 			a.jmp(wbDone);
@@ -224,26 +224,26 @@ class SsaX64 {
 
 	function getGpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
-		if (l == R_REGS && inStub) { a.load(8, scratch, new M(Asm.RBP, slotRbx())); return scratch; }
+		if (l == R_REGS && inStub) { a.load(8, scratch, JitX64.mem(Asm.RBP, slotRbx())); return scratch; }
 		if (l >= 0) return l;
 		if (l == SsaRegAlloc.LOC_REMAT) {
 			emitRematGpr(scratch, valId);
 			return scratch;
 		}
-		a.load(8, scratch, new M(Asm.RBP, spillOff(l)));
+		a.load(8, scratch, JitX64.mem(Asm.RBP, spillOff(l)));
 		return scratch;
 	}
 
 	function getGprIn(valId:Int, dst:Int) {
 		var l = fn.loc[valId];
 		if (l == R_REGS && inStub) {
-			a.load(8, dst, new M(Asm.RBP, slotRbx()));
+			a.load(8, dst, JitX64.mem(Asm.RBP, slotRbx()));
 		} else if (l >= 0) {
 			if (l != dst) a.movRR(8, dst, l);
 		} else if (l == SsaRegAlloc.LOC_REMAT) {
 			emitRematGpr(dst, valId);
 		} else {
-			a.load(8, dst, new M(Asm.RBP, spillOff(l)));
+			a.load(8, dst, JitX64.mem(Asm.RBP, spillOff(l)));
 		}
 	}
 
@@ -271,7 +271,7 @@ class SsaX64 {
 		if (l >= 0) {
 			if (l != src) a.movRR(8, l, src);
 		} else {
-			a.store(8, new M(Asm.RBP, spillOff(l)), src);
+			a.store(8, JitX64.mem(Asm.RBP, spillOff(l)), src);
 		}
 	}
 
@@ -282,7 +282,7 @@ class SsaX64 {
 			emitRematFpr(scratch, valId);
 			return scratch;
 		}
-		a.movsdRM(scratch, new M(Asm.RBP, spillOff(l)));
+		a.movsdRM(scratch, JitX64.mem(Asm.RBP, spillOff(l)));
 		return scratch;
 	}
 
@@ -292,7 +292,7 @@ class SsaX64 {
 			var dl = Asm.XMM0 + l;
 			if (dl != xSrc) a.movsdRR(dl, xSrc);
 		} else {
-			a.movsdMR(new M(Asm.RBP, spillOff(l)), xSrc);
+			a.movsdMR(JitX64.mem(Asm.RBP, spillOff(l)), xSrc);
 		}
 	}
 
@@ -334,7 +334,7 @@ class SsaX64 {
 	@:access(hxmc.x64.Asm)
 	function aluRipConst(op:Int, r:Int, v:I64) {
 		a.ripPlaceholder = true;
-		a.aluRM(op, 8, r, new M(-1, 0));
+		a.aluRM(op, 8, r, JitX64.mem(-1, 0));
 		a.ripPlaceholder = false;
 		a.b.len -= 4;
 		a.labelRefs.push({at: a.b.len, label: poolLabel(v)});
@@ -374,8 +374,8 @@ class SsaX64 {
 	}
 
 	function callHelper(hid:Int) {
-		a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-		a.callM(new M(Asm.R11, hid * 8));
+		a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+		a.callM(JitX64.mem(Asm.R11, hid * 8));
 	}
 
 	function saveCallerRegs():Int {
@@ -385,8 +385,8 @@ class SsaX64 {
 		var total = ((base + (gprs.length + fprs.length) * 8) + 15) & ~15;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, total);
 		var off = base;
-		for (r in gprs) { a.store(8, new M(Asm.RSP, off), r); off += 8; }
-		for (f in fprs) { a.movsdMR(new M(Asm.RSP, off), f); off += 8; }
+		for (r in gprs) { a.store(8, JitX64.mem(Asm.RSP, off), r); off += 8; }
+		for (f in fprs) { a.movsdMR(JitX64.mem(Asm.RSP, off), f); off += 8; }
 		return total;
 	}
 
@@ -394,8 +394,8 @@ class SsaX64 {
 		var gprs = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
 		var fprs = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
 		var off = win ? 32 : 0;
-		for (r in gprs) { a.load(8, r, new M(Asm.RSP, off)); off += 8; }
-		for (f in fprs) { a.movsdRM(f, new M(Asm.RSP, off)); off += 8; }
+		for (r in gprs) { a.load(8, r, JitX64.mem(Asm.RSP, off)); off += 8; }
+		for (f in fprs) { a.movsdRM(f, JitX64.mem(Asm.RSP, off)); off += 8; }
 		a.aluRI(Asm.ADD, 8, Asm.RSP, total);
 	}
 
@@ -431,14 +431,14 @@ class SsaX64 {
 			function emitOne(d:Int, s:Int) {
 				if (isFpr) {
 					if (d >= 0 && s >= 0) a.movsdRR(Asm.XMM0 + d, Asm.XMM0 + s);
-					else if (d >= 0) a.movsdRM(Asm.XMM0 + d, new M(Asm.RBP, spillOff(s)));
-					else if (s >= 0) a.movsdMR(new M(Asm.RBP, spillOff(d)), Asm.XMM0 + s);
-					else { a.movsdRM(Asm.XMM0, new M(Asm.RBP, spillOff(s))); a.movsdMR(new M(Asm.RBP, spillOff(d)), Asm.XMM0); }
+					else if (d >= 0) a.movsdRM(Asm.XMM0 + d, JitX64.mem(Asm.RBP, spillOff(s)));
+					else if (s >= 0) a.movsdMR(JitX64.mem(Asm.RBP, spillOff(d)), Asm.XMM0 + s);
+					else { a.movsdRM(Asm.XMM0, JitX64.mem(Asm.RBP, spillOff(s))); a.movsdMR(JitX64.mem(Asm.RBP, spillOff(d)), Asm.XMM0); }
 				} else {
 					if (d >= 0 && s >= 0) a.movRR(8, d, s);
-					else if (d >= 0) a.load(8, d, new M(Asm.RBP, spillOff(s)));
-					else if (s >= 0) a.store(8, new M(Asm.RBP, spillOff(d)), s);
-					else { a.load(8, Asm.RAX, new M(Asm.RBP, spillOff(s))); a.store(8, new M(Asm.RBP, spillOff(d)), Asm.RAX); }
+					else if (d >= 0) a.load(8, d, JitX64.mem(Asm.RBP, spillOff(s)));
+					else if (s >= 0) a.store(8, JitX64.mem(Asm.RBP, spillOff(d)), s);
+					else { a.load(8, Asm.RAX, JitX64.mem(Asm.RBP, spillOff(s))); a.store(8, JitX64.mem(Asm.RBP, spillOff(d)), Asm.RAX); }
 				}
 			}
 			var tmpReg = isFpr ? 1 : Asm.R11; // XMM1 or R11 (never used for spill-to-spill!)
@@ -466,10 +466,10 @@ class SsaX64 {
 		for (rm in rematMoves) {
 			if (rm.isFpr) {
 				if (rm.dst >= 0) emitRematFpr(Asm.XMM0 + rm.dst, rm.valId);
-				else { emitRematFpr(Asm.XMM0, rm.valId); a.movsdMR(new M(Asm.RBP, spillOff(rm.dst)), Asm.XMM0); }
+				else { emitRematFpr(Asm.XMM0, rm.valId); a.movsdMR(JitX64.mem(Asm.RBP, spillOff(rm.dst)), Asm.XMM0); }
 			} else {
 				if (rm.dst >= 0) emitRematGpr(rm.dst, rm.valId);
-				else { emitRematGpr(Asm.RAX, rm.valId); a.store(8, new M(Asm.RBP, spillOff(rm.dst)), Asm.RAX); }
+				else { emitRematGpr(Asm.RAX, rm.valId); a.store(8, JitX64.mem(Asm.RBP, spillOff(rm.dst)), Asm.RAX); }
 			}
 		}
 	}
@@ -501,16 +501,16 @@ class SsaX64 {
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 
 		if (win) {
-			a.store(8, new M(Asm.RBP, slotRegs()), Asm.RCX);
-			a.store(8, new M(Asm.RBP, slotFn()), Asm.RDX);
-			a.store(8, new M(Asm.RBP, slotGlob()), Asm.R8);
-			a.store(8, new M(Asm.RBP, slotHelp()), Asm.R9);
+			a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RCX);
+			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RDX);
+			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.R8);
+			a.store(8, JitX64.mem(Asm.RBP, slotHelp()), Asm.R9);
 			a.movRR(8, Asm.R11, Asm.R9);
 		} else {
-			a.store(8, new M(Asm.RBP, slotRegs()), Asm.RDI);
-			a.store(8, new M(Asm.RBP, slotFn()), Asm.RSI);
-			a.store(8, new M(Asm.RBP, slotGlob()), Asm.RDX);
-			a.store(8, new M(Asm.RBP, slotHelp()), Asm.RCX);
+			a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RDI);
+			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RSI);
+			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.RDX);
+			a.store(8, JitX64.mem(Asm.RBP, slotHelp()), Asm.RCX);
 			a.movRR(8, Asm.R11, Asm.RCX);
 		}
 
@@ -529,7 +529,7 @@ class SsaX64 {
 		}
 		if (hasJsCall) {
 			var ovfL = a.newLabel();
-			a.load(8, Asm.RAX, new M(Asm.R11, JitA64.H_CONST_REG_LIMIT * 8));
+			a.load(8, Asm.RAX, JitX64.mem(Asm.R11, JitA64.H_CONST_REG_LIMIT * 8));
 			a.aluRR(Asm.CMP, 8, Asm.RSP, Asm.RAX);
 			a.jcc(CC.B, ovfL);
 			cold.push(() -> {
@@ -539,7 +539,7 @@ class SsaX64 {
 			});
 		}
 
-		var blkOffs:Array<Int> = SsaBuilder.printCode ? [for (_ in 0...fn.blocks.length) -1] : null;
+		var blkOffs:Array<Int> = SsaBuilder.printCode ? SsaArr.ints(fn.blocks.length, -1) : null;
 		// ---- Emit RPO blocks ----
 		var prevBid = -1;
 		var prevFallthrough = false;
@@ -575,7 +575,7 @@ class SsaX64 {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
 						var r = cs & 0x7F;
-						if ((cs & 0x80) != 0) a.movsdMR(new M(Asm.RBP, off), r) else a.store(8, new M(Asm.RBP, off), r);
+						if ((cs & 0x80) != 0) a.movsdMR(JitX64.mem(Asm.RBP, off), r) else a.store(8, JitX64.mem(Asm.RBP, off), r);
 					}
 				}
 				emitInst(ins);
@@ -583,7 +583,7 @@ class SsaX64 {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
 						var r = cs & 0x7F;
-						if ((cs & 0x80) != 0) a.movsdRM(r, new M(Asm.RBP, off)) else a.load(8, r, new M(Asm.RBP, off));
+						if ((cs & 0x80) != 0) a.movsdRM(r, JitX64.mem(Asm.RBP, off)) else a.load(8, r, JitX64.mem(Asm.RBP, off));
 					}
 				}
 				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H || ins.op == SsaOp.NEW_CELL_H) {
@@ -626,11 +626,11 @@ class SsaX64 {
 			switch ins.op {
 				case SsaOp.CONST_I32:
 					movI64(Asm.RAX, Val.ofInt(ins.imm));
-					a.store(8, new M(baseReg, byteOff), Asm.RAX);
+					a.store(8, JitX64.mem(baseReg, byteOff), Asm.RAX);
 					return;
 				case SsaOp.CONST_F64 | SsaOp.CONST_VAL:
 					movI64(Asm.RAX, ins.imm64);
-					a.store(8, new M(baseReg, byteOff), Asm.RAX);
+					a.store(8, JitX64.mem(baseReg, byteOff), Asm.RAX);
 					return;
 				case _:
 			}
@@ -641,26 +641,26 @@ class SsaX64 {
 				a.ucomisdRR(fx, fx);
 				a.jcc(CC.NP, notNan);
 				movI64(Asm.RAX, Val.CANON_NAN());
-				a.store(8, new M(baseReg, byteOff), Asm.RAX);
+				a.store(8, JitX64.mem(baseReg, byteOff), Asm.RAX);
 				a.jmp(doneF);
 				a.bind(notNan);
-				a.movsdMR(new M(baseReg, byteOff), fx);
+				a.movsdMR(JitX64.mem(baseReg, byteOff), fx);
 				a.bind(doneF);
 			} else if (rep == SsaRep.I32) {
 				getGprIn(vid, Asm.RAX);
 				a.movRR(4, Asm.RAX, Asm.RAX);
 				boxIntTag(Asm.RAX);
-				a.store(8, new M(baseReg, byteOff), Asm.RAX);
+				a.store(8, JitX64.mem(baseReg, byteOff), Asm.RAX);
 			} else if (rep == SsaRep.BOOL) {
 				getGprIn(vid, Asm.RCX);
 				movI64(Asm.RAX, Val.FALSE());
 				movI64(Asm.RDX, Val.TRUE());
 				a.testRR(4, Asm.RCX, Asm.RCX);
 				a.cmovRR(CC.NE, 8, Asm.RAX, Asm.RDX);
-				a.store(8, new M(baseReg, byteOff), Asm.RAX);
+				a.store(8, JitX64.mem(baseReg, byteOff), Asm.RAX);
 			} else {
 				getGprIn(vid, Asm.RAX);
-				a.store(8, new M(baseReg, byteOff), Asm.RAX);
+				a.store(8, JitX64.mem(baseReg, byteOff), Asm.RAX);
 			}
 		}
 
@@ -699,7 +699,7 @@ class SsaX64 {
 				var vo = g.vo;
 				voOffs.push(curSlot);
 				if (vo.isCtor && vo.ntValId >= 0) storeDeoptVal(vo.ntValId, Asm.RSP, winExtra + curSlot * 8)
-				else { a.movRI(4, Asm.RAX, 0); a.store(8, new M(Asm.RSP, winExtra + curSlot * 8), Asm.RAX); }
+				else { a.movRI(4, Asm.RAX, 0); a.store(8, JitX64.mem(Asm.RSP, winExtra + curSlot * 8), Asm.RAX); }
 				curSlot++;
 				for (fi in 0...vo.fieldVals.length) {
 					var fv = vo.fieldVals[fi];
@@ -720,29 +720,29 @@ class SsaX64 {
 				var vo = g.vo;
 				var off = voOffs[gi];
 				if (win) {
-					a.load(8, Asm.RCX, new M(Asm.RSP, winExtra + off * 8));
+					a.load(8, Asm.RCX, JitX64.mem(Asm.RSP, winExtra + off * 8));
 					a.movRI(4, Asm.RDX, vo.isCtor ? 1 : 0);
 					movI64(Asm.R8, vo.shapePtr);
 					a.movRI(4, Asm.R9, vo.shapeId);
-					a.lea(8, Asm.RAX, new M(Asm.RSP, winExtra + (off + 1) * 8));
-					a.store(8, new M(Asm.RSP, 32), Asm.RAX);
+					a.lea(8, Asm.RAX, JitX64.mem(Asm.RSP, winExtra + (off + 1) * 8));
+					a.store(8, JitX64.mem(Asm.RSP, 32), Asm.RAX);
 					a.movRI(4, Asm.RAX, vo.fieldVals.length);
-					a.store(8, new M(Asm.RSP, 40), Asm.RAX);
+					a.store(8, JitX64.mem(Asm.RSP, 40), Asm.RAX);
 				} else {
-					a.load(8, Asm.RDI, new M(Asm.RSP, off * 8));
+					a.load(8, Asm.RDI, JitX64.mem(Asm.RSP, off * 8));
 					a.movRI(4, Asm.RSI, vo.isCtor ? 1 : 0);
 					movI64(Asm.RDX, vo.shapePtr);
 					a.movRI(4, Asm.RCX, vo.shapeId);
-					a.lea(8, Asm.R8, new M(Asm.RSP, (off + 1) * 8));
+					a.lea(8, Asm.R8, JitX64.mem(Asm.RSP, (off + 1) * 8));
 					a.movRI(4, Asm.R9, vo.fieldVals.length);
 				}
 				callHelper(JitA64.H_MAT_OBJ);
 				for (t in g.targets) {
 					if (t.base == -1) {
-						a.store(8, new M(Asm.RSP, winExtra + t.slot * 8), Asm.RAX);
+						a.store(8, JitX64.mem(Asm.RSP, winExtra + t.slot * 8), Asm.RAX);
 					} else {
 						var targetByteOff = t.base == R_REGS ? t.vreg * 8 : (sd + t.off + t.slot * 8);
-						a.store(8, new M(t.base, targetByteOff), Asm.RAX);
+						a.store(8, JitX64.mem(t.base, targetByteOff), Asm.RAX);
 					}
 				}
 			}
@@ -753,19 +753,19 @@ class SsaX64 {
 		for (d in fn.deopts) {
 			if (!d.used) continue;
 			a.bind(deoptLabels[d.id]);
-			a.store(8, new M(Asm.RBP, slotRbx()), R_REGS);
-			a.load(8, R_REGS, new M(Asm.RBP, slotRegs()));
+			a.store(8, JitX64.mem(Asm.RBP, slotRbx()), R_REGS);
+			a.load(8, R_REGS, JitX64.mem(Asm.RBP, slotRegs()));
 			if (d.parentDeoptId < 0) {
 				for (i in 0...d.vregs.length) {
 					if (d.vals[i] >= 0) storeDeoptVal(d.vals[i], R_REGS, d.vregs[i] * 8);
 				}
 				if (d.virtObjs != null) emitVirtObjsMat([d], [R_REGS], [0]);
 				a.movRR(8, argReg(0), R_REGS);
-				a.load(8, argReg(1), new M(Asm.RBP, slotFn()));
+				a.load(8, argReg(1), JitX64.mem(Asm.RBP, slotFn()));
 				a.movRI(4, argReg(2), d.pc);
 				a.movRI(4, argReg(3), p.id);
 				callHelper(JitA64.H_DEOPT);
-				a.load(8, R_REGS, new M(Asm.RBP, slotRbx()));
+				a.load(8, R_REGS, JitX64.mem(Asm.RBP, slotRbx()));
 				a.jmp(epiLabel);
 			} else {
 				var inl:Array<SsaDeopt> = [];
@@ -815,12 +815,12 @@ class SsaX64 {
 					emitVirtObjsMat(dList, dBases, dOffs);
 				}
 				a.movRR(8, argReg(0), R_REGS);
-				a.load(8, argReg(1), new M(Asm.RBP, slotFn()));
-				a.lea(8, argReg(2), new M(Asm.RSP, boff));
+				a.load(8, argReg(1), JitX64.mem(Asm.RBP, slotFn()));
+				a.lea(8, argReg(2), JitX64.mem(Asm.RSP, boff));
 				a.movRI(4, argReg(3), chainId);
 				callHelper(JitA64.H_DEOPT_INLINE);
 				if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
-				a.load(8, R_REGS, new M(Asm.RBP, slotRbx()));
+				a.load(8, R_REGS, JitX64.mem(Asm.RBP, slotRbx()));
 				a.jmp(epiLabel);
 			}
 		}
@@ -848,9 +848,9 @@ class SsaX64 {
 
 	function computeZext() {
 		var n = fn.insts.length;
-		zext = [for (_ in 0...n) false];
+		zext = SsaArr.bools(n);
 		// Uses that read an I32 operand's upper half as zero (they test zext[] or index memory).
-		var demand = [for (_ in 0...n) false];
+		var demand = SsaArr.bools(n);
 		for (ins in fn.insts) {
 			if (ins.dead) continue;
 			if (ins.args != null) for (x in ins.args) if (x >= 0) demand[x] = true;
@@ -918,7 +918,7 @@ class SsaX64 {
 			// a spilled a read as a memory operand
 			var la = fn.loc[ins.a];
 			if (la < 0 && la != SsaRegAlloc.LOC_REMAT) {
-				var m = new M(Asm.RBP, spillOff(la));
+				var m = JitX64.mem(Asm.RBP, spillOff(la));
 				if (op >= 0) a.aluRM(op, 4, d, m) else a.imulRM(4, d, m);
 			} else {
 				var ra = getGpr(ins.a, Asm.RCX);
@@ -936,7 +936,7 @@ class SsaX64 {
 			if (op >= 0) a.aluRR(op, 4, d, r2) else a.imulRR(4, d, r2);
 		} else {
 			getGprIn(ins.a, d);
-			var m = new M(Asm.RBP, spillOff(lb));
+			var m = JitX64.mem(Asm.RBP, spillOff(lb));
 			if (op >= 0) a.aluRM(op, 4, d, m) else a.imulRM(4, d, m);
 		}
 	}
@@ -948,8 +948,8 @@ class SsaX64 {
 
 			case SsaOp.PARAM:
 				var d = gdst(ins.id);
-				a.load(8, Asm.R11, new M(Asm.RBP, slotRegs()));
-				a.load(8, d, new M(Asm.R11, ins.imm * 8));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotRegs()));
+				a.load(8, d, JitX64.mem(Asm.R11, ins.imm * 8));
 				putGpr(ins.id, d);
 
 			case SsaOp.CONST_I32:
@@ -1059,7 +1059,7 @@ class SsaX64 {
 				} else {
 					var deopt = deoptLabels[ins.deoptId];
 					untagChecked(d, src, 4, deopt);
-					a.aluMI(Asm.CMP, 4, new M(d, Val.OBJ_SHAPE_ID), ins.imm);
+					a.aluMI(Asm.CMP, 4, JitX64.mem(d, Val.OBJ_SHAPE_ID), ins.imm);
 					a.jcc(CC.NE, deopt);
 				}
 				putGpr(ins.id, d);
@@ -1083,7 +1083,7 @@ class SsaX64 {
 				var src = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(d, src, 4, deopt);
-				a.load(4, Asm.RCX, new M(d, Val.OBJ_SHAPE_ID));
+				a.load(4, Asm.RCX, JitX64.mem(d, Val.OBJ_SHAPE_ID));
 				var ok = a.newLabel();
 				var last = ins.sids.length - 1;
 				for (i in 0...ins.sids.length) {
@@ -1100,11 +1100,11 @@ class SsaX64 {
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(d, src, 5, deopt);
 				if (ins.imm >= 0) {
-					a.aluMI(Asm.CMP, 4, new M(d, Val.ARR_KIND), ins.imm);
+					a.aluMI(Asm.CMP, 4, JitX64.mem(d, Val.ARR_KIND), ins.imm);
 					a.jcc(CC.NE, deopt);
 				} else if (ins.imm <= -2) {
 					var mask = -(ins.imm + 2);
-					a.load(4, Asm.RCX, new M(d, Val.ARR_KIND));
+					a.load(4, Asm.RCX, JitX64.mem(d, Val.ARR_KIND));
 					var ok = a.newLabel();
 					for (k in 0...8) {
 						if ((mask & (1 << k)) != 0) {
@@ -1123,7 +1123,7 @@ class SsaX64 {
 				checkTag(s, 6);
 				a.jcc(CC.NE, deopt);
 				untagPtr(Asm.RCX, s);
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RDX, ins.imm);
 				a.jcc(CC.NE, deopt);
 
@@ -1131,7 +1131,7 @@ class SsaX64 {
 				var s = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(Asm.RCX, s, 6, deopt);
-				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_CTOR_PROTO));
 				Gc.jitPinnedVals.push(ins.imm64);
 				movI64(Asm.R11, ins.imm64);
 				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11);
@@ -1141,13 +1141,13 @@ class SsaX64 {
 				var s = getGpr(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(Asm.RCX, s, 6, deopt);
-				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_CTOR_PROTO));
 				untagChecked(Asm.RCX, Asm.RDX, 4, deopt);
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, Val.OBJ_OVERFLOW));
 				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ID));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.SH_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RAX, ins.imm);
 				a.jcc(CC.NE, deopt);
 
@@ -1160,21 +1160,21 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(Asm.RAX, Asm.RAX, 5, deopt);
-				a.load(4, Asm.RCX, new M(Asm.RAX, Val.ARR_FLAGS));
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.ARR_FLAGS));
 				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
 
 			case SsaOp.GUARD_PROTO_OBJ:
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
-				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
-				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_CAP));
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.OBJ_CAP));
 				a.aluRI(Asm.AND, 4, Asm.RCX, 0x40000000);
 				a.jcc(CC.E, deopt);
-				a.load(8, Asm.RAX, new M(Asm.RAX, Val.OBJ_OVERFLOW));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RAX, Val.OBJ_OVERFLOW));
 				a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, deopt);
-				a.load(4, Asm.RCX, new M(Asm.RAX, Val.SH_ID));
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.SH_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 				a.jcc(CC.NE, deopt);
 
@@ -1182,23 +1182,23 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(Asm.RAX, Asm.RAX, 6, deopt);
-				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROPS));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RAX, Val.FN_PROPS));
 				if (ins.imm == 0) {
 					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.NE, deopt);
 				} else {
 					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
-					a.load(4, Asm.RCX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+					a.load(4, Asm.RCX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
 					a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 					a.jcc(CC.NE, deopt);
 				}
-				a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_PROTO));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RAX, Val.FN_PROTO));
 				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL());
 				a.jcc(CC.NE, deopt);
 
 			case SsaOp.GUARD_EPOCH:
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RAX, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-				a.load(4, Asm.RCX, new M(Asm.RAX, 0));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, 0));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, ins.imm);
 				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
@@ -1207,9 +1207,9 @@ class SsaX64 {
 				var r = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(d, r, 6, deopt);
-				a.load(8, d, new M(d, Val.FN_PROPS));
+				a.load(8, d, JitX64.mem(d, Val.FN_PROPS));
 				a.testRR(8, d, d); a.jcc(CC.E, deopt);
-				a.aluMI(Asm.CMP, 4, new M(d, Val.OBJ_SHAPE_ID), ins.imm); a.jcc(CC.NE, deopt);
+				a.aluMI(Asm.CMP, 4, JitX64.mem(d, Val.OBJ_SHAPE_ID), ins.imm); a.jcc(CC.NE, deopt);
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_FN_PROTO:
@@ -1217,7 +1217,7 @@ class SsaX64 {
 				var r = getGpr(ins.a, d);
 				var deopt = deoptLabels[ins.deoptId];
 				untagChecked(d, r, 6, deopt);
-				a.load(8, d, new M(d, Val.FN_CTOR_PROTO));
+				a.load(8, d, JitX64.mem(d, Val.FN_CTOR_PROTO));
 				a.testRR(8, d, d); a.jcc(CC.E, deopt);
 				aluRipConst(Asm.CMP, d, Val.NULL()); a.jcc(CC.E, deopt);
 				putGpr(ins.id, d);
@@ -1236,11 +1236,11 @@ class SsaX64 {
 						a.bind(chk);
 						a.jcc(CC.NE, dl);
 						var raPtr = getGpr(cId, Asm.RDX);
-						a.aluRM(Asm.CMP, 4, rl, new M(raPtr, Val.ARR_CAP));
+						a.aluRM(Asm.CMP, 4, rl, JitX64.mem(raPtr, Val.ARR_CAP));
 						a.jcc(CC.AE, grow);
 						a.movRR(4, Asm.R11, rl);
 						a.aluRI(Asm.ADD, 4, Asm.R11, 1);
-						a.store(4, new M(raPtr, Val.ARR_LEN), Asm.R11);
+						a.store(4, JitX64.mem(raPtr, Val.ARR_LEN), Asm.R11);
 						a.jmp(ok);
 						a.bind(grow);
 						var saved = saveCallerRegs();
@@ -1303,7 +1303,7 @@ class SsaX64 {
 						var oi = fn.insts[other], lo = fn.loc[other];
 						if (oi.op == SsaOp.CONST_I32) a.aluRI(undoOp, 4, d, oi.imm)
 						else if (lo >= 0 || lo == SsaRegAlloc.LOC_REMAT) a.aluRR(undoOp, 4, d, getGpr(other, Asm.RCX))
-						else a.aluRM(undoOp, 4, d, new M(Asm.RBP, spillOff(lo)));
+						else a.aluRM(undoOp, 4, d, JitX64.mem(Asm.RBP, spillOff(lo)));
 						a.jmp(deopt);
 					});
 				} else a.jcc(CC.O, deopt);
@@ -1430,7 +1430,7 @@ class SsaX64 {
 				} else if (lb < 0 && lb != SsaRegAlloc.LOC_REMAT) {
 					var f1 = getFpr(ins.a, xd);
 					a.movsdRR(xd, f1);
-					a.sdRM(sseOp, xd, new M(Asm.RBP, spillOff(lb)));
+					a.sdRM(sseOp, xd, JitX64.mem(Asm.RBP, spillOff(lb)));
 				} else {
 					var f2 = getFpr(ins.b, Asm.XMM0 + 1);
 					var f1 = getFpr(ins.a, xd);
@@ -1505,11 +1505,11 @@ class SsaX64 {
 				var dl = deoptLabels[ins.deoptId];
 				checkTag(rs, 3); a.jcc(CC.NE, dl);
 				untagPtr(Asm.RDX, rs);
-				a.load(4, Asm.R11, new M(Asm.RDX, Val.STR_FLAGS));
+				a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
 				a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
 				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
-				a.movzx8(Asm.RAX, new M(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
+				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
+				a.movzx8(Asm.RAX, JitX64.mem(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.STR_CHARAT:
@@ -1518,15 +1518,15 @@ class SsaX64 {
 				var dl = deoptLabels[ins.deoptId];
 				checkTag(rs, 3); a.jcc(CC.NE, dl);
 				untagPtr(Asm.RDX, rs);
-				a.load(4, Asm.R11, new M(Asm.RDX, Val.STR_FLAGS));
+				a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
 				a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
 				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
-				a.movzx8(Asm.RCX, new M(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
+				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
+				a.movzx8(Asm.RCX, JitX64.mem(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
 				a.aluRI(Asm.CMP, 4, Asm.RCX, 128); a.jcc(CC.AE, dl);
-				a.load(8, Asm.RDX, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RDX, new M(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
-				a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 				movI64(Asm.RCX, Val.TAG_STR());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
 				putGpr(ins.id, Asm.RAX);
@@ -1536,9 +1536,9 @@ class SsaX64 {
 				var dl = deoptLabels[ins.deoptId];
 				a.aluRI(Asm.CMP, 4, Asm.RCX, 128); a.jcc(CC.AE, dl);
 				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(8, Asm.RDX, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RDX, new M(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
-				a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RDX, JitA64.H_CONST_ASCII1 * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 				movI64(Asm.RCX, Val.TAG_STR());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
 				putGpr(ins.id, Asm.RAX);
@@ -1609,8 +1609,8 @@ class SsaX64 {
 					var saveBytes = (((cg.length + cf.length) * 8 + (win ? 32 : 0)) + 15) & ~15;
 					var baseOff = win ? 32 : 0;
 					a.aluRI(Asm.SUB, 8, Asm.RSP, saveBytes);
-					for (i in 0...cg.length) a.store(8, new M(Asm.RSP, baseOff + i * 8), cg[i]);
-					for (i in 0...cf.length) a.movsdMR(new M(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
+					for (i in 0...cg.length) a.store(8, JitX64.mem(Asm.RSP, baseOff + i * 8), cg[i]);
+					for (i in 0...cf.length) a.movsdMR(JitX64.mem(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
 					// Move r1, r2 into argReg(0), argReg(1) safely via RAX/RCX
 					if (r1 == Asm.RCX && r2 == Asm.RAX) { a.movRR(8, Asm.R11, Asm.RAX); a.movRR(8, Asm.RAX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.R11); }
 					else if (r2 == Asm.RAX) { a.movRR(8, Asm.RCX, Asm.RAX); if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); }
@@ -1618,8 +1618,8 @@ class SsaX64 {
 					if (win) { a.movRR(8, Asm.RDX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.RAX); }
 					else { a.movRR(8, Asm.RDI, Asm.RAX); a.movRR(8, Asm.RSI, Asm.RCX); }
 					callHelper(JitA64.H_STRICT_EQ);
-					for (i in 0...cf.length) a.movsdRM(cf[i], new M(Asm.RSP, baseOff + (cg.length + i) * 8));
-					for (i in 0...cg.length) a.load(8, cg[i], new M(Asm.RSP, baseOff + i * 8));
+					for (i in 0...cf.length) a.movsdRM(cf[i], JitX64.mem(Asm.RSP, baseOff + (cg.length + i) * 8));
+					for (i in 0...cg.length) a.load(8, cg[i], JitX64.mem(Asm.RSP, baseOff + i * 8));
 					a.aluRI(Asm.ADD, 8, Asm.RSP, saveBytes);
 					if (isEq) {
 						a.movRR(4, Asm.RDX, Asm.RAX);
@@ -1694,7 +1694,7 @@ class SsaX64 {
 				a.jcc(CC.NE, notStr);
 				movI64(Asm.RCX, Val.PTR_MASK());
 				a.aluRR(Asm.AND, 8, Asm.RAX, Asm.RCX);
-				a.load(4, Asm.RAX, new M(Asm.RAX, Val.STR_LEN));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RAX, Val.STR_LEN));
 				a.testRR(4, Asm.RAX, Asm.RAX);
 				a.jcc(CC.E, ret0);
 				a.jmp(ret1);
@@ -1713,10 +1713,10 @@ class SsaX64 {
 				var d = gdst(ins.id);
 				var ro = getGpr(ins.a, d);
 				if (ins.imm < Val.OBJ_INLINE_N) {
-					a.load(8, d, new M(ro, Val.OBJ_INLINE + ins.imm * 8));
+					a.load(8, d, JitX64.mem(ro, Val.OBJ_INLINE + ins.imm * 8));
 				} else {
-					a.load(8, d, new M(ro, Val.OBJ_OVERFLOW));
-					a.load(8, d, new M(d, (ins.imm - Val.OBJ_INLINE_N) * 8));
+					a.load(8, d, JitX64.mem(ro, Val.OBJ_OVERFLOW));
+					a.load(8, d, JitX64.mem(d, (ins.imm - Val.OBJ_INLINE_N) * 8));
 				}
 				putGpr(ins.id, d);
 
@@ -1724,43 +1724,43 @@ class SsaX64 {
 				var ro = getGpr(ins.a, Asm.RAX);
 				var rv = getGpr(ins.b, Asm.RCX);
 				if (ins.imm < Val.OBJ_INLINE_N) {
-					a.store(8, new M(ro, Val.OBJ_INLINE + ins.imm * 8), rv);
+					a.store(8, JitX64.mem(ro, Val.OBJ_INLINE + ins.imm * 8), rv);
 				} else {
-					a.load(8, Asm.RDX, new M(ro, Val.OBJ_OVERFLOW));
-					a.store(8, new M(Asm.RDX, (ins.imm - Val.OBJ_INLINE_N) * 8), rv);
+					a.load(8, Asm.RDX, JitX64.mem(ro, Val.OBJ_OVERFLOW));
+					a.store(8, JitX64.mem(Asm.RDX, (ins.imm - Val.OBJ_INLINE_N) * 8), rv);
 				}
 				if (ins.imm2 > 0) {
 					movI64(Asm.RDX, ins.imm64);
-					a.store(8, new M(ro, Val.OBJ_SHAPE), Asm.RDX);
+					a.store(8, JitX64.mem(ro, Val.OBJ_SHAPE), Asm.RDX);
 					a.movRI(4, Asm.RDX, ins.imm2);
-					a.store(4, new M(ro, Val.OBJ_SHAPE_ID), Asm.RDX);
+					a.store(4, JitX64.mem(ro, Val.OBJ_SHAPE_ID), Asm.RDX);
 				}
 				emitWb(ro, ins.b, ins.a, rv);
 
 			case SsaOp.LOAD_ARR_LEN:
 				var d = gdst(ins.id);
 				var ra = getGpr(ins.a, d);
-				a.load(4, d, new M(ra, Val.ARR_LEN));
+				a.load(4, d, JitX64.mem(ra, Val.ARR_LEN));
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_DATA:
 				var d = gdst(ins.id);
 				var ra = getGpr(ins.a, d);
-				a.load(8, d, new M(ra, Val.ARR_DATA));
+				a.load(8, d, JitX64.mem(ra, Val.ARR_DATA));
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_I32:
 				var d = gdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(4, d, new M(dp, 0, ri, 4));
+				a.load(4, d, JitX64.mem(dp, 0, ri, 4));
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_F64:
 				var xd = xdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
-				a.movsdRM(xd, new M(dp, 0, ri, 8));
+				a.movsdRM(xd, JitX64.mem(dp, 0, ri, 8));
 				putFpr(ins.id, xd);
 
 			case SsaOp.LOAD_ARR_INT_HOLEY:
@@ -1768,13 +1768,13 @@ class SsaX64 {
 				var ri = idxGpr(ins.b, Asm.RDX);
 				var rArr = getGpr(ins.c, Asm.RAX);
 				var isHoley = a.newLabel(), done = a.newLabel();
-				a.load(4, Asm.R11, new M(rArr, Val.ARR_KIND));
+				a.load(4, Asm.R11, JitX64.mem(rArr, Val.ARR_KIND));
 				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
-				a.load(4, Asm.RAX, new M(dp, 0, ri, 4));
+				a.load(4, Asm.RAX, JitX64.mem(dp, 0, ri, 4));
 				boxIntTag(Asm.RAX);
 				a.jmp(done);
 				a.bind(isHoley);
-				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
+				a.load(8, Asm.RAX, JitX64.mem(dp, 0, ri, 8));
 				aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE());
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				a.bind(done);
@@ -1787,15 +1787,15 @@ class SsaX64 {
 				var rArr = getGpr(ins.c, Asm.RAX);
 				var d = gdst(ins.id);
 				var isHoley = a.newLabel(), got = a.newLabel();
-				a.aluMI(Asm.CMP, 4, new M(rArr, Val.ARR_KIND), 0);
+				a.aluMI(Asm.CMP, 4, JitX64.mem(rArr, Val.ARR_KIND), 0);
 				a.jcc(CC.NE, isHoley);
-				a.load(4, d, new M(dp, 0, ri, 4));
+				a.load(4, d, JitX64.mem(dp, 0, ri, 4));
 				a.bind(got);
 				putGpr(ins.id, d);
 				var deopt = deoptLabels[ins.deoptId], trunc = ins.imm == 1;
 				cold.push(() -> {
 					a.bind(isHoley);
-					a.load(8, d, new M(dp, 0, ri, 8));
+					a.load(8, d, JitX64.mem(dp, 0, ri, 8));
 					// HOLE is neither int nor double: deopts
 					if (trunc) truncI32(d, deopt, got) else unboxI32(d, deopt, got);
 					a.jmp(got);
@@ -1806,15 +1806,15 @@ class SsaX64 {
 				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
 				var isHoley = a.newLabel(), done = a.newLabel();
-				a.load(4, Asm.R11, new M(rArr, Val.ARR_KIND));
+				a.load(4, Asm.R11, JitX64.mem(rArr, Val.ARR_KIND));
 				a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, isHoley);
 				cmpTint(rv); a.jcc(CC.B, deoptLabels[ins.deoptId]);
 				var dp = getGpr(ins.a, Asm.R11);
-				a.store(4, new M(dp, 0, ri, 4), rv);
+				a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
 				a.jmp(done);
 				a.bind(isHoley);
 				var dp2 = getGpr(ins.a, Asm.R11);
-				a.store(8, new M(dp2, 0, ri, 8), rv);
+				a.store(8, JitX64.mem(dp2, 0, ri, 8), rv);
 				emitWb(rArr, ins.c, ins.args[0], rv);
 				a.bind(done);
 
@@ -1822,14 +1822,14 @@ class SsaX64 {
 				var d = gdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(8, d, new M(dp, 0, ri, 8));
+				a.load(8, d, JitX64.mem(dp, 0, ri, 8));
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_HOLEY:
 				var d = gdst(ins.id);
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(8, d, new M(dp, 0, ri, 8));
+				a.load(8, d, JitX64.mem(dp, 0, ri, 8));
 				aluRipConst(Asm.CMP, d, Val.HOLE());
 				a.jcc(CC.E, deoptLabels[ins.deoptId]);
 				putGpr(ins.id, d);
@@ -1839,7 +1839,7 @@ class SsaX64 {
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				var xd = xdst(ins.id);
-				a.movsdRM(xd, new M(dp, 0, ri, 8));
+				a.movsdRM(xd, JitX64.mem(dp, 0, ri, 8));
 				a.ucomisdRR(xd, xd);
 				var isNan = a.newLabel(), got = a.newLabel();
 				a.jcc(CC.P, isNan);
@@ -1858,19 +1858,19 @@ class SsaX64 {
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
-				a.store(4, new M(dp, 0, ri, 4), rv);
+				a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
 
 			case SsaOp.STORE_ARR_F64:
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				var fv = getFpr(ins.c, Asm.XMM0);
-				a.movsdMR(new M(dp, 0, ri, 8), fv);
+				a.movsdMR(JitX64.mem(dp, 0, ri, 8), fv);
 
 			case SsaOp.STORE_ARR_VAL:
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
-				a.store(8, new M(dp, 0, ri, 8), rv);
+				a.store(8, JitX64.mem(dp, 0, ri, 8), rv);
 				if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(fn, ins.c)) {
 					var ar = getGpr(ins.args[0], Asm.RAX);
 					emitWb(ar, ins.c, ins.args[0], rv);
@@ -1878,8 +1878,8 @@ class SsaX64 {
 
 			case SsaOp.LOAD_GLOB:
 				var d = gdst(ins.id);
-				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
-				a.load(8, d, new M(Asm.RCX, ins.imm * 8));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
+				a.load(8, d, JitX64.mem(Asm.RCX, ins.imm * 8));
 				if (ins.imm2 == 0) {
 					aluRipConst(Asm.CMP, d, Val.HOLE());
 					a.jcc(CC.E, deoptLabels[ins.deoptId]);
@@ -1888,13 +1888,13 @@ class SsaX64 {
 
 			case SsaOp.STORE_GLOB:
 				var rv = getGpr(ins.a, Asm.RAX);
-				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
-				a.store(8, new M(Asm.RCX, ins.imm * 8), rv);
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
+				a.store(8, JitX64.mem(Asm.RCX, ins.imm * 8), rv);
 				JitX64.markGlobStored(a, Asm.RCX, ins.imm);
 
 			case SsaOp.GUARD_GLOB_EPOCH:
-				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
-				a.aluMI(Asm.CMP, 4, new M(Asm.RCX, Ir.GLOB_EPOCH_OFF), ins.imm);
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
+				a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.RCX, Ir.GLOB_EPOCH_OFF), ins.imm);
 				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
@@ -1909,7 +1909,7 @@ class SsaX64 {
 					var obj = getGpr(ins.a, Asm.RAX);
 					var done = a.newLabel();
 					var n = ins.sids.length;
-					if (n > 1) a.load(4, Asm.RCX, new M(obj, Val.OBJ_SHAPE_ID));
+					if (n > 1) a.load(4, Asm.RCX, JitX64.mem(obj, Val.OBJ_SHAPE_ID));
 					for (k in 0...n) {
 						var w = 0;
 						while (Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE) != ins.sids[k]) w++;
@@ -1921,10 +1921,10 @@ class SsaX64 {
 							a.jcc(CC.NE, next);
 						}
 						if (sl < 0) movI64(d, Mem.getI64(ic, off + 8))
-						else if (sl < Val.OBJ_INLINE_N) a.load(8, d, new M(obj, Val.OBJ_INLINE + sl * 8))
+						else if (sl < Val.OBJ_INLINE_N) a.load(8, d, JitX64.mem(obj, Val.OBJ_INLINE + sl * 8))
 						else {
-							a.load(8, Asm.R11, new M(obj, Val.OBJ_OVERFLOW));
-							a.load(8, d, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+							a.load(8, Asm.R11, JitX64.mem(obj, Val.OBJ_OVERFLOW));
+							a.load(8, d, JitX64.mem(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
 						}
 						if (k < n - 1) {
 							a.jmp(done);
@@ -1940,7 +1940,7 @@ class SsaX64 {
 				var deopt = deoptLabels[ins.deoptId];
 				var done = a.newLabel();
 				untagChecked(Asm.RAX, src, 4, deopt);
-				a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID));
 				var last = cnt - 1;
 				for (w in 0...cnt) {
 					var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
@@ -1951,10 +1951,10 @@ class SsaX64 {
 					a.jcc(CC.NE, nextW);
 					if (sl >= 0) {
 						if (sl < Val.OBJ_INLINE_N) {
-							a.load(8, d, new M(Asm.RAX, Val.OBJ_INLINE + sl * 8));
+							a.load(8, d, JitX64.mem(Asm.RAX, Val.OBJ_INLINE + sl * 8));
 						} else {
-							a.load(8, Asm.R11, new M(Asm.RAX, Val.OBJ_OVERFLOW));
-							a.load(8, d, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+							a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.OBJ_OVERFLOW));
+							a.load(8, d, JitX64.mem(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
 						}
 					} else {
 						movI64(d, Mem.getI64(ic, off + 8));
@@ -1977,7 +1977,7 @@ class SsaX64 {
 					var slow = a.newLabel(), done = a.newLabel();
 					checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN (-6)
 					untagPtr(Asm.RCX, Asm.RAX);
-					a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO));
+					a.load(8, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_CTOR_PROTO));
 					a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
 					aluRipConst(Asm.CMP, Asm.RDX, Val.NULL()); a.jcc(CC.E, slow);
 					a.movRR(8, Asm.RAX, Asm.RDX);
@@ -2009,7 +2009,7 @@ class SsaX64 {
 							var notObj = a.newLabel();
 							checkTag(Asm.RAX, 4); a.jcc(CC.NE, notObj);
 							untagPtr(Asm.RCX, Asm.RAX); // RCX = Obj*
-							a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+							a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
 							for (w in 0...cnt) {
 								var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 								var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
@@ -2018,13 +2018,13 @@ class SsaX64 {
 								if (sid <= -100000000) {
 									var rshId = -100000000 - sid;
 									a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RCX, Val.OBJ_OVERFLOW));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.OBJ_OVERFLOW));
 									a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, nextW);
-									a.load(4, Asm.R11, new M(Asm.R11, Val.SH_ID));
+									a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.SH_ID));
 									a.aluRI(Asm.CMP, 4, Asm.R11, rshId); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-									a.load(4, Asm.R11, new M(Asm.R11, 0));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+									a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+									a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 									a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
 									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
 									Gc.jitPinnedVals.push(pval);
@@ -2037,16 +2037,16 @@ class SsaX64 {
 								a.jcc(CC.NE, nextW);
 								if (sl >= 0) {
 									if (sl < Val.OBJ_INLINE_N) {
-										a.load(8, Asm.RAX, new M(Asm.RCX, Val.OBJ_INLINE + sl * 8));
+										a.load(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.OBJ_INLINE + sl * 8));
 									} else {
-										a.load(8, Asm.R11, new M(Asm.RCX, Val.OBJ_OVERFLOW));
-										a.load(8, Asm.RAX, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+										a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.OBJ_OVERFLOW));
+										a.load(8, Asm.RAX, JitX64.mem(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
 									}
 									a.jmp(done);
 								} else if (sl == -1) {
-									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-									a.load(4, Asm.R11, new M(Asm.R11, 0));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+									a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+									a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 									a.aluRI(Asm.CMP, 4, Asm.R11, ep);
 									a.jcc(CC.NE, slow);
 									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
@@ -2063,11 +2063,11 @@ class SsaX64 {
 							var notArr = a.newLabel();
 							checkTag(Asm.RAX, 5); a.jcc(CC.NE, notArr);
 							untagPtr(Asm.RCX, Asm.RAX);
-							a.load(4, Asm.RDX, new M(Asm.RCX, Val.ARR_FLAGS));
+							a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.ARR_FLAGS));
 							a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, slow);
-							a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-							a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-							a.load(4, Asm.R11, new M(Asm.R11, 0));
+							a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+							a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+							a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 							a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
 							Gc.jitPinnedVals.push(arrVal);
 							movI64(Asm.RAX, arrVal);
@@ -2077,9 +2077,9 @@ class SsaX64 {
 						if (hasStr) {
 							var notStr = a.newLabel();
 							checkTag(Asm.RAX, 3); a.jcc(CC.NE, notStr);
-							a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-							a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-							a.load(4, Asm.R11, new M(Asm.R11, 0));
+							a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+							a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+							a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 							a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
 							Gc.jitPinnedVals.push(strVal);
 							movI64(Asm.RAX, strVal);
@@ -2090,7 +2090,7 @@ class SsaX64 {
 							var notFn = a.newLabel();
 							checkTag(Asm.RAX, 6); a.jcc(CC.NE, notFn);
 							untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-							a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_PROPS)); // RDX = FN_PROPS
+							a.load(8, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROPS)); // RDX = FN_PROPS
 							for (w in 0...cnt) {
 								var ws = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 								var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
@@ -2098,24 +2098,24 @@ class SsaX64 {
 									var psid = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8).toInt();
 									var nextW = a.newLabel();
 									a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, nextW);
-									a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
+									a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.OBJ_SHAPE_ID));
 									a.aluRI(Asm.CMP, 4, Asm.R11, psid); a.jcc(CC.NE, nextW);
 									if (sl < Val.OBJ_INLINE_N) {
-										a.load(8, Asm.RAX, new M(Asm.RDX, Val.OBJ_INLINE + sl * 8));
+										a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, Val.OBJ_INLINE + sl * 8));
 									} else {
-										a.load(8, Asm.R11, new M(Asm.RDX, Val.OBJ_OVERFLOW));
-										a.load(8, Asm.RAX, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
+										a.load(8, Asm.R11, JitX64.mem(Asm.RDX, Val.OBJ_OVERFLOW));
+										a.load(8, Asm.RAX, JitX64.mem(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8));
 									}
 									a.jmp(done);
 									a.bind(nextW);
 								} else if (ws == -6 && sl == -1) {
 									var nextW = a.newLabel();
 									a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_PROTO));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.FN_PROTO));
 									aluRipConst(Asm.CMP, Asm.R11, Val.NULL()); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-									a.load(4, Asm.R11, new M(Asm.R11, 0));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+									a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+									a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 									a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
 									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
 									Gc.jitPinnedVals.push(pval);
@@ -2126,13 +2126,13 @@ class SsaX64 {
 									var psid = -10000 - ws;
 									var nextW = a.newLabel();
 									a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, nextW);
-									a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
+									a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.OBJ_SHAPE_ID));
 									a.aluRI(Asm.CMP, 4, Asm.R11, psid); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_PROTO));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.FN_PROTO));
 									aluRipConst(Asm.CMP, Asm.R11, Val.NULL()); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-									a.load(4, Asm.R11, new M(Asm.R11, 0));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+									a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+									a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 									a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
 									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
 									Gc.jitPinnedVals.push(pval);
@@ -2142,11 +2142,11 @@ class SsaX64 {
 								} else if (ws < -1000 && ws > -10000 && sl == -1) {
 									var bpid = ws + 1000;
 									var nextW = a.newLabel();
-									a.load(4, Asm.R11, new M(Asm.RCX, Val.FN_PROTO_ID));
+									a.load(4, Asm.R11, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 									a.aluRI(Asm.CMP, 4, Asm.R11, bpid); a.jcc(CC.NE, nextW);
-									a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-									a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-									a.load(4, Asm.R11, new M(Asm.R11, 0));
+									a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+									a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+									a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 									a.aluRI(Asm.CMP, 4, Asm.R11, ep); a.jcc(CC.NE, slow);
 									var pval = Mem.getI64(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
 									Gc.jitPinnedVals.push(pval);
@@ -2189,7 +2189,7 @@ class SsaX64 {
 					var slow = a.newLabel(), done = a.newLabel();
 					checkTag(Asm.RAX, 4); a.jcc(CC.NE, slow);
 					untagPtr(Asm.RCX, Asm.RAX); // RCX = Obj*
-					a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+					a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
 					for (w in 0...cnt) {
 						var sid = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE);
 						var sl = Mem.getI32(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 4);
@@ -2201,16 +2201,16 @@ class SsaX64 {
 						a.jcc(CC.NE, nextW);
 						getGprIn(ins.b, Asm.RAX);
 						if (sl < Val.OBJ_INLINE_N) {
-							a.store(8, new M(Asm.RCX, Val.OBJ_INLINE + sl * 8), Asm.RAX);
+							a.store(8, JitX64.mem(Asm.RCX, Val.OBJ_INLINE + sl * 8), Asm.RAX);
 						} else {
-							a.load(8, Asm.R11, new M(Asm.RCX, Val.OBJ_OVERFLOW));
-							a.store(8, new M(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8), Asm.RAX);
+							a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.OBJ_OVERFLOW));
+							a.store(8, JitX64.mem(Asm.R11, (sl - Val.OBJ_INLINE_N) * 8), Asm.RAX);
 						}
 						if (!dstSh.isNull()) {
 							movPtr(Asm.R11, dstSh);
-							a.store(8, new M(Asm.RCX, Val.OBJ_SHAPE), Asm.R11);
+							a.store(8, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE), Asm.R11);
 							a.movRI(4, Asm.R11, Mem.getI32(dstSh, Val.SH_ID));
-							a.store(4, new M(Asm.RCX, Val.OBJ_SHAPE_ID), Asm.R11);
+							a.store(4, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID), Asm.R11);
 						}
 						emitWb(Asm.RCX, ins.b);
 						a.jmp(done);
@@ -2266,22 +2266,22 @@ class SsaX64 {
 					a.bind(idxOk);
 					a.movRR(4, Asm.RCX, Asm.RCX); // zero-extend u32 idx
 					untagPtr(Asm.RDX, Asm.RAX); // RDX = Arr*
-					a.load(4, Asm.R11, new M(Asm.RDX, Val.ARR_LEN));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.ARR_LEN));
 					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
-					a.load(4, Asm.R11, new M(Asm.RDX, Val.ARR_KIND));
-					a.load(8, Asm.RDX, new M(Asm.RDX, Val.ARR_DATA));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.ARR_KIND));
+					a.load(8, Asm.RDX, JitX64.mem(Asm.RDX, Val.ARR_DATA));
 					var notInt = a.newLabel(), notVal = a.newLabel();
 					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, notInt);
-					a.load(4, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 4));
+					a.load(4, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 4));
 					boxIntTag(Asm.RAX);
 					a.jmp(done);
 					a.bind(notInt);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.A, notVal);
-					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+					a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 					a.jmp(done);
 					a.bind(notVal);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.A, slow); // ELEM_HOLEY(3) or ELEM_HOLEY_DBL(4)
-					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+					a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE()); a.jcc(CC.E, slow);
 					a.bind(done);
 					putGpr(ins.id, Asm.RAX);
@@ -2309,13 +2309,13 @@ class SsaX64 {
 					cmpTint(Asm.RCX); a.jcc(CC.B, slow);
 					a.movRR(4, Asm.RCX, Asm.RCX);
 					untagPtr(Asm.RDX, Asm.RAX); // RDX = Obj*
-					a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_SHAPE_ID));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.OBJ_SHAPE_ID));
 					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, slow);
-					a.load(4, Asm.R11, new M(Asm.RDX, Val.OBJ_CAP));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.OBJ_CAP));
 					a.testRI(4, Asm.R11, 0x40000000); a.jcc(CC.NE, slow);
 					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
-					a.load(8, Asm.RDX, new M(Asm.RDX, Val.OBJ_OVERFLOW));
-					a.load(8, Asm.RAX, new M(Asm.RDX, 0, Asm.RCX, 8));
+					a.load(8, Asm.RDX, JitX64.mem(Asm.RDX, Val.OBJ_OVERFLOW));
+					a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE()); a.jcc(CC.E, slow);
 					a.bind(done);
 					putGpr(ins.id, Asm.RAX);
@@ -2371,72 +2371,72 @@ class SsaX64 {
 					a.bind(idxOk);
 					a.movRR(4, Asm.RCX, Asm.RCX); // zero-extend u32 idx
 					untagPtr(Asm.RAX, Asm.RAX); // RAX = Arr*
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_LEN));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_LEN));
 					var inBounds = a.newLabel();
 					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.B, inBounds);
 					// Append fast path: idx == len && len < cap
 					a.jcc(CC.NE, slow);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_CAP));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_CAP));
 					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_KIND));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_KIND));
 					var appNotInt = a.newLabel();
 					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, appNotInt);
 					cmpTint(Asm.RDX); a.jcc(CC.B, slow);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(4, new M(Asm.R11, 0, Asm.RCX, 4), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(4, JitX64.mem(Asm.R11, 0, Asm.RCX, 4), Asm.RDX);
 					a.aluRI(Asm.ADD, 4, Asm.RCX, 1);
-					a.store(4, new M(Asm.RAX, Val.ARR_LEN), Asm.RCX);
+					a.store(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), Asm.RCX);
 					a.jmp(done);
 					a.bind(appNotInt);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.B, slow);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.A, slow);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					a.aluRI(Asm.ADD, 4, Asm.RCX, 1);
-					a.store(4, new M(Asm.RAX, Val.ARR_LEN), Asm.RCX);
+					a.store(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), Asm.RCX);
 					emitWb(Asm.RAX, ins.c);
 					a.jmp(done);
 
 					a.bind(inBounds);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.ARR_KIND));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_KIND));
 					var notInt = a.newLabel();
 					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, notInt);
 					cmpTint(Asm.RDX); a.jcc(CC.B, slow);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(4, new M(Asm.R11, 0, Asm.RCX, 4), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(4, JitX64.mem(Asm.R11, 0, Asm.RCX, 4), Asm.RDX);
 					a.jmp(done);
 					a.bind(notInt);
 					var notDbl = a.newLabel(), dblInt = a.newLabel();
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_DBL); a.jcc(CC.NE, notDbl);
 					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, dblInt);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					a.jmp(done);
 					a.bind(dblInt);
 					cmpTint(Asm.RDX); a.jcc(CC.B, slow);
 					a.cvtsi2sd(4, Asm.XMM0, Asm.RDX);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.movsdMR(new M(Asm.R11, 0, Asm.RCX, 8), Asm.XMM0);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.movsdMR(JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.XMM0);
 					a.jmp(done);
 					a.bind(notDbl);
 					var notHoley = a.newLabel();
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.B, slow);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.A, notHoley);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					emitWb(Asm.RAX, ins.c);
 					a.jmp(done);
 					a.bind(notHoley);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.NE, slow);
 					var hdNonDbl = a.newLabel();
 					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, hdNonDbl);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					a.jmp(done);
 					a.bind(hdNonDbl);
-					a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_HOLEY);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.ARR_DATA));
-					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_HOLEY);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					emitWb(Asm.RAX, ins.c);
 					a.bind(done);
 					cold.push(() -> {
@@ -2466,13 +2466,13 @@ class SsaX64 {
 					cmpTint(Asm.RCX); a.jcc(CC.B, slow);
 					a.movRR(4, Asm.RCX, Asm.RCX);
 					untagPtr(Asm.RAX, Asm.RAX); // RAX = Obj*
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID));
 					a.testRR(4, Asm.R11, Asm.R11); a.jcc(CC.NE, slow);
-					a.load(4, Asm.R11, new M(Asm.RAX, Val.OBJ_CAP));
+					a.load(4, Asm.R11, JitX64.mem(Asm.RAX, Val.OBJ_CAP));
 					a.testRI(4, Asm.R11, 0x40000000); a.jcc(CC.NE, slow);
 					a.aluRR(Asm.CMP, 4, Asm.RCX, Asm.R11); a.jcc(CC.AE, slow);
-					a.load(8, Asm.R11, new M(Asm.RAX, Val.OBJ_OVERFLOW));
-					a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.OBJ_OVERFLOW));
+					a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RDX);
 					emitWb(Asm.RAX, ins.c);
 					a.bind(done);
 					cold.push(() -> {
@@ -2518,14 +2518,14 @@ class SsaX64 {
 				a.aluRI(Asm.CMP, 8, Asm.RCX, -5); // T_ARR
 				a.jcc(CC.NE, notArr);
 				untagPtr(Asm.RDX, Asm.RAX);
-				a.load(4, Asm.RAX, new M(Asm.RDX, Val.ARR_LEN));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RDX, Val.ARR_LEN));
 				boxIntTag(Asm.RAX);
 				a.jmp(done);
 				a.bind(notArr);
 				a.aluRI(Asm.CMP, 8, Asm.RCX, -3); // T_STR
 				a.jcc(CC.NE, slow);
 				untagPtr(Asm.RDX, Asm.RAX);
-				a.load(4, Asm.RAX, new M(Asm.RDX, Val.STR_LEN));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RDX, Val.STR_LEN));
 				boxIntTag(Asm.RAX);
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
@@ -2682,25 +2682,25 @@ class SsaX64 {
 				var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
 				var rsid = Mem.getI32(rsh, Val.SH_ID);
 				var slow = a.newLabel(), done = a.newLabel();
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
-				a.lea(8, Asm.RDX, new M(Asm.RAX, allocSz));
-				a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.HCTL_BUMP));
+				a.lea(8, Asm.RDX, JitX64.mem(Asm.RAX, allocSz));
+				a.aluRM(Asm.CMP, 8, Asm.RDX, JitX64.mem(Asm.RCX, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slow);
-				a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
 				movI64(Asm.RDX, (allocSz : I64) | ((Val.GC_OBJ : I64) << 32));
-				a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, 0), Asm.RDX);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Obj*
 				a.movRI(4, Asm.RDX, rsid);
-				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.RDX);
+				a.store(4, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.RDX);
 				a.movRI(4, Asm.RDX, 0);
-				a.store(4, new M(Asm.RAX, Val.OBJ_CAP), Asm.RDX);
-				a.store(8, new M(Asm.RAX, Val.OBJ_OVERFLOW), Asm.RDX);
+				a.store(4, JitX64.mem(Asm.RAX, Val.OBJ_CAP), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_OVERFLOW), Asm.RDX);
 				movPtr(Asm.RDX, rsh);
-				a.store(8, new M(Asm.RAX, Val.OBJ_SHAPE), Asm.RDX);
-				a.load(8, Asm.RDX, new M(Asm.R11, JitA64.H_CONST_OBJ_PROTO * 8));
-				a.store(8, new M(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE), Asm.RDX);
+				a.load(8, Asm.RDX, JitX64.mem(Asm.R11, JitA64.H_CONST_OBJ_PROTO * 8));
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
 				movI64(Asm.RDX, Val.TAG_OBJ());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
 				a.bind(done);
@@ -2728,30 +2728,30 @@ class SsaX64 {
 				}
 				if (n == 0 || allInt || allDbl || n <= Val.ARR_INLINE_VAL_CAP) {
 					var slow = a.newLabel(), done = a.newLabel();
-					a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-					a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-					a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
-					a.lea(8, Asm.RDX, new M(Asm.RAX, Val.GC_ARR_ALLOC));
-					a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+					a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+					a.load(8, Asm.RCX, JitX64.mem(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+					a.load(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.HCTL_BUMP));
+					a.lea(8, Asm.RDX, JitX64.mem(Asm.RAX, Val.GC_ARR_ALLOC));
+					a.aluRM(Asm.CMP, 8, Asm.RDX, JitX64.mem(Asm.RCX, Val.HCTL_LIMIT));
 					a.jcc(CC.A, slow);
-					a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+					a.store(8, JitX64.mem(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
 					movI64(Asm.RDX, (Val.GC_ARR_ALLOC : I64) | ((Val.GC_ARR : I64) << 32));
-					a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+					a.store(8, JitX64.mem(Asm.RAX, 0), Asm.RDX);
 					a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Arr*
-					a.lea(8, Asm.RDX, new M(Asm.RAX, Val.ARR_INLINE));
-					a.store(8, new M(Asm.RAX, Val.ARR_DATA), Asm.RDX);
-					a.load(8, Asm.RDX, new M(Asm.R11, JitA64.H_CONST_ARR_PROTO * 8));
-					a.store(8, new M(Asm.RAX, Val.ARR_PROTO), Asm.RDX);
-					a.storeI(8, new M(Asm.RAX, Val.ARR_PROPS), 0);
-					a.storeI(4, new M(Asm.RAX, Val.ARR_FLAGS), 0);
+					a.lea(8, Asm.RDX, JitX64.mem(Asm.RAX, Val.ARR_INLINE));
+					a.store(8, JitX64.mem(Asm.RAX, Val.ARR_DATA), Asm.RDX);
+					a.load(8, Asm.RDX, JitX64.mem(Asm.R11, JitA64.H_CONST_ARR_PROTO * 8));
+					a.store(8, JitX64.mem(Asm.RAX, Val.ARR_PROTO), Asm.RDX);
+					a.storeI(8, JitX64.mem(Asm.RAX, Val.ARR_PROPS), 0);
+					a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_FLAGS), 0);
 					if (n == 0) {
-						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), 0);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), 0);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
 					} else if (allInt) {
-						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), n);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
 						function isConstI(vid:Int):Bool {
 							var vi = fn.insts[vid];
 							return vi.op == SsaOp.CONST_I32 || (vi.op == SsaOp.BOX_I32 && fn.insts[vi.a].op == SsaOp.CONST_I32)
@@ -2767,47 +2767,47 @@ class SsaX64 {
 								var c0:I64 = (constIVal(ins.args[i]) : I64) & (0xFFFFFFFF : I64);
 								var c1:I64 = (constIVal(ins.args[i + 1]) : I64) << 32;
 								movI64(Asm.RDX, c0 | c1);
-								a.store(8, new M(Asm.RAX, Val.ARR_INLINE + i * 4), Asm.RDX);
+								a.store(8, JitX64.mem(Asm.RAX, Val.ARR_INLINE + i * 4), Asm.RDX);
 								i += 2;
 							} else {
 								var r = getGpr(ins.args[i], Asm.RDX);
-								a.store(4, new M(Asm.RAX, Val.ARR_INLINE + i * 4), r);
+								a.store(4, JitX64.mem(Asm.RAX, Val.ARR_INLINE + i * 4), r);
 								i++;
 							}
 						}
 					} else if (allDbl) {
-						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), n);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
 						for (i in 0...n) {
 							var r = getGpr(ins.args[i], Asm.RDX);
-							a.store(8, new M(Asm.RAX, Val.ARR_INLINE + i * 8), r);
+							a.store(8, JitX64.mem(Asm.RAX, Val.ARR_INLINE + i * 8), r);
 						}
 					} else if (n == 1) {
 						var r = getGpr(ins.args[0], Asm.RDX);
 						var notInt = a.newLabel(), isVal = a.newLabel(), elemDone = a.newLabel();
-						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), 1);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), 1);
 						cmpTint(r); a.jcc(CC.B, notInt);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
-						a.store(4, new M(Asm.RAX, Val.ARR_INLINE), r);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_INT_CAP);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_INT);
+						a.store(4, JitX64.mem(Asm.RAX, Val.ARR_INLINE), r);
 						a.jmp(elemDone);
 						a.bind(notInt);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
-						a.store(8, new M(Asm.RAX, Val.ARR_INLINE), r);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+						a.store(8, JitX64.mem(Asm.RAX, Val.ARR_INLINE), r);
 						aluRipConst(Asm.CMP, r, Val.TAG_MIN()); a.jcc(CC.AE, isVal);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_DBL);
 						a.jmp(elemDone);
 						a.bind(isVal);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_VAL);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_VAL);
 						a.bind(elemDone);
 					} else {
-						a.storeI(4, new M(Asm.RAX, Val.ARR_LEN), n);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
-						a.storeI(4, new M(Asm.RAX, Val.ARR_KIND), Val.ELEM_VAL);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), n);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+						a.storeI(4, JitX64.mem(Asm.RAX, Val.ARR_KIND), Val.ELEM_VAL);
 						for (i in 0...n) {
 							var r = getGpr(ins.args[i], Asm.RDX);
-							a.store(8, new M(Asm.RAX, Val.ARR_INLINE + i * 8), r);
+							a.store(8, JitX64.mem(Asm.RAX, Val.ARR_INLINE + i * 8), r);
 						}
 					}
 					movI64(Asm.RDX, Val.TAG_ARR());
@@ -2827,9 +2827,9 @@ class SsaX64 {
 								if (!zext[ins.args[i]]) a.movRR(4, Asm.RAX, Asm.RAX);
 								boxIntTag(Asm.RAX);
 							}
-							a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
+							a.store(8, JitX64.mem(Asm.RSP, aoff + i * 8), Asm.RAX);
 						}
-						if (n > 0) a.lea(8, argReg(0), new M(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
+						if (n > 0) a.lea(8, argReg(0), JitX64.mem(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
 						a.movRI(4, argReg(1), n);
 						callHelper(JitA64.H_NEW_ARR);
 						if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
@@ -2843,9 +2843,9 @@ class SsaX64 {
 					if (sd > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
 					for (i in 0...n) {
 						getGprIn(ins.args[i], Asm.RAX);
-						a.store(8, new M(Asm.RSP, aoff + i * 8), Asm.RAX);
+						a.store(8, JitX64.mem(Asm.RSP, aoff + i * 8), Asm.RAX);
 					}
-					if (n > 0) a.lea(8, argReg(0), new M(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
+					if (n > 0) a.lea(8, argReg(0), JitX64.mem(Asm.RSP, aoff)) else a.movRI(4, argReg(0), 0);
 					a.movRI(4, argReg(1), n);
 					callHelper(JitA64.H_NEW_ARR);
 					if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
@@ -2860,32 +2860,32 @@ class SsaX64 {
 				var slowAlloc = a.newLabel(), done = a.newLabel();
 				getGprIn(ins.a, Asm.RAX);
 				untagChecked(Asm.RCX, Asm.RAX, 6, deopt); // RCX = ntFn*
-				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO)); // RDX = ctorProto Val
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_CTOR_PROTO)); // RDX = ctorProto Val
 				untagChecked(Asm.RCX, Asm.RDX, 4, deopt); // RCX = protoObj*
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, deopt);
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
 				a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
 				// Inline bump-pointer allocate Obj (RCX = rootShape*, RDX = ctorProto Val, size = [RCX + SH_ALLOC_SZ])
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ALLOC_SZ));
-				a.aluRM(Asm.ADD, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
-				a.aluRM(Asm.CMP, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_LIMIT));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.SH_ALLOC_SZ));
+				a.aluRM(Asm.ADD, 8, Asm.RAX, JitX64.mem(Asm.R11, Val.HCTL_BUMP));
+				a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(Asm.R11, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slowAlloc);
-				a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
-				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+				a.store(8, JitX64.mem(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
+				a.load(4, Asm.R11, JitX64.mem(Asm.RCX, Val.SH_ALLOC_SZ));
 				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.R11);
-				a.store(4, new M(Asm.RAX, 0), Asm.R11);
-				a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
+				a.store(4, JitX64.mem(Asm.RAX, 0), Asm.R11);
+				a.storeI(4, JitX64.mem(Asm.RAX, 4), Val.GC_OBJ);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
-				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ID));
-				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
+				a.load(4, Asm.R11, JitX64.mem(Asm.RCX, Val.SH_ID));
+				a.store(4, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
 				a.movRI(4, Asm.R11, 0);
-				a.store(4, new M(Asm.RAX, Val.OBJ_CAP), Asm.R11);
-				a.store(8, new M(Asm.RAX, Val.OBJ_OVERFLOW), Asm.R11);
-				a.store(8, new M(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
-				a.store(8, new M(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
+				a.store(4, JitX64.mem(Asm.RAX, Val.OBJ_CAP), Asm.R11);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_OVERFLOW), Asm.R11);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
 				movI64(Asm.R11, Val.TAG_OBJ());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.R11);
 				a.bind(done);
@@ -2917,17 +2917,17 @@ class SsaX64 {
 				getGprIn(ins.b, Asm.RCX); // ctor
 				checkTag(Asm.RCX, 6); a.jcc(CC.NE, dl); // !isFn(ctor) -> deopt (TypeError!)
 				untagPtr(Asm.R11, Asm.RCX);
-				a.load(8, Asm.RCX, new M(Asm.R11, Val.FN_CTOR_PROTO)); // RCX = targetProto
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, Val.FN_CTOR_PROTO)); // RCX = targetProto
 				checkTag(Asm.RCX, 4); a.jcc(CC.NE, dl); // lazy ctorProto -> deopt
 				checkTag(Asm.RAX, 4); a.jcc(CC.NE, notObj); // T_OBJ (-4)
 				untagPtr(Asm.R11, Asm.RAX);
-				a.load(8, Asm.RDX, new M(Asm.R11, Val.OBJ_PROTO));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.OBJ_PROTO));
 				a.jmp(loop);
 				a.bind(notObj);
 				var notArr = a.newLabel();
 				checkTag(Asm.RAX, 5); a.jcc(CC.NE, notArr); // T_ARR (-5)
 				untagPtr(Asm.R11, Asm.RAX);
-				a.load(8, Asm.RDX, new M(Asm.R11, Val.ARR_PROTO));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.ARR_PROTO));
 				a.jmp(loop);
 				a.bind(notArr);
 				checkTag(Asm.RAX, 6); a.jcc(CC.E, dl); // T_FN (-6) -> deopt; all primitives -> false!
@@ -2936,7 +2936,7 @@ class SsaX64 {
 				a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.E, retT);
 				checkTag(Asm.RDX, 4); a.jcc(CC.NE, retF);
 				untagPtr(Asm.R11, Asm.RDX);
-				a.load(8, Asm.RDX, new M(Asm.R11, Val.OBJ_PROTO));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.OBJ_PROTO));
 				a.jmp(loop);
 				a.bind(retT);
 				a.movRI(4, Asm.RAX, 1);
@@ -2999,38 +2999,38 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow);
 				untagPtr(Asm.RCX, Asm.RAX); // RCX = Arr*
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.ARR_LEN));
-				a.aluRM(Asm.CMP, 4, Asm.RAX, new M(Asm.RCX, Val.ARR_CAP));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_LEN));
+				a.aluRM(Asm.CMP, 4, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_CAP));
 				a.jcc(CC.AE, slow);
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.ARR_KIND));
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.ARR_DATA));
+				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.ARR_KIND));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
 				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, notInt); // kind != ELEM_INT(0)
 				getGprIn(ins.b, Asm.RDX);
 				cmpTint(Asm.RDX); a.jcc(CC.B, slow);
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.ARR_DATA));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
 				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.store(4, new M(Asm.R11, 0, Asm.RAX, 4), Asm.RDX);
+				a.store(4, JitX64.mem(Asm.R11, 0, Asm.RAX, 4), Asm.RDX);
 				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
-				a.store(4, new M(Asm.RCX, Val.ARR_LEN), Asm.RAX);
+				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
 				a.jmp(done);
 				a.bind(notInt);
 				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_VAL); a.jcc(CC.NE, notVal);
 				getGprIn(ins.b, Asm.RDX);
 				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.store(8, new M(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
 				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
-				a.store(4, new M(Asm.RCX, Val.ARR_LEN), Asm.RAX);
+				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
 				emitWb(Asm.RCX, ins.b);
 				a.jmp(done);
 				a.bind(notVal);
 				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_DBL); a.jcc(CC.NE, slow);
 				getGprIn(ins.b, Asm.RDX);
 				aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, slow);
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.ARR_DATA));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
 				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.store(8, new M(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.R11, 0, Asm.RAX, 8), Asm.RDX);
 				a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
-				a.store(4, new M(Asm.RCX, Val.ARR_LEN), Asm.RAX);
+				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
@@ -3056,22 +3056,22 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				checkTag(Asm.RAX, 5); a.jcc(CC.NE, slow);
 				untagPtr(Asm.RCX, Asm.RAX); // RCX = Arr*
-				a.load(4, Asm.RAX, new M(Asm.RCX, Val.ARR_LEN));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_LEN));
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow);
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.ARR_KIND));
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.ARR_DATA));
+				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.ARR_KIND));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
 				a.aluRI(Asm.SUB, 4, Asm.RAX, 1);
 				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, notInt); // kind != ELEM_INT(0)
-				a.store(4, new M(Asm.RCX, Val.ARR_LEN), Asm.RAX);
+				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
 				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.load(4, Asm.RAX, new M(Asm.R11, 0, Asm.RAX, 4));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.R11, 0, Asm.RAX, 4));
 				boxIntTag(Asm.RAX);
 				a.jmp(done);
 				a.bind(notInt);
 				a.aluRI(Asm.CMP, 4, Asm.RDX, Val.ELEM_VAL); a.jcc(CC.A, slow); // accept ELEM_DBL(1) and ELEM_VAL(2)
-				a.store(4, new M(Asm.RCX, Val.ARR_LEN), Asm.RAX);
+				a.store(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), Asm.RAX);
 				a.movRR(4, Asm.RAX, Asm.RAX);
-				a.load(8, Asm.RAX, new M(Asm.R11, 0, Asm.RAX, 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.R11, 0, Asm.RAX, 8));
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
@@ -3085,11 +3085,11 @@ class SsaX64 {
 
 			case SsaOp.LOAD_UPVAL:
 				if (ins.a >= 0) untagPtr(Asm.RCX, getGpr(ins.a, Asm.RCX));
-				else a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_UPVALS));
-				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
+				else a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotFn()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, Val.FN_UPVALS));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, ins.imm * 8));
 				var d = gdst(ins.id);
-				a.load(8, d, new M(Asm.RCX, 0));
+				a.load(8, d, JitX64.mem(Asm.RCX, 0));
 				putGpr(ins.id, d);
 
 			case SsaOp.VIRTUAL_ARGS:
@@ -3097,18 +3097,18 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.ARGS_LEN:
-				a.load(8, Asm.RAX, new M(Asm.RBP, slotRegs()));
-				a.load(4, Asm.RAX, new M(Asm.RAX, p.vaLenReg * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RBP, slotRegs()));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RAX, p.vaLenReg * 8));
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.ARGS_GET:
 				getGprIn(ins.a, Asm.RCX);
 				var oob = a.newLabel(), done = a.newLabel();
-				a.load(8, Asm.RAX, new M(Asm.RBP, slotRegs()));
-				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RAX, p.vaLenReg * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RBP, slotRegs()));
+				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(Asm.RAX, p.vaLenReg * 8));
 				a.jcc(CC.AE, oob);
 				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(8, Asm.RAX, new M(Asm.RAX, p.vaBaseReg * 8, Asm.RCX, 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RAX, p.vaBaseReg * 8, Asm.RCX, 8));
 				a.jmp(done);
 				a.bind(oob);
 				movI64(Asm.RAX, Val.UNDEF());
@@ -3118,25 +3118,25 @@ class SsaX64 {
 			case SsaOp.STORE_UPVAL:
 				var rv = getGpr(ins.a, Asm.RDX);
 				if (ins.b >= 0) untagPtr(Asm.RCX, getGpr(ins.b, Asm.RCX));
-				else a.load(8, Asm.RCX, new M(Asm.RBP, slotFn()));
-				a.load(8, Asm.RCX, new M(Asm.RCX, Val.FN_UPVALS));
-				a.load(8, Asm.RCX, new M(Asm.RCX, ins.imm * 8));
-				a.store(8, new M(Asm.RCX, 0), rv);
+				else a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotFn()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, Val.FN_UPVALS));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, ins.imm * 8));
+				a.store(8, JitX64.mem(Asm.RCX, 0), rv);
 				emitWb(Asm.RCX, ins.a);
 
 			case SsaOp.NEW_CELL_H:
 				var slow = a.newLabel(), done = a.newLabel();
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
-				a.lea(8, Asm.RDX, new M(Asm.RAX, Val.GC_CELL_ALLOC));
-				a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.HCTL_BUMP));
+				a.lea(8, Asm.RDX, JitX64.mem(Asm.RAX, Val.GC_CELL_ALLOC));
+				a.aluRM(Asm.CMP, 8, Asm.RDX, JitX64.mem(Asm.RCX, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slow);
-				a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
 				a.movRI64(Asm.RDX, Val.GC_CELL_ALLOC, Val.GC_CELL);
-				a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, 0), Asm.RDX);
 				var rv = getGpr(ins.a, Asm.RDX);
-				a.store(8, new M(Asm.RAX, Val.GC_HDR), rv);
+				a.store(8, JitX64.mem(Asm.RAX, Val.GC_HDR), rv);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
 				movI64(Asm.RDX, Val.TAG_CELL());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
@@ -3155,14 +3155,14 @@ class SsaX64 {
 				var rc = getGpr(ins.a, Asm.RCX);
 				untagPtr(Asm.RCX, rc);
 				var d = gdst(ins.id);
-				a.load(8, d, new M(Asm.RCX, 0));
+				a.load(8, d, JitX64.mem(Asm.RCX, 0));
 				putGpr(ins.id, d);
 
 			case SsaOp.STORE_CELL:
 				var rc = getGpr(ins.a, Asm.RCX);
 				untagPtr(Asm.RCX, rc);
 				var rv = getGpr(ins.b, Asm.RDX);
-				a.store(8, new M(Asm.RCX, 0), rv);
+				a.store(8, JitX64.mem(Asm.RCX, 0), rv);
 				emitWb(Asm.RCX, ins.b, ins.a, rv);
 
 			case SsaOp.CLOSURE_H:
@@ -3173,34 +3173,34 @@ class SsaX64 {
 				var upvAlloc = nup > 0 ? Val.GC_HDR + nup * 8 : 0;
 				var allocSz = Val.GC_FN_ALLOC + upvAlloc;
 				var slow = a.newLabel(), fill = a.newLabel();
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(8, Asm.RAX, new M(Asm.RCX, Val.HCTL_BUMP));
-				a.lea(8, Asm.RDX, new M(Asm.RAX, allocSz));
-				a.aluRM(Asm.CMP, 8, Asm.RDX, new M(Asm.RCX, Val.HCTL_LIMIT));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.load(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.HCTL_BUMP));
+				a.lea(8, Asm.RDX, JitX64.mem(Asm.RAX, allocSz));
+				a.aluRM(Asm.CMP, 8, Asm.RDX, JitX64.mem(Asm.RCX, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slow);
-				a.store(8, new M(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RCX, Val.HCTL_BUMP), Asm.RDX);
 				a.movRI64(Asm.RDX, Val.GC_FN_ALLOC, Val.GC_FN);
-				a.store(8, new M(Asm.RAX, 0), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, 0), Asm.RDX);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Fn*
-				a.storeI(4, new M(Asm.RAX, Val.FN_PROTO_ID), ins.imm);
-				a.storeI(4, new M(Asm.RAX, Val.FN_ARITY), childP.argCount);
+				a.storeI(4, JitX64.mem(Asm.RAX, Val.FN_PROTO_ID), ins.imm);
+				a.storeI(4, JitX64.mem(Asm.RAX, Val.FN_ARITY), childP.argCount);
 				movPtr(Asm.RDX, childP.meta);
-				a.store(8, new M(Asm.RAX, Val.FN_META), Asm.RDX);
-				a.storeI(8, new M(Asm.RAX, Val.FN_PROPS), 0);
-				a.storeI(8, new M(Asm.RAX, Val.FN_CTOR_SHAPE), 0);
+				a.store(8, JitX64.mem(Asm.RAX, Val.FN_META), Asm.RDX);
+				a.storeI(8, JitX64.mem(Asm.RAX, Val.FN_PROPS), 0);
+				a.storeI(8, JitX64.mem(Asm.RAX, Val.FN_CTOR_SHAPE), 0);
 				movI64(Asm.RDX, Val.NULL());
-				a.store(8, new M(Asm.RAX, Val.FN_CTOR_PROTO), Asm.RDX);
-				a.store(8, new M(Asm.RAX, Val.FN_PROTO), Asm.RDX);
-				a.store(8, new M(Asm.RAX, Val.FN_HOME), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.FN_CTOR_PROTO), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.FN_PROTO), Asm.RDX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.FN_HOME), Asm.RDX);
 				if (nup > 0) {
-					a.lea(8, Asm.RCX, new M(Asm.RAX, Val.FN_SIZE)); // upvals header
+					a.lea(8, Asm.RCX, JitX64.mem(Asm.RAX, Val.FN_SIZE)); // upvals header
 					a.movRI64(Asm.RDX, upvAlloc, Val.GC_UPVALS);
-					a.store(8, new M(Asm.RCX, 0), Asm.RDX);
+					a.store(8, JitX64.mem(Asm.RCX, 0), Asm.RDX);
 					a.aluRI(Asm.ADD, 8, Asm.RCX, Val.GC_HDR); // RCX = upvals
-					a.store(8, new M(Asm.RAX, Val.FN_UPVALS), Asm.RCX);
+					a.store(8, JitX64.mem(Asm.RAX, Val.FN_UPVALS), Asm.RCX);
 				} else {
-					a.storeI(8, new M(Asm.RAX, Val.FN_UPVALS), 0);
+					a.storeI(8, JitX64.mem(Asm.RAX, Val.FN_UPVALS), 0);
 				}
 				a.bind(fill);
 				var k = 0;
@@ -3212,13 +3212,13 @@ class SsaX64 {
 						untagPtr(Asm.RDX, r);
 					} else {
 						if (!parentLoaded) {
-							a.load(8, Asm.R11, new M(Asm.RBP, slotFn()));
-							a.load(8, Asm.R11, new M(Asm.R11, Val.FN_UPVALS));
+							a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotFn()));
+							a.load(8, Asm.R11, JitX64.mem(Asm.R11, Val.FN_UPVALS));
 							parentLoaded = true;
 						}
-						a.load(8, Asm.RDX, new M(Asm.R11, cv.varIdx * 8));
+						a.load(8, Asm.RDX, JitX64.mem(Asm.R11, cv.varIdx * 8));
 					}
-					a.store(8, new M(Asm.RCX, i * 8), Asm.RDX);
+					a.store(8, JitX64.mem(Asm.RCX, i * 8), Asm.RDX);
 				}
 				movI64(Asm.RDX, Val.TAG_FN());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RDX);
@@ -3230,7 +3230,7 @@ class SsaX64 {
 					callHelper(JitA64.H_NEW_CLOSURE);
 					restoreCallerRegs(saved);
 					untagPtr(Asm.RAX, Asm.RAX);
-					if (nup > 0) a.load(8, Asm.RCX, new M(Asm.RAX, Val.FN_UPVALS));
+					if (nup > 0) a.load(8, Asm.RCX, JitX64.mem(Asm.RAX, Val.FN_UPVALS));
 					a.jmp(fill);
 				});
 
@@ -3278,40 +3278,40 @@ class SsaX64 {
 				getGprIn(ins.a, Asm.RAX);
 				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
 				untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RDX, tpid); a.jcc(CC.NE, slow);
 				// Guard newTarget (ins.b) is T_FN with marked ctorProto
 				getGprIn(ins.b, Asm.RAX);
 				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
 				untagPtr(Asm.RDX, Asm.RAX); // RDX = ntFn*
-				a.load(8, Asm.RDX, new M(Asm.RDX, Val.FN_CTOR_PROTO));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RDX, Val.FN_CTOR_PROTO));
 				if (fwdInitP != null) {
 					Gc.jitPinnedVals.push(fwdProto);
 					Gc.jitPinnedVals.push(fwdInitFn);
 					movI64(Asm.R11, fwdProto);
 					a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.NE, slow);
-					a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-					a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
-					a.load(4, Asm.R11, new M(Asm.R11, 0));
+					a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+					a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_EPOCH_PTR * 8));
+					a.load(4, Asm.R11, JitX64.mem(Asm.R11, 0));
 					a.aluRI(Asm.CMP, 4, Asm.R11, fwdEpoch); a.jcc(CC.NE, slow);
 					movPtr(Asm.RCX, Val.asPtr(fwdInitFn)); // RCX = initFn*
 				}
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_META));
-				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.FN_META));
+				a.load(8, Asm.R11, JitX64.mem(Asm.R11, Val.FM_ENTRY));
 				a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, slow);
 				checkTag(Asm.RDX, 4); a.jcc(CC.NE, slow); // ctorProto must be T_OBJ
 				untagPtr(Asm.R11, Asm.RDX); // R11 = protoObj*
-				a.load(4, Asm.RAX, new M(Asm.R11, Val.OBJ_SHAPE_ID));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.R11, Val.OBJ_SHAPE_ID));
 				a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, slow);
-				a.load(8, Asm.RAX, new M(Asm.R11, Val.OBJ_OVERFLOW)); // RAX = rootShape*
+				a.load(8, Asm.RAX, JitX64.mem(Asm.R11, Val.OBJ_OVERFLOW)); // RAX = rootShape*
 				a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow);
 
 				// Check bump-pointer nursery space before allocating frame (RAX = rootShape*)
-				a.load(4, Asm.RAX, new M(Asm.RAX, Val.SH_ALLOC_SZ));
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.R11, new M(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
-				a.aluRM(Asm.ADD, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_BUMP));
-				a.aluRM(Asm.CMP, 8, Asm.RAX, new M(Asm.R11, Val.HCTL_LIMIT));
+				a.load(4, Asm.RAX, JitX64.mem(Asm.RAX, Val.SH_ALLOC_SZ));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.R11, JitX64.mem(Asm.R11, JitA64.H_CONST_HEAP_CTL * 8));
+				a.aluRM(Asm.ADD, 8, Asm.RAX, JitX64.mem(Asm.R11, Val.HCTL_BUMP));
+				a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(Asm.R11, Val.HCTL_LIMIT));
 				a.jcc(CC.A, slow);
 
 				// Fast path guaranteed to succeed! Allocate stack space: extraShadow + fbytes + 32B save(Fn*, inst, prevNt, pad)
@@ -3319,71 +3319,71 @@ class SsaX64 {
 				var saveOff = extraShadow + fbytes;
 				var total = saveOff + 32;
 				a.aluRI(Asm.SUB, 8, Asm.RSP, total);
-				a.store(8, new M(Asm.RSP, saveOff), Asm.RCX); // save Fn*
+				a.store(8, JitX64.mem(Asm.RSP, saveOff), Asm.RCX); // save Fn*
 
 				// Commit bump allocation (R11 = heapCtl, RAX = newBump, RDX = ctorProto Val)
-				a.store(8, new M(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
+				a.store(8, JitX64.mem(Asm.R11, Val.HCTL_BUMP), Asm.RAX);
 				untagPtr(Asm.R11, Asm.RDX); // R11 = protoObj*
-				a.load(8, Asm.RCX, new M(Asm.R11, Val.OBJ_OVERFLOW)); // RCX = rootShape*
-				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ALLOC_SZ));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, Val.OBJ_OVERFLOW)); // RCX = rootShape*
+				a.load(4, Asm.R11, JitX64.mem(Asm.RCX, Val.SH_ALLOC_SZ));
 				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.R11); // RAX = raw gc header ptr
-				a.store(4, new M(Asm.RAX, 0), Asm.R11);
-				a.storeI(4, new M(Asm.RAX, 4), Val.GC_OBJ);
+				a.store(4, JitX64.mem(Asm.RAX, 0), Asm.R11);
+				a.storeI(4, JitX64.mem(Asm.RAX, 4), Val.GC_OBJ);
 				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = Obj*
-				a.load(4, Asm.R11, new M(Asm.RCX, Val.SH_ID));
-				a.store(4, new M(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
+				a.load(4, Asm.R11, JitX64.mem(Asm.RCX, Val.SH_ID));
+				a.store(4, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.R11);
 				a.movRI(4, Asm.R11, 0);
-				a.store(4, new M(Asm.RAX, Val.OBJ_CAP), Asm.R11);
-				a.store(8, new M(Asm.RAX, Val.OBJ_OVERFLOW), Asm.R11);
-				a.store(8, new M(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
-				a.store(8, new M(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
+				a.store(4, JitX64.mem(Asm.RAX, Val.OBJ_CAP), Asm.R11);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_OVERFLOW), Asm.R11);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
+				a.store(8, JitX64.mem(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
 				movI64(Asm.RCX, Val.TAG_OBJ());
 				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX); // RAX = inst Val
-				a.store(8, new M(Asm.RSP, saveOff + 8), Asm.RAX); // save inst
-				a.store(8, new M(Asm.RSP, extraShadow + callP.thisReg * 8), Asm.RAX); // callee this = inst
+				a.store(8, JitX64.mem(Asm.RSP, saveOff + 8), Asm.RAX); // save inst
+				a.store(8, JitX64.mem(Asm.RSP, extraShadow + callP.thisReg * 8), Asm.RAX); // callee this = inst
 
 				// Save prevNt and set *curNewTargetPtr = ntVal (ins.b)
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_NEWTARGET_PTR * 8));
-				a.load(8, Asm.RDX, new M(Asm.RCX, 0));
-				a.store(8, new M(Asm.RSP, saveOff + 16), Asm.RDX); // save prevNt
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, JitA64.H_CONST_NEWTARGET_PTR * 8));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RCX, 0));
+				a.store(8, JitX64.mem(Asm.RSP, saveOff + 16), Asm.RDX); // save prevNt
 				getGprIn(ins.b, Asm.RAX);
-				a.store(8, new M(Asm.RCX, 0), Asm.RAX);
+				a.store(8, JitX64.mem(Asm.RCX, 0), Asm.RAX);
 
 				// Populate callee args
 				var copyN = nargs < callP.argCount ? nargs : callP.argCount;
 				for (i in 0...copyN) {
 					getGprIn(ins.args[i], Asm.RAX);
-					a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
+					a.store(8, JitX64.mem(Asm.RSP, extraShadow + i * 8), Asm.RAX);
 				}
 				if (copyN < callP.localCount) {
 					movI64(Asm.RAX, Val.UNDEF());
-					for (i in copyN...callP.localCount) a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
+					for (i in copyN...callP.localCount) a.store(8, JitX64.mem(Asm.RSP, extraShadow + i * 8), Asm.RAX);
 				}
 
 				// Call ctor/init FM_ENTRY directly!
-				a.load(8, Asm.RDX, new M(Asm.RSP, saveOff)); // RDX = Fn*
-				a.load(8, Asm.R11, new M(Asm.RDX, Val.FN_META));
-				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RSP, saveOff)); // RDX = Fn*
+				a.load(8, Asm.R11, JitX64.mem(Asm.RDX, Val.FN_META));
+				a.load(8, Asm.R11, JitX64.mem(Asm.R11, Val.FM_ENTRY));
 				if (win) {
-					a.lea(8, Asm.RCX, new M(Asm.RSP, extraShadow));
+					a.lea(8, Asm.RCX, JitX64.mem(Asm.RSP, extraShadow));
 					// RDX = Fn* already
-					a.load(8, Asm.R8, new M(Asm.RBP, slotGlob()));
-					a.load(8, Asm.R9, new M(Asm.RBP, slotHelp()));
+					a.load(8, Asm.R8, JitX64.mem(Asm.RBP, slotGlob()));
+					a.load(8, Asm.R9, JitX64.mem(Asm.RBP, slotHelp()));
 				} else {
-					a.lea(8, Asm.RDI, new M(Asm.RSP, extraShadow));
+					a.lea(8, Asm.RDI, JitX64.mem(Asm.RSP, extraShadow));
 					a.movRR(8, Asm.RSI, Asm.RDX);
-					a.load(8, Asm.RDX, new M(Asm.RBP, slotGlob()));
-					a.load(8, Asm.RCX, new M(Asm.RBP, slotHelp()));
+					a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
+					a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotHelp()));
 				}
 				a.callR(Asm.R11);
 
 				// Restore prevNt BEFORE checkExc!
-				a.load(8, Asm.R11, new M(Asm.RBP, slotHelp()));
-				a.load(8, Asm.RCX, new M(Asm.R11, JitA64.H_CONST_NEWTARGET_PTR * 8));
-				a.load(8, Asm.RDX, new M(Asm.RSP, saveOff + 16));
-				a.store(8, new M(Asm.RCX, 0), Asm.RDX);
-				a.load(8, Asm.RDX, new M(Asm.RSP, saveOff + 8)); // RDX = inst
+				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.R11, JitA64.H_CONST_NEWTARGET_PTR * 8));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RSP, saveOff + 16));
+				a.store(8, JitX64.mem(Asm.RCX, 0), Asm.RDX);
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RSP, saveOff + 8)); // RDX = inst
 				a.aluRI(Asm.ADD, 8, Asm.RSP, total);
 				checkExc();
 				if (fwdInitP != null) {
@@ -3416,13 +3416,13 @@ class SsaX64 {
 		var sd = ab + (win ? 32 : 0);
 		var aoff = win ? 32 : 0;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, sd);
-		getGprIn(ins.a, Asm.RAX); a.store(8, new M(Asm.RSP, aoff), Asm.RAX);
-		getGprIn(ins.b, Asm.RAX); a.store(8, new M(Asm.RSP, aoff + 8), Asm.RAX);
+		getGprIn(ins.a, Asm.RAX); a.store(8, JitX64.mem(Asm.RSP, aoff), Asm.RAX);
+		getGprIn(ins.b, Asm.RAX); a.store(8, JitX64.mem(Asm.RSP, aoff + 8), Asm.RAX);
 		for (i in 0...nargs) {
 			getGprIn(ins.args[i], Asm.RAX);
-			a.store(8, new M(Asm.RSP, aoff + (2 + i) * 8), Asm.RAX);
+			a.store(8, JitX64.mem(Asm.RSP, aoff + (2 + i) * 8), Asm.RAX);
 		}
-		a.lea(8, argReg(0), new M(Asm.RSP, aoff));
+		a.lea(8, argReg(0), JitX64.mem(Asm.RSP, aoff));
 		a.movRI(4, argReg(1), nargs);
 		movPtr(argReg(2), cic);
 		callHelper(JitA64.H_CALL_NEW);
@@ -3458,49 +3458,49 @@ class SsaX64 {
 			getGprIn(ins.b, Asm.RAX);
 			checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
 			untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-			a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+			a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 
 			for (ti in 0...targets.length) {
 				var pid = targets[ti];
 				var cp = Ir.protos[pid];
 				var nextL = ti + 1 < targets.length ? a.newLabel() : slow;
 				a.aluRI(Asm.CMP, 4, Asm.RDX, pid); a.jcc(CC.NE, nextL);
-				a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_META));
-				a.load(8, Asm.R11, new M(Asm.R11, Val.FM_ENTRY));
+				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.FN_META));
+				a.load(8, Asm.R11, JitX64.mem(Asm.R11, Val.FM_ENTRY));
 				a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, slow);
 
 				var fbytes = (cp.numRegs * 8 + 15) & ~15;
 				var total = fbytes + extraShadow;
 				a.aluRI(Asm.SUB, 8, Asm.RSP, total);
 				if (isMeth) getGprIn(ins.a, Asm.RAX) else movI64(Asm.RAX, Val.UNDEF());
-				a.store(8, new M(Asm.RSP, extraShadow + cp.thisReg * 8), Asm.RAX);
+				a.store(8, JitX64.mem(Asm.RSP, extraShadow + cp.thisReg * 8), Asm.RAX);
 				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
 				for (i in 0...copyN) {
 					getGprIn(ins.args[i], Asm.RAX);
-					a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
+					a.store(8, JitX64.mem(Asm.RSP, extraShadow + i * 8), Asm.RAX);
 				}
 				if (copyN < cp.localCount) {
 					movI64(Asm.RAX, Val.UNDEF());
-					for (i in copyN...cp.localCount) a.store(8, new M(Asm.RSP, extraShadow + i * 8), Asm.RAX);
+					for (i in copyN...cp.localCount) a.store(8, JitX64.mem(Asm.RSP, extraShadow + i * 8), Asm.RAX);
 				}
 				if (cp.virtualArgs) {
 					for (i in 0...nargs) {
 						getGprIn(ins.args[i], Asm.RAX);
-						a.store(8, new M(Asm.RSP, extraShadow + (cp.vaBaseReg + i) * 8), Asm.RAX);
+						a.store(8, JitX64.mem(Asm.RSP, extraShadow + (cp.vaBaseReg + i) * 8), Asm.RAX);
 					}
 					movI64(Asm.RAX, Val.ofInt(nargs));
-					a.store(8, new M(Asm.RSP, extraShadow + cp.vaLenReg * 8), Asm.RAX);
+					a.store(8, JitX64.mem(Asm.RSP, extraShadow + cp.vaLenReg * 8), Asm.RAX);
 				}
 				a.movRR(8, Asm.RDX, Asm.RCX); // RDX = Fn*
 				if (win) {
-					a.lea(8, Asm.RCX, new M(Asm.RSP, extraShadow));
-					a.load(8, Asm.R8, new M(Asm.RBP, slotGlob()));
-					a.load(8, Asm.R9, new M(Asm.RBP, slotHelp()));
+					a.lea(8, Asm.RCX, JitX64.mem(Asm.RSP, extraShadow));
+					a.load(8, Asm.R8, JitX64.mem(Asm.RBP, slotGlob()));
+					a.load(8, Asm.R9, JitX64.mem(Asm.RBP, slotHelp()));
 				} else {
-					a.lea(8, Asm.RDI, new M(Asm.RSP, extraShadow));
+					a.lea(8, Asm.RDI, JitX64.mem(Asm.RSP, extraShadow));
 					a.movRR(8, Asm.RSI, Asm.RDX);
-					a.load(8, Asm.RDX, new M(Asm.RBP, slotGlob()));
-					a.load(8, Asm.RCX, new M(Asm.RBP, slotHelp()));
+					a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
+					a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotHelp()));
 				}
 				a.callR(Asm.R11);
 				a.aluRI(Asm.ADD, 8, Asm.RSP, total);
@@ -3528,7 +3528,7 @@ class SsaX64 {
 				getGprIn(ins.b, Asm.RAX);
 				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
 				untagPtr(Asm.RCX, Asm.RAX);
-				a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 				a.aluRI(Asm.CMP, 4, Asm.RDX, -(Rt.B_FN_CALL + 1)); a.jcc(CC.NE, slow);
 				getGprIn(ins.a, Asm.RAX); // target JS fn = self!
 			} else {
@@ -3536,33 +3536,33 @@ class SsaX64 {
 			}
 			checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN (-6)
 			untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-			a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+			a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 			a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, slow); // builtin -> slow
-			a.load(8, Asm.R11, new M(Asm.RCX, Val.FN_META)); // R11 = FnMeta*
-			a.load(4, Asm.RDX, new M(Asm.R11, Val.FM_FLAGS));
+			a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.FN_META)); // R11 = FnMeta*
+			a.load(4, Asm.RDX, JitX64.mem(Asm.R11, Val.FM_FLAGS));
 			a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, slow); // class ctor / needsNewTarget -> slow
-			a.load(8, Asm.RAX, new M(Asm.R11, Val.FM_ENTRY));
+			a.load(8, Asm.RAX, JitX64.mem(Asm.R11, Val.FM_ENTRY));
 			a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow); // not yet JIT-compiled -> slow
 
 			// Allocate [shadow (win?32:0) | old_rsp (0) | Fn* (8) | entry (16) | meta (24) | calleeRegs (32..)]
 			// Uses ONLY scratch regs RAX, RCX, RDX, R11 so R8/R9/R10/RSI/RDI stay intact for ins.args and ins.a!
-			a.load(4, Asm.RDX, new M(Asm.R11, Val.FM_FRAME_BYTES)); // 16-aligned
+			a.load(4, Asm.RDX, JitX64.mem(Asm.R11, Val.FM_FRAME_BYTES)); // 16-aligned
 			a.aluRI(Asm.ADD, 8, Asm.RDX, 32 + extraShadow);
 			a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.RDX);
 			a.aluRR(Asm.ADD, 8, Asm.RDX, Asm.RSP); // RDX = old RSP
-			a.store(8, new M(Asm.RSP, extraShadow), Asm.RDX);
-			a.store(8, new M(Asm.RSP, extraShadow + 8), Asm.RCX); // Fn*
-			a.store(8, new M(Asm.RSP, extraShadow + 16), Asm.RAX); // entry
-			a.store(8, new M(Asm.RSP, extraShadow + 24), Asm.R11); // FnMeta*
+			a.store(8, JitX64.mem(Asm.RSP, extraShadow), Asm.RDX);
+			a.store(8, JitX64.mem(Asm.RSP, extraShadow + 8), Asm.RCX); // Fn*
+			a.store(8, JitX64.mem(Asm.RSP, extraShadow + 16), Asm.RAX); // entry
+			a.store(8, JitX64.mem(Asm.RSP, extraShadow + 24), Asm.R11); // FnMeta*
 			// Fill 0..localCount-1 with UNDEF
-			a.load(4, Asm.RCX, new M(Asm.R11, Val.FM_LOCAL_CNT));
-			a.lea(8, Asm.R11, new M(Asm.RSP, extraShadow + 32)); // R11 = calleeRegs
+			a.load(4, Asm.RCX, JitX64.mem(Asm.R11, Val.FM_LOCAL_CNT));
+			a.lea(8, Asm.R11, JitX64.mem(Asm.RSP, extraShadow + 32)); // R11 = calleeRegs
 			var fillEnd = a.newLabel(), fillLoop = a.newLabel();
 			a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, fillEnd);
 			movI64(Asm.RAX, Val.UNDEF());
 			a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
 			a.bind(fillLoop);
-			a.store(8, new M(Asm.R11, 0, Asm.RDX, 8), Asm.RAX);
+			a.store(8, JitX64.mem(Asm.R11, 0, Asm.RDX, 8), Asm.RAX);
 			a.aluRI(Asm.ADD, 4, Asm.RDX, 1);
 			a.aluRR(Asm.CMP, 4, Asm.RDX, Asm.RCX);
 			a.jcc(CC.B, fillLoop);
@@ -3570,38 +3570,38 @@ class SsaX64 {
 			var effNargs = isDirectFnCall ? (nargs - 1) : nargs;
 			var argOff = isDirectFnCall ? 1 : 0;
 			if (effNargs > 0) {
-				a.load(8, Asm.RCX, new M(Asm.RSP, extraShadow + 24)); // FnMeta*
-				a.load(4, Asm.RCX, new M(Asm.RCX, Val.FM_ARG_COUNT));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RSP, extraShadow + 24)); // FnMeta*
+				a.load(4, Asm.RCX, JitX64.mem(Asm.RCX, Val.FM_ARG_COUNT));
 				for (i in 0...effNargs) {
 					var skipA = a.newLabel();
 					a.aluRI(Asm.CMP, 4, Asm.RCX, i);
 					a.jcc(CC.BE, skipA);
 					getGprIn(ins.args[argOff + i], Asm.RAX);
-					a.store(8, new M(Asm.R11, i * 8), Asm.RAX);
+					a.store(8, JitX64.mem(Asm.R11, i * 8), Asm.RAX);
 					a.bind(skipA);
 				}
 			}
-			a.load(8, Asm.RCX, new M(Asm.RSP, extraShadow + 24)); // FnMeta*
-			a.load(4, Asm.RCX, new M(Asm.RCX, Val.FM_THIS_REG));
+			a.load(8, Asm.RCX, JitX64.mem(Asm.RSP, extraShadow + 24)); // FnMeta*
+			a.load(4, Asm.RCX, JitX64.mem(Asm.RCX, Val.FM_THIS_REG));
 			if (isDirectFnCall) getGprIn(ins.args[0], Asm.RAX)
 			else if (isMeth) getGprIn(ins.a, Asm.RAX)
 			else movI64(Asm.RAX, Val.UNDEF());
-			a.store(8, new M(Asm.R11, 0, Asm.RCX, 8), Asm.RAX);
+			a.store(8, JitX64.mem(Asm.R11, 0, Asm.RCX, 8), Asm.RAX);
 			// Call entry(calleeRegs, Fn*, globals, helpers)
-			a.load(8, Asm.R10, new M(Asm.RSP, extraShadow + 16)); // entry
-			a.load(8, Asm.RDX, new M(Asm.RSP, extraShadow + 8)); // Fn*
+			a.load(8, Asm.R10, JitX64.mem(Asm.RSP, extraShadow + 16)); // entry
+			a.load(8, Asm.RDX, JitX64.mem(Asm.RSP, extraShadow + 8)); // Fn*
 			if (win) {
 				a.movRR(8, Asm.RCX, Asm.R11);
-				a.load(8, Asm.R8, new M(Asm.RBP, slotGlob()));
-				a.load(8, Asm.R9, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.R8, JitX64.mem(Asm.RBP, slotGlob()));
+				a.load(8, Asm.R9, JitX64.mem(Asm.RBP, slotHelp()));
 			} else {
 				a.movRR(8, Asm.RDI, Asm.R11);
 				a.movRR(8, Asm.RSI, Asm.RDX);
-				a.load(8, Asm.RDX, new M(Asm.RBP, slotGlob()));
-				a.load(8, Asm.RCX, new M(Asm.RBP, slotHelp()));
+				a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
+				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotHelp()));
 			}
 			a.callR(Asm.R10);
-			a.load(8, Asm.RSP, new M(Asm.RSP, extraShadow)); // restore old RSP
+			a.load(8, Asm.RSP, JitX64.mem(Asm.RSP, extraShadow)); // restore old RSP
 			checkExc();
 			a.bind(done);
 			putGpr(ins.id, Asm.RAX);
@@ -3624,7 +3624,7 @@ class SsaX64 {
 		var argOff = win ? 48 : 0; // above 32B shadow + 16B stack-arg slot on Win64
 		for (i in 0...nargs) {
 			getGprIn(ins.args[i], Asm.RAX);
-			a.store(8, new M(Asm.RSP, argOff + i * 8), Asm.RAX);
+			a.store(8, JitX64.mem(Asm.RSP, argOff + i * 8), Asm.RAX);
 		}
 		if (isMeth) {
 			// Load into RAX/RCX first so argReg(0)/argReg(1) can't clobber each other
@@ -3637,18 +3637,18 @@ class SsaX64 {
 				a.movRR(8, Asm.RDI, Asm.RAX);
 				a.movRR(8, Asm.RSI, Asm.RCX);
 			}
-			if (nargs > 0) a.lea(8, argReg(2), new M(Asm.RSP, argOff)) else a.movRI(4, argReg(2), 0);
+			if (nargs > 0) a.lea(8, argReg(2), JitX64.mem(Asm.RSP, argOff)) else a.movRI(4, argReg(2), 0);
 			a.movRI(4, argReg(3), nargs);
 			if (win) {
 				movPtr(Asm.RAX, cic);
-				a.store(8, new M(Asm.RSP, 32), Asm.RAX);
+				a.store(8, JitX64.mem(Asm.RSP, 32), Asm.RAX);
 			} else {
 				movPtr(Asm.R8, cic);
 			}
 			callHelper(JitA64.H_CALL_METH);
 		} else {
 			getGprIn(ins.b, argReg(0));
-			if (nargs > 0) a.lea(8, argReg(1), new M(Asm.RSP, argOff)) else a.movRI(4, argReg(1), 0);
+			if (nargs > 0) a.lea(8, argReg(1), JitX64.mem(Asm.RSP, argOff)) else a.movRI(4, argReg(1), 0);
 			a.movRI(4, argReg(2), nargs);
 			movPtr(argReg(3), cic);
 			callHelper(JitA64.H_CALL);
@@ -3691,7 +3691,7 @@ class SsaX64 {
 	function soleUseIsTerm(v:Int):Bool {
 		if (boolUses == null) {
 			var n = fn.insts.length;
-			boolUses = [for (_ in 0...n) 0];
+			boolUses = SsaArr.ints(n, 0);
 			inline function use(x:Int) if (x >= 0 && x < n) boolUses[x]++;
 			for (ins in fn.insts) {
 				if (ins.dead) continue;
@@ -3777,7 +3777,7 @@ class SsaX64 {
 					var deopt = deoptLabels[gs.deoptId];
 					untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
 					putGpr(gs.id, Asm.RAX);
-					a.load(4, Asm.RCX, new M(Asm.RAX, Val.OBJ_SHAPE_ID));
+					a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID));
 					if (t0 == nextBid && !needT0Copy) {
 						var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
 						a.aluRI(Asm.CMP, 4, Asm.RCX, otherSid);
@@ -3820,7 +3820,7 @@ class SsaX64 {
 						if (shapeInScratch) sReg = Asm.RCX;
 						else {
 							var r = getGpr(b.termA, Asm.RAX);
-							a.load(4, Asm.RDX, new M(r, Val.OBJ_SHAPE_ID));
+							a.load(4, Asm.RDX, JitX64.mem(r, Val.OBJ_SHAPE_ID));
 						}
 						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
 						a.jcc(CC.NE, falseTarget);
@@ -3853,7 +3853,7 @@ class SsaX64 {
 					var r = getGpr(b.termA, Asm.RAX);
 					var miss = a.newLabel();
 					untagChecked(Asm.RCX, r, 6, miss);
-					a.load(4, Asm.RDX, new M(Asm.RCX, Val.FN_PROTO_ID));
+					a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 					a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
 					a.jcc(CC.E, trueTarget);
 					a.bind(miss);
@@ -3863,7 +3863,7 @@ class SsaX64 {
 						if (shapeInScratch) sReg = Asm.RCX;
 						else {
 							var r = getGpr(b.termA, Asm.RAX);
-							a.load(4, Asm.RDX, new M(r, Val.OBJ_SHAPE_ID));
+							a.load(4, Asm.RDX, JitX64.mem(r, Val.OBJ_SHAPE_ID));
 						}
 						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
 						a.jcc(CC.E, trueTarget);
@@ -3871,7 +3871,7 @@ class SsaX64 {
 						var r = getGpr(b.termA, Asm.RAX);
 						var miss = a.newLabel();
 						untagChecked(Asm.RCX, r, 4, miss);
-						a.load(4, Asm.RDX, new M(Asm.RCX, Val.OBJ_SHAPE_ID));
+						a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
 						a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
 						a.jcc(CC.E, trueTarget);
 						a.bind(miss);
@@ -3925,16 +3925,16 @@ class SsaX64 {
 						var saveBytes = (((cg.length + cf.length) * 8 + (win ? 32 : 0)) + 15) & ~15;
 						var baseOff = win ? 32 : 0;
 						a.aluRI(Asm.SUB, 8, Asm.RSP, saveBytes);
-						for (i in 0...cg.length) a.store(8, new M(Asm.RSP, baseOff + i * 8), cg[i]);
-						for (i in 0...cf.length) a.movsdMR(new M(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
+						for (i in 0...cg.length) a.store(8, JitX64.mem(Asm.RSP, baseOff + i * 8), cg[i]);
+						for (i in 0...cf.length) a.movsdMR(JitX64.mem(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
 						if (r1 == Asm.RCX && r2 == Asm.RAX) { a.movRR(8, Asm.R11, Asm.RAX); a.movRR(8, Asm.RAX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.R11); }
 						else if (r2 == Asm.RAX) { a.movRR(8, Asm.RCX, Asm.RAX); if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); }
 						else { if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); if (r2 != Asm.RCX) a.movRR(8, Asm.RCX, r2); }
 						if (win) { a.movRR(8, Asm.RDX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.RAX); }
 						else { a.movRR(8, Asm.RDI, Asm.RAX); a.movRR(8, Asm.RSI, Asm.RCX); }
 						callHelper(JitA64.H_STRICT_EQ);
-						for (i in 0...cf.length) a.movsdRM(cf[i], new M(Asm.RSP, baseOff + (cg.length + i) * 8));
-						for (i in 0...cg.length) a.load(8, cg[i], new M(Asm.RSP, baseOff + i * 8));
+						for (i in 0...cf.length) a.movsdRM(cf[i], JitX64.mem(Asm.RSP, baseOff + (cg.length + i) * 8));
+						for (i in 0...cg.length) a.load(8, cg[i], JitX64.mem(Asm.RSP, baseOff + i * 8));
 						a.aluRI(Asm.ADD, 8, Asm.RSP, saveBytes);
 						a.testRR(4, Asm.RAX, Asm.RAX);
 						a.jcc(isEq ? CC.NE : CC.E, trueTarget);

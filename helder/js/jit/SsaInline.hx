@@ -59,7 +59,7 @@ class SsaInline {
 			if (liveCount >= MAX_LOOP_LEAF_SSA) break;
 			var changed = false;
 			// Prioritize hot inner loops first so cold setup blocks don't exhaust budget!
-			var loopDepth = [for (_ in 0...fn.blocks.length) 0];
+			var loopDepth = SsaArr.ints(fn.blocks.length, 0);
 			for (bid in fn.rpo) {
 				var blk = fn.blocks[bid];
 				for (s in blk.succs) {
@@ -169,7 +169,8 @@ class SsaInline {
 				if (SsaSra.run(fn)) SsaBuilder.refineTypes(fn);
 			} else break;
 		}
-		if (didAny) SsaOpt.recomputeRpo(fn);
+		// the RPO is current: each round that changed the CFG recomputed it, and a failed inline
+		// changes nothing
 	}
 
 	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int, liveCount:Int, inLoop:Bool, callDepth:Int = 0):Bool {
@@ -227,7 +228,7 @@ class SsaInline {
 		}
 
 		// 2. Map every callee instruction ID -> new instruction ID in `fn`
-		var valMap = [for (_ in 0...calleeFn.insts.length) -1];
+		var valMap = SsaArr.ints(calleeFn.insts.length, -1);
 
 		// First pass: map PARAMs & create all non-dead Phis and Insts (so forward refs in Phis resolve cleanly!)
 		for (cbid in calleeFn.rpo) {
@@ -236,7 +237,7 @@ class SsaInline {
 			for (phi in cb.phis) {
 				if (phi.dead) continue;
 				var np = fn.addInst(nb, SsaOp.PHI, phi.rep);
-				np.args = [for (_ in 0...phi.args.length) -1];
+				np.args = SsaArr.ints(phi.args.length, -1);
 				np.inlineDepth = nextDepth;
 				valMap[phi.id] = np.id;
 			}
@@ -268,7 +269,7 @@ class SsaInline {
 		function mapVal(id:Int):Int return (id >= 0 && id < valMap.length) ? valMap[id] : -1;
 
 		// 3. Clone all callee SsaDeopts and chain them to `callIns.callPostDeopt`!
-		var deoptMap = [for (_ in 0...calleeFn.deopts.length) -1];
+		var deoptMap = SsaArr.ints(calleeFn.deopts.length, -1);
 		for (cd in calleeFn.deopts) {
 			var mvals = [for (v in cd.vals) mapVal(v)];
 			var ndId = fn.addDeopt(cd.pc, cd.vregs.copy(), mvals);
@@ -530,7 +531,7 @@ class SsaInline {
 				if (gcnt >= 2 && gcnt <= Val.PIC_MAX_WAYS) {
 					var sw:Array<{sid:Int, armIdx:Int}> = [];
 					var fvs:Array<haxe.Int64> = [for (_ in 0...n) Val.UNDEF()];
-					var hasFv:Array<Bool> = [for (_ in 0...n) false];
+					var hasFv:Array<Bool> = SsaArr.bools(n);
 					var allOk = true;
 					for (w in 0...gcnt) {
 						var off = Val.PIC_WAYS + w * Val.PIC_WAY_SIZE;
@@ -611,9 +612,13 @@ class SsaInline {
 					if (ub.entryDeoptId >= 0) liveDeopts.push(ub.entryDeoptId);
 				}
 				if (!otherUse) {
+					// snapshots share parents: look at each once
+					var seenD:Array<Bool> = [];
+					seenD.resize(fn.deopts.length);
 					for (did in liveDeopts) {
 						var curD = did;
-						while (curD >= 0 && curD < fn.deopts.length) {
+						while (curD >= 0 && curD < fn.deopts.length && !seenD[curD]) {
+							seenD[curD] = true;
 							var d = fn.deopts[curD];
 							if (d.fnValId == calleeVal || d.ctorThisValId == calleeVal || d.vals.indexOf(calleeVal) >= 0) {
 								otherUse = true; break;

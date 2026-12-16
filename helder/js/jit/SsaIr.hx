@@ -15,6 +15,23 @@ import hxmc.unsafe.Ptr;
 // Tier-2 Feedback-Driven Typed SSA IR, Builder, Type-Refiner, and Linear-Scan Register Allocator.
 // Architecture-independent (shared by SsaA64 and SsaX64); cleanly MIR-aligned for future hxmc unification.
 
+// Arrays of n equal elements made at their size: an array comprehension grows by pushes
+class SsaArr {
+	public static function ints(n:Int, v:Int):Array<Int> {
+		var a:Array<Int> = [];
+		if (n <= 0) return a;
+		a.resize(n);
+		if (v != 0) for (i in 0...n) a[i] = v;
+		return a;
+	}
+
+	public static function bools(n:Int):Array<Bool> {
+		var a:Array<Bool> = [];
+		if (n > 0) a.resize(n);
+		return a;
+	}
+}
+
 class SsaRep {
 	public static inline var VAL  = 0; // NaN-boxed 64-bit Val (GPR)
 	public static inline var I32  = 1; // Unboxed signed 32-bit int (GPR)
@@ -636,9 +653,9 @@ class SsaBuilder {
 	public static function liveIn(p:Proto):Array<Int> {
 		if (p.ssaLiveIn != null) return p.ssaLiveIn;
 		var n = p.insLen, ins = p.ins, w = regWords(p);
-		var live = [for (_ in 0...((n + 1) * w)) 0];
-		var rm = [for (_ in 0...(n * w)) 0];
-		var wm = [for (_ in 0...(n * w)) 0];
+		var live = SsaArr.ints(((n + 1) * w), 0);
+		var rm = SsaArr.ints((n * w), 0);
+		var wm = SsaArr.ints((n * w), 0);
 		pcRegMasks(p, w, rm, wm);
 		var changed = true, iter = 0;
 		while (changed && iter < 40) {
@@ -682,9 +699,9 @@ class SsaBuilder {
 			p.ssaZeroObs = [];
 			return null;
 		}
-		var obs = [for (_ in 0...((n + 1) * w)) 0];
-		var rm = [for (_ in 0...(n * w)) 0];
-		var wm = [for (_ in 0...(n * w)) 0];
+		var obs = SsaArr.ints(((n + 1) * w), 0);
+		var rm = SsaArr.ints((n * w), 0);
+		var wm = SsaArr.ints((n * w), 0);
 		pcRegMasks(p, w, rm, wm);
 		var changed = true, iter = 0;
 		while (changed && iter < 40) {
@@ -824,7 +841,7 @@ class SsaBuilder {
 		var ins = p.ins;
 
 		// 1. Identify basic block leaders
-		var isLeader = [for (_ in 0...(n + 1)) false];
+		var isLeader = SsaArr.bools((n + 1));
 		isLeader[0] = true;
 		isLeader[n] = true;
 		for (pc in 0...n) {
@@ -839,7 +856,7 @@ class SsaBuilder {
 		}
 
 		var fn = new SsaFunc(p);
-		var pcToBlk = [for (_ in 0...(n + 1)) -1];
+		var pcToBlk = SsaArr.ints((n + 1), -1);
 		// A jump back to pc 0 (a body that starts with a loop) would make the entry block a loop
 		// header: give the function an empty entry block that falls into it instead.
 		var entryPad = false;
@@ -896,7 +913,7 @@ class SsaBuilder {
 		}
 
 		// 3. Compute RPO from block 0 & prune unreachable predecessors
-		var visited = [for (_ in 0...nb) false];
+		var visited = SsaArr.bools(nb);
 		var postOrder:Array<Int> = [];
 		function dfs(bid:Int) {
 			visited[bid] = true;
@@ -935,7 +952,7 @@ class SsaBuilder {
 
 		// 5. Pre-allocate pruned Phis for merge/loop-header blocks, and initial PARAMs in block 0
 		// (a row of -1s shared by every block not given its own: read only)
-		var noDefs = [for (_ in 0...nreg) -1];
+		var noDefs = SsaArr.ints(nreg, -1);
 		var entryDefs:Array<Array<Int>> = [for (_ in 0...nb) noDefs];
 		var exitDefs:Array<Array<Int>> = [for (_ in 0...nb) noDefs];
 		entryDefs[0] = noDefs.copy();
@@ -944,7 +961,7 @@ class SsaBuilder {
 		var phiVreg:Map<Int, Int> = new Map(); // phi inst.id -> bytecode vreg
 
 		var b0 = fn.blocks[0];
-		var initDef0 = [for (_ in 0...nreg) -1];
+		var initDef0 = SsaArr.ints(nreg, -1);
 		var hasEntryBackEdge = b0.preds.length > 0;
 		for (v in 0...nreg) {
 			if (!bitAt(liveBits, lw, 0, v)) continue;
@@ -959,7 +976,7 @@ class SsaBuilder {
 			initDef0[v] = initVal.id;
 			if (hasEntryBackEdge) {
 				var phi = fn.addInst(b0, SsaOp.PHI, SsaRep.VAL);
-				phi.args = [for (_ in 0...(b0.preds.length + 1)) -1];
+				phi.args = SsaArr.ints((b0.preds.length + 1), -1);
 				phi.args[0] = initVal.id;
 				phiVreg.set(phi.id, v);
 				entryDefs[0][v] = phi.id;
@@ -976,7 +993,7 @@ class SsaBuilder {
 				for (v in 0...nreg) {
 					if (!bitAt(liveBits, lw, lpc, v)) continue;
 					var phi = fn.addInst(b, SsaOp.PHI, SsaRep.VAL);
-					phi.args = [for (_ in 0...b.preds.length) -1];
+					phi.args = SsaArr.ints(b.preds.length, -1);
 					phiVreg.set(phi.id, v);
 					entryDefs[bid][v] = phi.id;
 				}
@@ -984,7 +1001,7 @@ class SsaBuilder {
 		}
 
 		// 5b. Identify vregs seen with packed/holey array elem ICs (so GET_LEN specializes cleanly for BCE without deopting on strings!)
-		var isArrVreg = [for (_ in 0...nreg) false];
+		var isArrVreg = SsaArr.bools(nreg);
 		for (pc in 0...n) {
 			var w0 = Mem.getI32(ins, pc * 8);
 			var op = w0 & 0xFF;
@@ -1204,7 +1221,7 @@ class SsaBuilder {
 
 					case IrOp.ADD | IrOp.SUB | IrOp.MUL:
 						var va = readVal(rb), vb = readVal(c);
-						function isKnownStr(vid:Int):Bool {
+						inline function isKnownStr(vid:Int):Bool {
 							var vi = fn.insts[vid];
 							return (vi.op == SsaOp.CONST_VAL && Val.isStr(vi.imm64))
 								|| vi.op == SsaOp.STR_ADD_INT || vi.op == SsaOp.STR_ADD3 || vi.op == SsaOp.STR_CHARAT || vi.op == SsaOp.STR_FROM_CC
@@ -2472,7 +2489,7 @@ class SsaBuilder {
 
 		// 7b. Prune dead outgoing CFG edges from early soft-DEOPT blocks (e.g. cold cnt==0 PropICs)
 		if (anyEarlyDeopt) {
-			var subst = [for (_ in 0...fn.insts.length) -1];
+			var subst = SsaArr.ints(fn.insts.length, -1);
 			var anySub = false;
 			for (bid in fn.rpo) {
 				var b = fn.blocks[bid];
@@ -2508,7 +2525,7 @@ class SsaBuilder {
 			if (anySub) replaceAll(fn, subst);
 			// Recompute reachable RPO after pruning dead edges
 			for (b in fn.blocks) b.rpoIdx = -1;
-			var vis2 = [for (_ in 0...nb) false];
+			var vis2 = SsaArr.bools(nb);
 			var post2:Array<Int> = [];
 			function dfs2(u:Int) {
 				vis2[u] = true;
@@ -2666,7 +2683,7 @@ class SsaBuilder {
 			var subst:Array<Int> = null; // made at the first substitution
 			var anySubst = false;
 			inline function substitute(from:Int, to:Int) {
-				if (subst == null) subst = [for (_ in 0...n) -1];
+				if (subst == null) subst = SsaArr.ints(n, -1);
 				subst[from] = to;
 			}
 
@@ -2937,7 +2954,7 @@ class SsaBuilder {
 
 	public static function dce(fn:SsaFunc) {
 		var n = fn.insts.length;
-		var used = [for (_ in 0...n) false];
+		var used = SsaArr.bools(n);
 		var work:Array<Int> = [];
 		function mark(id:Int) {
 			if (id >= 0 && !used[id] && !fn.insts[id].dead) {
@@ -3017,11 +3034,11 @@ class SsaRegAlloc {
 	public static function run(fn:SsaFunc, calleeGprs:Array<Int>, callerGprs:Array<Int>, calleeFprs:Array<Int>, callerFprs:Array<Int>,
 			twoAddress:Bool = false) {
 		var nv = fn.insts.length;
-		var start = [for (_ in 0...nv) 0x3FFFFFFF];
-		var end   = [for (_ in 0...nv) -1];
-		var weight = [for (_ in 0...nv) 0];
-		var maxDepth = [for (_ in 0...nv) 0];
-		var hotDepth = [for (_ in 0...nv) -1];
+		var start = SsaArr.ints(nv, 0x3FFFFFFF);
+		var end   = SsaArr.ints(nv, -1);
+		var weight = SsaArr.ints(nv, 0);
+		var maxDepth = SsaArr.ints(nv, 0);
+		var hotDepth = SsaArr.ints(nv, -1);
 		var callPositions:Array<Int> = [];
 		var callDepths:Array<Int> = [];
 		var callInsts:Array<SsaInst> = [];
@@ -3031,7 +3048,7 @@ class SsaRegAlloc {
 		// does not keep a loop's blocks contiguous (an exit can sit between header and latch,
 		// a body block after the latch), so an RPO index range is neither.
 		var nblk = fn.blocks.length;
-		var loopDepth = [for (_ in 0...nblk) 0];
+		var loopDepth = SsaArr.ints(nblk, 0);
 		var loopHeaders:Array<Int> = [];
 		var loopMembers:Array<Array<Int>> = [];
 		var latches:Map<Int, Array<Int>> = new Map();
@@ -3045,7 +3062,7 @@ class SsaRegAlloc {
 				}
 			}
 		}
-		var inLoop = [for (_ in 0...nblk) -1];
+		var inLoop = SsaArr.ints(nblk, -1);
 		for (li in 0...loopHeaders.length) {
 			var h = loopHeaders[li];
 			var members = [h];
@@ -3087,7 +3104,7 @@ class SsaRegAlloc {
 					if (maxDepth[ins.id] < d) maxDepth[ins.id] = d;
 					weight[ins.id] += bw; // spilled, its definition is a store
 				}
-				function useAt(vid:Int, up:Int) {
+				inline function useAt(vid:Int, up:Int) {
 					if (vid >= 0) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
@@ -3101,7 +3118,7 @@ class SsaRegAlloc {
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
 				// Deopt snapshot at `p` keeps its non-rematerializable values live up to `p`, with weight 0!
-				function useDeoptAt(vid:Int, up:Int) {
+				inline function useDeoptAt(vid:Int, up:Int) {
 					if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op)) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
@@ -3132,7 +3149,7 @@ class SsaRegAlloc {
 			var tp = pos;
 			if (b.termA >= 0) { if (end[b.termA] < tp) end[b.termA] = tp; if (maxDepth[b.termA] < d) maxDepth[b.termA] = d; if (hotDepth[b.termA] < d) hotDepth[b.termA] = d; weight[b.termA] += bw; }
 			if (b.termB >= 0) { if (end[b.termB] < tp) end[b.termB] = tp; if (maxDepth[b.termB] < d) maxDepth[b.termB] = d; if (hotDepth[b.termB] < d) hotDepth[b.termB] = d; weight[b.termB] += bw; }
-			function useDeoptEnd(vid:Int) {
+			inline function useDeoptEnd(vid:Int) {
 				if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op) && end[vid] < tp) end[vid] = tp;
 			}
 			var curTd = b.termDeopt;
@@ -3181,8 +3198,8 @@ class SsaRegAlloc {
 		}
 
 		// 3. Identify intervals that cross a call site, and record max call loop-depth crossed!
-		var crossesCall = [for (_ in 0...nv) false];
-		var maxCallDepth = [for (_ in 0...nv) -1];
+		var crossesCall = SsaArr.bools(nv);
+		var maxCallDepth = SsaArr.ints(nv, -1);
 		if (callPositions.length > 0) {
 			for (v in 0...nv) {
 				if (end[v] < start[v]) continue;
@@ -3199,7 +3216,7 @@ class SsaRegAlloc {
 		}
 
 		// 4. Separate GPR and FPR intervals and run Linear-Scan!
-		fn.loc = [for (_ in 0...nv) -1];
+		fn.loc = SsaArr.ints(nv, -1);
 		fn.spillCount = 0;
 		var usedCalleeG:Map<Int, Bool> = new Map();
 		var usedCalleeF:Map<Int, Bool> = new Map();
@@ -3243,7 +3260,7 @@ class SsaRegAlloc {
 				case _:
 					return -1;
 			}
-			function ok(x:Int):Bool {
+			inline function ok(x:Int):Bool {
 				return x >= 0 && end[x] == s && fn.loc[x] >= 0 && (fn.insts[x].rep == SsaRep.F64) == isFprPool
 					&& active.indexOf(x) >= 0 && !(deoptsAfter && !undoable && inSnapshot(ins, x));
 			}
@@ -3273,16 +3290,17 @@ class SsaRegAlloc {
 			for (v in order) {
 				var s = start[v];
 				// Expire ended intervals strictly before s (never alias an operand or deopt-used value at s!)
-				var nextActive:Array<Int> = [];
-				for (av in active) {
+				var kept = 0; // in place, in order
+				for (i in 0...active.length) {
+					var av = active[i];
 					if (end[av] < s) {
 						var r = fn.loc[av];
 						if (callee.indexOf(r) >= 0) freeCallee.push(r) else freeCaller.push(r);
 					} else {
-						nextActive.push(av);
+						active[kept++] = av;
 					}
 				}
-				active = nextActive;
+				if (kept < active.length) active.resize(kept);
 
 				var chosen = -1;
 				var canUseCallerAroundOuterCall = crossesCall[v] && hotDepth[v] > maxCallDepth[v];
@@ -3378,7 +3396,7 @@ class SsaRegAlloc {
 			return k;
 		}
 		var slotVals:Array<Int> = [];
-		var isCsVal = [for (_ in 0...nv) false];
+		var isCsVal = SsaArr.bools(nv);
 		for (v in 0...nv) {
 			if (fn.loc[v] == -2) {
 				slotVals.push(v);
