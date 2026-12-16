@@ -168,6 +168,41 @@ generators: 1886), a Haxe null access inside the runtime (881), BigInt
 Engine-only, no old model: `helder/engine/ui`, `helder/pdf`,
 `helder/platform` (mentions in comments only).
 
+## Every engine-like piece: part of the engine, or deleted
+
+One engine, everything on it (owner, Dec 16): the browser, headless, edge,
+compiled TypeScript, test262, the tests and benchmarks. Nothing else that
+runs JavaScript is kept beside it.
+
+**Becomes part of the engine** (kept: the engine's own, or a pure-Haxe
+library it binds):
+
+| piece | as |
+| --- | --- |
+| `Val.hx` (`Val`, `Heap`), `Gc`, `Ir`, `Vm`, `Rt`, `PromiseRt`, `ProxyRt`, `RegExpRt`, `Host`, `jit/*` | the engine |
+| `eval/Lexer`, `Parser`, `Emitter`, `Resolve`, `Def`, `Op`, `Coalesce`, `Liveness`, `CodeCache` | its front end (the `#if !helder_jit3` sides go with the old runtime) |
+| `eval/Scripts`, `eval/ImportMap`, `eval/Modules`, `eval/Eval` | the host's script and module loading, rewritten over `Host` and `Ir`'s cells (no `Run.Ref`) |
+| `eval/Inspector` | devtools' Runtime/Debugger domains, over the VM's frames |
+| `Regex`, `RegexParser`, `RegexMatcher`, `RegexCase`, `RegexEscapes`, `RegexProperties`, `UnicodeProperties`, `properties.bin` | RegExp's compiler and matcher (already `RegExpRt`'s), minus their `JsObject` surface |
+| `Numbers` (number texts), `Cases`, `Normalization`, `BigInts` (limb arithmetic), `Dates` (calendar), `Intl` (data and algorithms), `Urls`, `UrlPatterns`, `Base64Arrays` (codecs) | pure-Haxe libraries under `Rt` bindings (decision 3); their `Lib`/`JsObject` parts deleted |
+| `Inspect` (console formatting), `Frames` (stack text), `Lines` (TS positions) | ported to read `Val`s |
+| `Interop`, `Script` (natives) | rewritten over `Val` (decision 1 sets the ABI) |
+| `dom/*`, `wasm/*` | bindings over `Host` (decision 2) |
+| `apps/js` | the engine's shell (was `apps/jit3`; `apps/jit2`'s corpus moved in) |
+
+**Deleted:**
+
+| piece | replaced by |
+| --- | --- |
+| `Values`, `Shapes`, `Sites`, `Kind`, `Exotics` | `Val`'s objects, shapes and ICs |
+| `Objects`, `Arrays`, `Strings`, `Symbols`, `Json`, `RawJson`, `Collections`, `Sets`, `Weaks`, `Iterators`, `Steps`, `Promises`, `Async`, `AsyncArray`, `Proxies`, `TypedArrays`, `Buffers`, `Globals`, `WebGlobals`, `Timing`, `Builtins`, `Direct`, `Named`, `Groups` | `Rt`, `PromiseRt`, `ProxyRt`, `RegExpRt` and their bindings (ported from these first: they encode the spec's details) |
+| `Lib`, `Seed` | `Rt`/`Host`; the tsc helper ABI rewritten (decision 1) |
+| `Bridge` | nothing: one model |
+| `eval/Run`, `Slots`, `Functions`, `MappedArguments`, `Operators`, `StrRope`, `BytecodeCache` | the VM (`Ir`/`Vm`), its `Function` constructor, its arguments objects |
+| `tests/test262/Interp.hx`, `manifest-interp.json` | `tests/test262/Engine.hx`, `manifest-engine.json` |
+| the `helder_jit3` define | nothing: one side of each `#if` remains |
+| `apps/jit2` | deleted Dec 16 (its corpus is `apps/js/test`, `apps/js/bench/programs`) |
+
 ## Order of work
 
 Each step lands green (`bun run test`, `apps/js/test` against node 24,
@@ -211,6 +246,7 @@ programs, `validate.mjs`), independently, on `jit3`.
   `eval` and `Function` on the new VM restored (it was open on jit3:
   checked in the browser); `Object.create`'s properties,
   `ObjectDefineProperties`, `setPrototypeOf(fn, null)` (40.0%).
-  Gate notes for this machine: no node 24 (apps/js/test compared with
-  node 22: `numtostr_pow2.js` differs before and after these changes);
-  tests/browser's wheel-scroll check fails before and after.
+  Gate note for this machine: tests/browser's wheel-scroll check fails
+  before and after.
+- Dec 16: `apps/jit3` is `apps/js` (`bin/helder-js`), `apps/jit2`'s corpus
+  moved into it; `apps/js/test` matches node 24 on all 240 runs.
