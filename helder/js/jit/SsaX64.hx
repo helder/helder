@@ -20,10 +20,13 @@ import hxmc.unsafe.Ptr;
 // Shared cold deopt stubs materialize live bytecode regs[] and resume via Vm.interpLoop (H_DEOPT).
 @:hxmc.unsafe(gc)
 class SsaX64 {
+	// The interpreter register file (Val* regs) lives in a frame slot (slotRegs), so RBX is allocatable.
+	// Deopt stubs alone keep it in RBX, after saving RBX's value to slotRbx (getGpr reads it there).
 	static inline var R_REGS = Asm.RBX;
+	var inStub = false;
 	// TAG_INT is read from the constant pool (`or r, [rip]` boxes, `cmp r, [rip]` checks), so R13,
 	// which Tier 1 pins to it, is an ordinary callee-saved register here.
-	static var CALLEE_GPRS = [Asm.R12, Asm.R13, Asm.R14, Asm.R15];
+	static var CALLEE_GPRS = [Asm.R12, Asm.R13, Asm.R14, Asm.R15, Asm.RBX];
 	static var CALLER_GPRS_SYSV = [Asm.R8, Asm.R9, Asm.R10, Asm.RSI, Asm.RDI];
 	static var CALLER_GPRS_WIN  = [Asm.R8, Asm.R9, Asm.R10];
 	static var CALLEE_FPRS:Array<Int> = [];
@@ -66,7 +69,9 @@ class SsaX64 {
 	inline function slotFn():Int   return slotBase;
 	inline function slotGlob():Int return slotBase - 8;
 	inline function slotHelp():Int return slotBase - 16;
-	inline function spillOff(loc:Int):Int return slotBase - 24 - ((-loc) * 8); // loc=-1 -> slotBase-32
+	inline function slotRegs():Int return slotBase - 24;
+	inline function slotRbx():Int  return slotBase - 32; // a deopt stub saves RBX here while it holds regs
+	inline function spillOff(loc:Int):Int return slotBase - 32 - ((-loc) * 8); // loc=-1 -> slotBase-40
 
 	function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
 	function boxIntTag(r:Int) {
@@ -213,6 +218,7 @@ class SsaX64 {
 
 	function getGpr(valId:Int, scratch:Int):Int {
 		var l = fn.loc[valId];
+		if (l == R_REGS && inStub) { a.load(8, scratch, new M(Asm.RBP, slotRbx())); return scratch; }
 		if (l >= 0) return l;
 		if (l == SsaRegAlloc.LOC_REMAT) {
 			emitRematGpr(scratch, valId);
@@ -224,7 +230,9 @@ class SsaX64 {
 
 	function getGprIn(valId:Int, dst:Int) {
 		var l = fn.loc[valId];
-		if (l >= 0) {
+		if (l == R_REGS && inStub) {
+			a.load(8, dst, new M(Asm.RBP, slotRbx()));
+		} else if (l >= 0) {
 			if (l != dst) a.movRR(8, dst, l);
 		} else if (l == SsaRegAlloc.LOC_REMAT) {
 			emitRematGpr(dst, valId);
@@ -469,13 +477,12 @@ class SsaX64 {
 		excLabel = a.newLabel();
 
 		// ---- Prologue ----
-		// Save RBP, RBX, plus ONLY actually-used callee GPRs (R12/R13/R14/R15)!
+		// Save RBP plus ONLY actually-used callee GPRs (R12/R13/R14/R15/RBX)!
 		var usedCallee = fn.usedCalleeGprs;
-		var nPushed = 1 + usedCallee.length + (win ? 2 : 0);
+		var nPushed = usedCallee.length + (win ? 2 : 0);
 		this.slotBase = -(nPushed + 1) * 8;
 		a.push(Asm.RBP);
 		a.movRR(8, Asm.RBP, Asm.RSP);
-		a.push(Asm.RBX);
 		for (r in usedCallee) a.push(r);
 		if (win) {
 			a.push(Asm.RSI);
@@ -483,18 +490,18 @@ class SsaX64 {
 		}
 		// Keep RSP 16-byte aligned: ret(8) + rbp(8) + nPushed*8 + subBytes == 0 (mod 16)
 		var spillBytes = ((fn.spillCount * 8) + 15) & ~15;
-		var baseLocals = (win ? 64 : 32) + spillBytes;
+		var baseLocals = (win ? 72 : 40) + spillBytes;
 		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 
 		if (win) {
-			a.movRR(8, R_REGS, Asm.RCX);
+			a.store(8, new M(Asm.RBP, slotRegs()), Asm.RCX);
 			a.store(8, new M(Asm.RBP, slotFn()), Asm.RDX);
 			a.store(8, new M(Asm.RBP, slotGlob()), Asm.R8);
 			a.store(8, new M(Asm.RBP, slotHelp()), Asm.R9);
 			a.movRR(8, Asm.R11, Asm.R9);
 		} else {
-			a.movRR(8, R_REGS, Asm.RDI);
+			a.store(8, new M(Asm.RBP, slotRegs()), Asm.RDI);
 			a.store(8, new M(Asm.RBP, slotFn()), Asm.RSI);
 			a.store(8, new M(Asm.RBP, slotGlob()), Asm.RDX);
 			a.store(8, new M(Asm.RBP, slotHelp()), Asm.RCX);
@@ -600,7 +607,6 @@ class SsaX64 {
 		}
 		var ri2 = usedCallee.length - 1;
 		while (ri2 >= 0) { a.pop(usedCallee[ri2]); ri2--; }
-		a.pop(Asm.RBX);
 		a.pop(Asm.RBP);
 		a.ret();
 
@@ -737,9 +743,12 @@ class SsaX64 {
 			a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
 		}
 
+		inStub = true;
 		for (d in fn.deopts) {
 			if (!d.used) continue;
 			a.bind(deoptLabels[d.id]);
+			a.store(8, new M(Asm.RBP, slotRbx()), R_REGS);
+			a.load(8, R_REGS, new M(Asm.RBP, slotRegs()));
 			if (d.parentDeoptId < 0) {
 				for (i in 0...d.vregs.length) {
 					if (d.vals[i] >= 0) storeDeoptVal(d.vals[i], R_REGS, d.vregs[i] * 8);
@@ -750,6 +759,7 @@ class SsaX64 {
 				a.movRI(4, argReg(2), d.pc);
 				a.movRI(4, argReg(3), p.id);
 				callHelper(JitA64.H_DEOPT);
+				a.load(8, R_REGS, new M(Asm.RBP, slotRbx()));
 				a.jmp(epiLabel);
 			} else {
 				var inl:Array<SsaDeopt> = [];
@@ -804,9 +814,11 @@ class SsaX64 {
 				a.movRI(4, argReg(3), chainId);
 				callHelper(JitA64.H_DEOPT_INLINE);
 				if (sd > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, sd);
+				a.load(8, R_REGS, new M(Asm.RBP, slotRbx()));
 				a.jmp(epiLabel);
 			}
 		}
+		inStub = false;
 
 		emitConstPool();
 		a.finish(0);
@@ -930,7 +942,8 @@ class SsaX64 {
 
 			case SsaOp.PARAM:
 				var d = gdst(ins.id);
-				a.load(8, d, new M(R_REGS, ins.imm * 8));
+				a.load(8, Asm.R11, new M(Asm.RBP, slotRegs()));
+				a.load(8, d, new M(Asm.R11, ins.imm * 8));
 				putGpr(ins.id, d);
 
 			case SsaOp.CONST_I32:
@@ -3075,16 +3088,18 @@ class SsaX64 {
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.ARGS_LEN:
-				a.load(4, Asm.RAX, new M(R_REGS, p.vaLenReg * 8));
+				a.load(8, Asm.RAX, new M(Asm.RBP, slotRegs()));
+				a.load(4, Asm.RAX, new M(Asm.RAX, p.vaLenReg * 8));
 				putGpr(ins.id, Asm.RAX);
 
 			case SsaOp.ARGS_GET:
 				getGprIn(ins.a, Asm.RCX);
 				var oob = a.newLabel(), done = a.newLabel();
-				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(R_REGS, p.vaLenReg * 8));
+				a.load(8, Asm.RAX, new M(Asm.RBP, slotRegs()));
+				a.aluRM(Asm.CMP, 4, Asm.RCX, new M(Asm.RAX, p.vaLenReg * 8));
 				a.jcc(CC.AE, oob);
 				a.movRR(4, Asm.RCX, Asm.RCX);
-				a.load(8, Asm.RAX, new M(R_REGS, p.vaBaseReg * 8, Asm.RCX, 8));
+				a.load(8, Asm.RAX, new M(Asm.RAX, p.vaBaseReg * 8, Asm.RCX, 8));
 				a.jmp(done);
 				a.bind(oob);
 				movI64(Asm.RAX, Val.UNDEF());
