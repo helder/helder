@@ -52,6 +52,8 @@ class Gc {
 	static var bypassMajorLeft:Int = 0;
 	static var curGcStart:Float = 0.0;
 	static var lastMajorEnd:Float = 0.0;
+	static var cycleSlabs:Int = 0; // the most slabs in use at a collection since the last major one
+	static var lastCycleSlabs:Int = 0; // the same, for the cycle before
 	static var majorMultX2:Int = 5; // half-units for >32MB live: 5=2.5x .. 8=4.0x
 	static var youngProtoStart:Int = 0;
 	public static var minorTotal:Int = 0;
@@ -1333,7 +1335,15 @@ class Gc {
 		var liveExt:I64 = (0 : I64);
 		var promoted:I64 = (0 : I64);
 		var reclaimed:I64 = (0 : I64);
-		var limFree = (Heap.slabs.length * 3) >>> 2;
+		// Empty slabs kept for reuse: up to 3/4 of the slabs in use, or of the most the heap had in use in the
+		// previous major cycle, so that the slabs a major collection empties are kept for the next cycle as long as
+		// the heap regrows to that size (it maps no slab while one is kept, so keeping them adds nothing to its peak).
+		if (Heap.slabs.length > cycleSlabs) cycleSlabs = Heap.slabs.length;
+		if (!minor) {
+			lastCycleSlabs = cycleSlabs;
+			cycleSlabs = 0;
+		}
+		var limFree = ((Heap.slabs.length > lastCycleSlabs ? Heap.slabs.length : lastCycleSlabs) * 3) >>> 2;
 		var maxFreeSlabs = limFree > 24 ? (limFree < 192 ? limFree : 192) : 24;
 
 		for (slab in Heap.slabs) {
