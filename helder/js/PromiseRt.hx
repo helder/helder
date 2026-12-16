@@ -271,7 +271,7 @@ class PromiseRt {
 		promiseProto = Val.ofObj(Heap.newObj(Rt.objProto));
 		inline function defM(name:String, bid:Int, arity:Int) {
 			var ks = Heap.internHx(name);
-			Rt.objSetOwn(Val.asPtr(promiseProto), ks, Rt.makeNativeFn(bid, arity));
+			Rt.objSetOwn(Val.asPtr(promiseProto), ks, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(promiseProto, ks);
 		}
 		defM("then", B_PROM_THEN, 2);
@@ -281,30 +281,30 @@ class PromiseRt {
 		Heap.markProto(promiseProto);
 
 		var ctor = Rt.makeNativeFn(B_PROM_CTOR, 1);
-		Rt.fnSetProp(Val.asPtr(ctor), Rt.sPrototype, promiseProto);
+		Rt.defineCtorProto(ctor, promiseProto);
 		Rt.objSetOwn(Val.asPtr(promiseProto), Rt.sConstructor, ctor);
 		Rt.markNonEnum(promiseProto, Rt.sConstructor);
-		Rt.fnSetProp(Val.asPtr(ctor), sResolve, Rt.makeNativeFn(B_PROM_RESOLVE, 1));
-		Rt.fnSetProp(Val.asPtr(ctor), sReject, Rt.makeNativeFn(B_PROM_REJECT, 1));
-		Rt.fnSetProp(Val.asPtr(ctor), Heap.internHx("all"), Rt.makeNativeFn(B_PROM_ALL, 1));
-		Rt.fnSetProp(Val.asPtr(ctor), Heap.internHx("race"), Rt.makeNativeFn(B_PROM_RACE, 1));
-		Rt.fnSetProp(Val.asPtr(ctor), Heap.internHx("allSettled"), Rt.makeNativeFn(B_PROM_ALLSETTL, 1));
-		Rt.fnSetProp(Val.asPtr(ctor), Heap.internHx("any"), Rt.makeNativeFn(B_PROM_ANY, 1));
-		Rt.fnSetProp(Val.asPtr(ctor), Heap.internHx("withResolvers"), Rt.makeNativeFn(B_PROM_WITHRES, 0));
+		Rt.defBuiltin(ctor, sResolve, Rt.nativeFn("resolve", B_PROM_RESOLVE, 1));
+		Rt.defBuiltin(ctor, sReject, Rt.nativeFn("reject", B_PROM_REJECT, 1));
+		Rt.defBuiltin(ctor, Heap.internHx("all"), Rt.nativeFn("all", B_PROM_ALL, 1));
+		Rt.defBuiltin(ctor, Heap.internHx("race"), Rt.nativeFn("race", B_PROM_RACE, 1));
+		Rt.defBuiltin(ctor, Heap.internHx("allSettled"), Rt.nativeFn("allSettled", B_PROM_ALLSETTL, 1));
+		Rt.defBuiltin(ctor, Heap.internHx("any"), Rt.nativeFn("any", B_PROM_ANY, 1));
+		Rt.defBuiltin(ctor, Heap.internHx("withResolvers"), Rt.nativeFn("withResolvers", B_PROM_WITHRES, 0));
 		Ir.setGlobal("Promise", ctor);
-		Ir.setGlobal("queueMicrotask", Rt.makeNativeFn(B_QUEUE_MICRO, 1));
-		Ir.setGlobal("setTimeout", Rt.makeNativeFn(B_SET_TIMEOUT, 2));
-		Ir.setGlobal("clearTimeout", Rt.makeNativeFn(B_CLEAR_TIMER, 1));
-		Ir.setGlobal("setInterval", Rt.makeNativeFn(B_SET_INTERVAL, 2));
-		Ir.setGlobal("clearInterval", Rt.makeNativeFn(B_CLEAR_TIMER, 1));
-		Ir.setGlobal("setImmediate", Rt.makeNativeFn(B_SET_IMMEDIATE, 1));
-		Ir.setGlobal("clearImmediate", Rt.makeNativeFn(B_CLEAR_TIMER, 1));
+		Ir.setGlobal("queueMicrotask", Rt.nativeFn("queueMicrotask", B_QUEUE_MICRO, 1));
+		Ir.setGlobal("setTimeout", Rt.nativeFn("setTimeout", B_SET_TIMEOUT, 2));
+		Ir.setGlobal("clearTimeout", Rt.nativeFn("clearTimeout", B_CLEAR_TIMER, 1));
+		Ir.setGlobal("setInterval", Rt.nativeFn("setInterval", B_SET_INTERVAL, 2));
+		Ir.setGlobal("clearInterval", Rt.nativeFn("clearInterval", B_CLEAR_TIMER, 1));
+		Ir.setGlobal("setImmediate", Rt.nativeFn("setImmediate", B_SET_IMMEDIATE, 1));
+		Ir.setGlobal("clearImmediate", Rt.nativeFn("clearImmediate", B_CLEAR_TIMER, 1));
 
 		// Generator.prototype (inherits from IteratorPrototype so [Symbol.iterator]() returns this)
 		genProto = Val.ofObj(Heap.newObj(Rt.iterProto));
 		inline function defG(name:String, bid:Int, arity:Int) {
 			var ks = Heap.internHx(name);
-			Rt.objSetOwn(Val.asPtr(genProto), ks, Rt.makeNativeFn(bid, arity));
+			Rt.objSetOwn(Val.asPtr(genProto), ks, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(genProto, ks);
 		}
 		defG("next", B_GEN_NEXT, 1);
@@ -314,8 +314,12 @@ class PromiseRt {
 		Heap.markProto(genProto);
 	}
 
-	public static function makeGenObj(stateVal:I64):I64 {
-		var o = Heap.newObj(genProto);
+	// a generator object for a generator function's call: inheriting its prototype property where that is an
+	// object, else %GeneratorPrototype% (OrdinaryCreateFromConstructor)
+	public static function makeGenObj(stateVal:I64, fnVal:I64):I64 {
+		var pv = Rt.getProp(fnVal, Rt.sPrototype);
+		if (Rt.hasExc) return Val.EXC();
+		var o = Heap.newObj(Val.isObj(pv) || Val.isArr(pv) || Val.isFn(pv) ? pv : genProto);
 		Rt.objSetOwn(o, symGenState, stateVal);
 		return Val.ofObj(o);
 	}

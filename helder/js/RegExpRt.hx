@@ -131,7 +131,7 @@ class RegExpRt {
 		var rp = Val.asPtr(regExpProto);
 		inline function addM(name:String, bid:Int, arity:Int) {
 			var k = Heap.internHx(name);
-			Rt.objSetOwn(rp, k, Rt.makeNativeFn(bid, arity));
+			Rt.objSetOwn(rp, k, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(regExpProto, k);
 		}
 		addM("exec", Rt.B_RX_EXEC, 1);
@@ -140,7 +140,7 @@ class RegExpRt {
 		addM("compile", Rt.B_RX_COMPILE, 2);
 
 		var rxCtor = Rt.makeNativeFn(Rt.B_RX_CTOR, 2);
-		Rt.fnSetProp(Val.asPtr(rxCtor), Rt.sPrototype, regExpProto);
+		Rt.defineCtorProto(rxCtor, regExpProto);
 		Rt.objSetOwn(Val.asPtr(regExpProto), Rt.sConstructor, rxCtor);
 		Rt.markNonEnum(regExpProto, Rt.sConstructor);
 		Ir.setGlobal("RegExp", rxCtor);
