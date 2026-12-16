@@ -941,8 +941,11 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
 		var protoVal = isCtor != 0 ? Mem.getI64(Val.asPtr(protoOrNt), Val.FN_CTOR_PROTO) : Rt.objProto;
 		var obj = (!shapePtr.isNull() && shapeId > 0) ? Heap.newObjWithShape(protoVal, shapePtr, shapeId) : Heap.newObj(protoVal);
+		var shaped = Mem.getI32(obj, Val.OBJ_SHAPE_ID) != 0;
 		for (i in 0...nFields) {
-			Mem.setI64(obj, Val.OBJ_INLINE + i * 8, Mem.getI64(fieldsBuf, i * 8));
+			var fv = Mem.getI64(fieldsBuf, i * 8);
+			Mem.setI64(obj, Val.OBJ_INLINE + i * 8, fv);
+			if (shaped) Heap.fieldStoreAt(obj, i, fv); // (see Heap.fieldTypes)
 		}
 		return Val.ofObj(obj);
 	}
@@ -4821,10 +4824,24 @@ class JitA64 {
 				if (sl < 0) continue;
 				// Inline overwrite for any slot; inline shape transition for inline slots (<4)
 				if (!dstSh.isNull() && sl >= Val.OBJ_INLINE_N) continue;
+				// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+				var ft = sid > 0 && (sid & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(sid, sl, dstSh) : Val.Heap.FT_GENERIC;
+				if (ft == Val.Heap.FT_NONE) continue;
+				if (sid > 0) sid &= ~Val.Heap.FT_WAY_BIT;
 				var nextWay = a.newLabel();
 				if (sid < 4096) a.cmpI(false, 17, sid);
 				else { a.movI(false, 2, sid, 0); a.cmpR(false, 17, 2); }
 				a.bcond(Asm.NE, nextWay);
+				if (ft == Val.Heap.FT_INT) {
+					a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow);
+				} else if (ft > 0) {
+					checkTagIn(rVal, 2, 4); a.bcond(Asm.NE, slow);
+					a.logicI(0, true, 2, rVal, -1, 0xFFFF);
+					a.ldst(true, 4, false, false, 17, 2, Val.OBJ_SHAPE_ID);
+					if (ft < 4096) a.cmpI(false, 17, ft);
+					else { a.movI(false, 2, ft, 0); a.cmpR(false, 17, 2); }
+					a.bcond(Asm.NE, slow);
+				}
 				if (sl < Val.OBJ_INLINE_N) {
 					str64(rVal, 16, Val.OBJ_INLINE + sl * 8);
 				} else {

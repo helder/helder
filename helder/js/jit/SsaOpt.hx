@@ -1736,6 +1736,34 @@ class SsaOpt {
 			return null;
 		}
 
+		// The field a LOAD_SLOT of `v` reads, from objects in the shapes its holder's guard names: the owners
+		// (Heap.fieldOwner) and their common type when it is objects in a stable shape (else 0)
+		function loadedFieldOwners(v:Int):Array<Int> {
+			var ld = fn.insts[v];
+			if (ld.op != SsaOp.LOAD_SLOT || ld.a < 0) return null;
+			var g = fn.insts[resolve(ld.a)];
+			var sids = g.op == SsaOp.GUARD_OBJ_SHAPE ? [g.imm] : (g.op == SsaOp.GUARD_OBJ_SHAPES ? g.sids : null);
+			if (sids == null) return null;
+			var owners = [];
+			for (sd in sids) {
+				var o = Val.Heap.fieldOwner(Val.Heap.shapeById(sd), ld.imm);
+				if (o <= 0) return null;
+				owners.push(o);
+			}
+			return owners;
+		}
+		function loadedFieldShape(v:Int):Int {
+			var owners = loadedFieldOwners(v);
+			if (owners == null) return 0;
+			var t = 0;
+			for (o in owners) {
+				var ft = Val.Heap.fieldType(o);
+				if (ft <= 0 || (t != 0 && ft != t)) return 0;
+				t = ft;
+			}
+			return t > 0 && Val.Heap.isShapeStable(t) ? t : 0;
+		}
+
 		var KILL_ELEM = 1 << 5;
 		var blkKills = SsaArr.ints(fn.blocks.length, 0);
 		for (bid in fn.rpo) {
@@ -1819,6 +1847,25 @@ class SsaOpt {
 			nd.ctorThisValId = pd.ctorThisValId;
 			nd.virtObjs = pd.virtObjs != null ? pd.virtObjs.copy() : null;
 			return ndId;
+		}
+		// Place a new shapes-epoch guard `eg` for the instruction after `prevSeen` in block `bid`: at its epoch
+		// region's anchor if it has a snapshot (once per region), else right there (once per scope)
+		function placeShapeEpochGuard(eg:SsaInst, bid:Int, globEp:Int, prevSeen:Int) {
+			var ek = "gS:" + globEp + ":" + eg.imm;
+			setKey(kt, GK_GG, globEp, eg.imm, 1, 0, 0);
+			if (!epGuards.exists(ek) && vmap.get(kt) == -2) {
+				var an = epAnchor.get(globEp);
+				if (an != null && an.deopt == -2 && an.call != null) an.deopt = postCallDeopt(an.call);
+				if (an != null && an.deopt >= 0) {
+					eg.deoptId = an.deopt;
+					fn.deopts[an.deopt].weak = false;
+					epMoves.push({blk: an.blk, after: an.after, g: eg});
+					epGuards.set(ek, true);
+				} else {
+					epMoves.push({blk: bid, after: prevSeen, g: eg});
+					putScoped(kt, eg.id);
+				}
+			}
 		}
 
 		var localShape:Map<Int, Int> = new Map();
@@ -1999,10 +2046,32 @@ class SsaOpt {
 					}
 				}
 
+				// An int check of a value loaded from a field whose type (Heap.fieldTypes) is int32: untag only, and check
+				// the shapes epoch (which widening that type bumps).
+				if (op == SsaOp.UNBOX_I32 && ins.imm2 != 1 && ins.deoptId >= 0) {
+					var owners = loadedFieldOwners(ins.a);
+					var allInt = owners != null;
+					if (allInt) for (o in owners) if (Val.Heap.fieldType(o) != Val.Heap.FT_INT) { allInt = false; break; }
+					if (allInt) {
+						for (o in owners) Val.Heap.assumeFieldType(o);
+						var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL, bid);
+						fn.insts.push(eg);
+						eg.imm = Ir.shapeEpoch();
+						eg.imm2 = 1;
+						eg.deoptId = ins.deoptId;
+						ins.imm2 = 1; // no check (the backends untag only)
+						placeShapeEpochGuard(eg, bid, globEp, prevSeen);
+					}
+				}
+
 				// A shape guard a dominating guard on a stable shape covers (across calls too): check the shapes epoch
 				// instead. A shape guard on a constant object already in that stable shape: its address, and an epoch check.
+				// A shape guard on a value loaded from a field whose type (Heap.fieldTypes) is objects in stable shape T,
+				// T among the guard's: untag only, and check the shapes epoch (which widening that type bumps).
+				var fieldT = (op == SsaOp.GUARD_OBJ_SHAPE || op == SsaOp.GUARD_OBJ_SHAPES) && ins.deoptId >= 0 ? loadedFieldShape(ins.a) : 0;
+				if (fieldT > 0 && (op == SsaOp.GUARD_OBJ_SHAPE ? ins.imm != fieldT : ins.sids.indexOf(fieldT) < 0)) fieldT = 0;
 				if ((op == SsaOp.GUARD_OBJ_SHAPE || op == SsaOp.GUARD_OBJ_SHAPES) && ins.deoptId >= 0
-					&& (stableGuards.exists(ins.a) || (op == SsaOp.GUARD_OBJ_SHAPE && fn.insts[ins.a].op == SsaOp.CONST_VAL))) {
+					&& (fieldT > 0 || stableGuards.exists(ins.a) || (op == SsaOp.GUARD_OBJ_SHAPE && fn.insts[ins.a].op == SsaOp.CONST_VAL))) {
 					var single = op == SsaOp.GUARD_OBJ_SHAPE;
 					var covered = single
 						? (localShape.exists(ins.a) || (setKey(kt, GK_GS, shapeEp, ins.a, ins.imm, 0, 0) && vmap.get(kt) != -2))
@@ -2041,21 +2110,23 @@ class SsaOpt {
 							ins.imm = 0;
 							ins.deoptId = -1;
 							op = SsaOp.CONST_VAL;
-							var ek = "gS:" + globEp + ":" + eg.imm;
-							setKey(kt, GK_GG, globEp, eg.imm, 1, 0, 0);
-							if (!epGuards.exists(ek) && vmap.get(kt) == -2) {
-								var an = epAnchor.get(globEp);
-								if (an != null && an.deopt == -2 && an.call != null) an.deopt = postCallDeopt(an.call);
-								if (an != null && an.deopt >= 0) {
-									eg.deoptId = an.deopt;
-									fn.deopts[an.deopt].weak = false;
-									epMoves.push({blk: an.blk, after: an.after, g: eg});
-									epGuards.set(ek, true);
-								} else {
-									epMoves.push({blk: bid, after: prevSeen, g: eg});
-									putScoped(kt, eg.id);
-								}
-							}
+							placeShapeEpochGuard(eg, bid, globEp, prevSeen);
+						} else if (fieldT > 0) {
+							for (o in loadedFieldOwners(ins.a)) Val.Heap.assumeFieldType(o);
+							Val.Heap.assumeShapeStable(fieldT);
+							var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL, bid);
+							fn.insts.push(eg);
+							eg.imm = Ir.shapeEpoch();
+							eg.imm2 = 1;
+							eg.deoptId = ins.deoptId;
+							op = SsaOp.GUARD_OBJ_SHAPE;
+							ins.op = op;
+							ins.imm = fieldT;
+							ins.sids = null;
+							ins.imm2 = 1; // untag only
+							ins.deoptId = -1;
+							placeShapeEpochGuard(eg, bid, globEp, prevSeen);
+							pushStable(ins.a, ins.id, [fieldT]);
 						}
 					}
 				}
