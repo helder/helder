@@ -3086,17 +3086,21 @@ class SsaBuilder {
 		}
 	}
 
-	public static function replaceAll(fn:SsaFunc, subst:Array<Int>) {
-		inline function r(id:Int):Int {
-			if (id < 0) return -1;
-			var cur = id;
-			var guard = 0;
-			while (cur < subst.length && subst[cur] >= 0 && subst[cur] != cur && guard < 16) {
-				cur = subst[cur];
-				guard++;
-			}
-			return cur;
+	// The value id stands for under subst (-1 or itself: none): its chain followed to the end, however
+	// long (a run of single-input phis, one per pruned join, is as long as the function). A cycle (not
+	// expected) stops after subst.length links.
+	public static inline function resolveSubst(subst:Array<Int>, id:Int):Int {
+		var cur = id, n = subst.length, steps = 0;
+		if (cur < 0) cur = -1;
+		else while (cur < n && subst[cur] >= 0 && subst[cur] != cur && steps < n) {
+			cur = subst[cur];
+			steps++;
 		}
+		return cur;
+	}
+
+	public static function replaceAll(fn:SsaFunc, subst:Array<Int>) {
+		inline function r(id:Int):Int return resolveSubst(subst, id);
 		for (ins in fn.insts) {
 			if (ins.dead) continue;
 			if (ins.a >= 0) ins.a = r(ins.a);
