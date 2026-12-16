@@ -258,6 +258,9 @@ class Proto {
 	public var deoptedPcs:Array<Int> = null;
 	public var deoptCount:Int = 0;
 	public var tier1Entry:Ptr = Ptr.nil();
+	// The Tier-2 code last emitted for this function and its fast entry (nil if it has none)
+	public var t2Code:Ptr = Ptr.nil();
+	public var t2Fast:Ptr = Ptr.nil();
 	public var isTier2:Bool = false;
 	public var forwardInitKey:Ptr = Ptr.nil();
 	public var virtualArgs:Bool = false;

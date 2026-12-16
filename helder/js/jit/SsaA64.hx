@@ -684,9 +684,12 @@ class SsaA64 {
 			prevFallthrough = isDirectFall;
 		}
 
-		// ---- Exception exit ----
-		a.bind(excLabel);
-		movI64(0, Val.EXC());
+		// ---- Exception exit (cold: a return in the last block falls into the epilogue) ----
+		cold.push(() -> {
+			a.bind(excLabel);
+			movI64(0, Val.EXC());
+			a.bLabel(epiLabel);
+		});
 
 		// ---- Epilogue ----
 		a.bind(epiLabel);
@@ -823,6 +826,7 @@ class SsaA64 {
 			addSp(matBytes);
 		}
 
+		var fillLocalsLabel = -1;
 		for (d in fn.deopts) {
 			if (!d.used) continue;
 			a.bind(deoptLabels[d.id]);
@@ -832,8 +836,8 @@ class SsaA64 {
 				subSp((p.numRegs * 8 + 15) & ~15);
 				a.movSp(R_REGS, Asm.SP);
 				if (p.localCount > 0) {
-					movI64(16, Val.UNDEF());
-					for (li in 0...p.localCount) str64(16, R_REGS, li * 8);
+					if (fillLocalsLabel < 0) fillLocalsLabel = a.newLabel();
+					a.bl(fillLocalsLabel); // shared below (x30 is restored by the epilogue)
 				}
 				a.bind(hasR);
 			}
@@ -908,6 +912,14 @@ class SsaA64 {
 			}
 		}
 
+		if (fillLocalsLabel >= 0) {
+			// the locals of a register file made in a deopt stub (R_REGS) undefined
+			a.bind(fillLocalsLabel);
+			movI64(16, Val.UNDEF());
+			for (li in 0...p.localCount) str64(16, R_REGS, li * 8);
+			a.ret();
+		}
+
 		emitLitPool();
 		if (!patchLitRefs(a.finish(0, p.name))) return Ptr.nil();
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
@@ -915,7 +927,9 @@ class SsaA64 {
 			p.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
 			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(fastOff) : Ptr.nil());
+			// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry)
+			p.t2Code = ptr;
+			p.t2Fast = fastEntry ? ptr.add(fastOff) : Ptr.nil();
 			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
 			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
 		}
@@ -3494,10 +3508,10 @@ class SsaA64 {
 					a.bl(fastEntryLabel);
 					checkExc();
 				} else if (cp.argCount <= 4 && !cp.virtualArgs) {
+					// FM_FAST_ENTRY is set whenever FM_ENTRY is (Tier 1 code: JitA64.fastAdapter)
 					ldr64(16, 1, Val.FN_META);
-					var useStd = a.newLabel(), callDone = a.newLabel();
 					ldr64(17, 16, Val.FM_FAST_ENTRY);
-					a.cbz(true, 17, useStd);
+					a.cbz(true, 17, slow);
 					// Register-arg JIT-to-JIT fast call: x0=0 (lazy regs[]), x1=Fn*, x2=this, x3..x6=arg0..arg3!
 					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
 					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
@@ -3508,28 +3522,7 @@ class SsaA64 {
 					}
 					a.movI(true, 0, 0, 0);
 					a.blr(17);
-					a.bind(callDone);
 					checkExc();
-					cold.push(() -> {
-						a.bind(useStd);
-						ldr64(16, 1, Val.FN_META);
-						ldr64(17, 16, Val.FM_ENTRY);
-						a.cbz(true, 17, slow);
-						var fbytes = (cp.numRegs * 8 + 15) & ~15;
-						subSp(fbytes);
-						a.movSp(3, Asm.SP);
-						if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
-						str64(4, 3, cp.thisReg * 8);
-						for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
-						if (copyN < cp.localCount) {
-							movI64(4, Val.UNDEF());
-							for (i in copyN...cp.localCount) str64(4, 3, i * 8);
-						}
-						a.movR(true, 0, 3);
-						a.blr(17);
-						addSp(fbytes);
-						a.bLabel(callDone);
-					});
 				} else {
 					ldr64(16, 1, Val.FN_META);
 					ldr64(17, 16, Val.FM_ENTRY);
@@ -3895,7 +3888,7 @@ class SsaA64 {
 
 			case SsaTerm.RET:
 				getGprIn(b.termA, 0);
-				a.bLabel(epiLabel);
+				if (nextBid >= 0) a.bLabel(epiLabel);
 
 			case SsaTerm.DEOPT:
 				a.bLabel(deoptLabels[b.termDeopt]);
