@@ -560,6 +560,92 @@ class Heap {
 			if (!Ir.globals.isNull()) Ir.bumpShapeEpoch();
 		}
 	}
+
+	// Field types. Each field (named by its owner: the shape whose shapeAdd added it, so all shapes after it
+	// share it) has a type covering every value ever stored in it: FT_NONE (none yet), FT_INT (int32 values),
+	// a shape id > 0 (objects in that shape when stored) or FT_GENERIC (anything; also every field not listed,
+	// e.g. those of shapes made elsewhere). Types only widen, to FT_GENERIC. Every write to a slot of a shaped
+	// object either goes through the runtime (objSetOwn, setPropIC's tracked ways, hMatObj), which widens the
+	// type here, or is a fast path that can only reach FT_GENERIC fields or checks the value against the type:
+	// a store IC way to a field not FT_GENERIC is installed tagged with FT_WAY_BIT (no fast path matches it),
+	// keyed element ICs get no way for such a field, and optimized STORE_SLOTs check the value they store.
+	// Optimized code that relies on a field's type (assumeFieldType) deopts at its shapes epoch check
+	// when the type widens.
+	public static inline var FT_GENERIC = 0;
+	public static inline var FT_INT = -1;
+	public static inline var FT_NONE = -2;
+	public static inline var FT_WAY_BIT = 0x40000000;
+	static var fieldTypes:Array<Int> = [];
+	static var fieldTypesAssumed:Map<Int, Bool> = new Map();
+
+	// The owner of the field at (encoded) slot `slot` of shape `sh`, or 0
+	public static function fieldOwner(sh:Ptr, slot:Int):Int {
+		if (sh.isNull() || slot < 0) return 0;
+		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var idx = slot < Val.OBJ_INLINE_N ? slot : slot - Val.OBJ_INLINE_N + inlN;
+		var cur = sh;
+		while (!cur.isNull() && Mem.getI32(cur, Val.SH_COUNT) > idx + 1) cur = Mem.getPtr(cur, Val.SH_PARENT);
+		if (cur.isNull() || Mem.getI32(cur, Val.SH_COUNT) != idx + 1) return 0;
+		return Mem.getI32(cur, Val.SH_ID);
+	}
+
+	public static inline function fieldType(owner:Int):Int {
+		return owner > 0 && owner < fieldTypes.length ? fieldTypes[owner] : FT_GENERIC;
+	}
+
+	public static function slotTypeOf(sh:Ptr, slot:Int):Int {
+		return fieldType(fieldOwner(sh, slot));
+	}
+
+	// The type of the field a store IC way (shape id `sid`, maybe tagged with FT_WAY_BIT) writes
+	public static function wayFieldType(sid:Int, slot:Int, dstSh:Ptr):Int {
+		return slotTypeOf(dstSh.isNull() ? shapeById(sid & ~FT_WAY_BIT) : dstSh, slot);
+	}
+
+	static function valFieldType(v:I64):Int {
+		if (Val.isInt(v)) return FT_INT;
+		if (Val.isObj(v)) {
+			var s = Mem.getI32(Val.asPtr(v), Val.OBJ_SHAPE_ID);
+			if (s > 0) return s;
+		}
+		return FT_GENERIC;
+	}
+
+	// The value to store in field `owner`: an integral double (not -0) in an int field is stored as the int,
+	// as Val.ofNum and optimized code's checked stores (UNBOX_I32) make it: the same number either way
+	public static inline function fieldValue(owner:Int, v:I64):I64 {
+		return Val.isDbl(v) && fieldType(owner) == FT_INT ? Val.ofNum(Val.asDbl(v)) : v;
+	}
+
+	// A value `v` is stored in field `owner`: widen its type. Returns the new type.
+	public static function fieldStore(owner:Int, v:I64):Int {
+		var st = fieldType(owner);
+		if (st == FT_GENERIC) return st;
+		var vt = valFieldType(v);
+		var nt = st == FT_NONE ? vt : (st == vt ? st : FT_GENERIC);
+		if (nt != st) setFieldType(owner, nt);
+		return nt;
+	}
+
+	public static function setFieldType(owner:Int, nt:Int) {
+		if (owner <= 0 || owner >= fieldTypes.length) return;
+		fieldTypes[owner] = nt;
+		if (fieldTypesAssumed.exists(owner)) {
+			fieldTypesAssumed.remove(owner);
+			if (!Ir.globals.isNull()) Ir.bumpShapeEpoch();
+		}
+	}
+
+	// A value `v` was stored at slot `slot` of object `o` (in its current shape)
+	public static function fieldStoreAt(o:Ptr, slot:Int, v:I64):Int {
+		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0) return FT_GENERIC;
+		return fieldStore(fieldOwner(Mem.getPtr(o, Val.OBJ_SHAPE), slot), v);
+	}
+
+	// Optimized code being compiled relies on field `owner` keeping its type after the current shapes epoch.
+	public static function assumeFieldType(owner:Int) {
+		fieldTypesAssumed.set(owner, true);
+	}
 	public static var nextSymId:Int = 1;
 	public static var protoEpoch:Int = 1;
 	public static var protoEpochPtr:Ptr = Ptr.nil();
@@ -1476,6 +1562,9 @@ class Heap {
 		Mem.setI32(nsh, Val.SH_INLINE_N, inlN);
 		Mem.setI32(nsh, Val.SH_ALLOC_SZ, Val.objAllocSize(inlN));
 		allShapes.push(nsh);
+		var nid = Mem.getI32(nsh, Val.SH_ID);
+		while (fieldTypes.length < nid) fieldTypes.push(FT_GENERIC);
+		fieldTypes.push(FT_NONE); // fieldTypes[nid]: the field nsh adds, no value yet
 		if (tk.isNull()) {
 			Mem.setPtr(sh, Val.SH_TKEY, key);
 			Mem.setPtr(sh, Val.SH_TDST, nsh);
