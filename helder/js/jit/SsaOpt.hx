@@ -310,9 +310,14 @@ class SsaOpt {
 	static function threadTruthyPhis(fn:SsaFunc):Bool {
 		var any = false;
 		for (round in 0...4) {
-			var uses = countUses(fn);
+			var uses:Array<Int> = null; // counted at the first block that could be threaded
 			var changed = false;
-			for (bid in fn.rpo) if (threadTruthyBlock(fn, fn.blocks[bid], uses)) changed = true;
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				if (!mayThreadTruthy(b)) continue;
+				if (uses == null) uses = countUses(fn);
+				if (threadTruthyBlock(fn, b, uses)) changed = true;
+			}
 			if (!changed) break;
 			any = true;
 			recomputeRpo(fn);
@@ -339,6 +344,20 @@ class SsaOpt {
 			}
 		}
 		return u;
+	}
+
+	// threadTruthyBlock's first checks, which change nothing: false where it would return false at once
+	static function mayThreadTruthy(b:SsaBlock):Bool {
+		if (b.id == 0 || b.rpoIdx < 0 || b.term != SsaTerm.BRANCH_BOOL) return false;
+		var t0 = b.termT0, t1 = b.termT1;
+		if (t0 < 0 || t1 < 0 || t0 == t1 || t0 == b.id || t1 == b.id) return false;
+		var phi:SsaInst = null;
+		for (p in b.phis) {
+			if (p.dead) continue;
+			if (phi != null) return false;
+			phi = p;
+		}
+		return phi != null && phi.args != null && phi.args.length == b.preds.length;
 	}
 
 	static function threadTruthyBlock(fn:SsaFunc, b:SsaBlock, uses:Array<Int>):Bool {
@@ -656,13 +675,20 @@ class SsaOpt {
 	// ---- Recompute RPO after CFG mutation (preheader insertion) ----
 	public static function recomputeRpo(fn:SsaFunc) {
 		var nb = fn.blocks.length;
-		var vis = [for (_ in 0...nb) false];
+		// iterative DFS over zero-filled arrays: each block is pushed at most once
+		var vis:Array<Bool> = [];
+		vis.resize(nb);
 		var post:Array<Int> = [];
-		var stackB:Array<Int> = [0];
-		var stackI:Array<Int> = [0];
+		post.resize(nb);
+		var np = 0;
+		var stackB:Array<Int> = [];
+		stackB.resize(nb);
+		var stackI:Array<Int> = [];
+		stackI.resize(nb);
+		var sp = 1; // stackB[0] = 0, stackI[0] = 0
 		vis[0] = true;
-		while (stackB.length > 0) {
-			var top = stackB.length - 1;
+		while (sp > 0) {
+			var top = sp - 1;
 			var u = stackB[top];
 			var si = stackI[top];
 			var succs = fn.blocks[u].succs;
@@ -671,23 +697,24 @@ class SsaOpt {
 				var v = succs[si];
 				if (!vis[v]) {
 					vis[v] = true;
-					stackB.push(v);
-					stackI.push(0);
+					stackB[sp] = v;
+					stackI[sp] = 0;
+					sp++;
 				}
 			} else {
-				stackB.pop();
-				stackI.pop();
-				post.push(u);
+				sp--;
+				post[np++] = u;
 			}
 		}
 		for (b in fn.blocks) { b.rpoIdx = -1; b.isLoopHeader = false; }
-		fn.rpo = [];
-		var i = post.length - 1;
-		while (i >= 0) {
-			var bid = post[i--];
-			fn.blocks[bid].rpoIdx = fn.rpo.length;
-			fn.rpo.push(bid);
+		var rpo:Array<Int> = [];
+		rpo.resize(np);
+		for (k in 0...np) {
+			var bid = post[np - 1 - k];
+			fn.blocks[bid].rpoIdx = k;
+			rpo[k] = bid;
 		}
+		fn.rpo = rpo;
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (s in b.succs) if (fn.blocks[s].rpoIdx >= 0 && fn.blocks[s].rpoIdx <= b.rpoIdx) fn.blocks[s].isLoopHeader = true;
@@ -747,11 +774,14 @@ class SsaOpt {
 
 	static function findLoops(fn:SsaFunc, idom:Array<Int>):Array<SsaLoop> {
 		var hdrBack:Map<Int, Array<Int>> = new Map();
-		var dt = new SsaDomTree(fn, idom);
+		var dt:SsaDomTree = null; // built at the first retreating edge: a back edge is one
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (s in b.succs) {
-				if (fn.blocks[s].rpoIdx >= 0 && dt.dominates(s, bid)) {
+				var sr = fn.blocks[s].rpoIdx;
+				if (sr < 0 || sr > b.rpoIdx) continue;
+				if (dt == null) dt = new SsaDomTree(fn, idom);
+				if (dt.dominates(s, bid)) {
 					var arr = hdrBack.get(s);
 					if (arr == null) { arr = []; hdrBack.set(s, arr); }
 					arr.push(bid);
@@ -2809,7 +2839,20 @@ class GvnTable {
 
 	public function remove(k:Array<Int>) {
 		var i = find(k);
-		if (i >= 0) state[i] = 2;
+		if (i < 0) return;
+		if (state[(i + 1) & mask] != 0) {
+			state[i] = 2;
+			return;
+		}
+		// no probe runs past i, nor past the removed slots just before it: empty them all
+		state[i] = 0;
+		filled--;
+		var j = (i - 1) & mask;
+		while (state[j] == 2) {
+			state[j] = 0;
+			filled--;
+			j = (j - 1) & mask;
+		}
 	}
 
 	function grow() {

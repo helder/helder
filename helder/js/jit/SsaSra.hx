@@ -127,10 +127,10 @@ class SsaSra {
 		// Order survivors OUTER-before-INNER so container STORE_SLOTs vanish before inner candidates run!
 		var survivors:Array<Int> = [];
 		for (aid in cands) if (!escaped.exists(aid)) survivors.push(aid);
-		var idom = SsaOpt.computeDom(fn);
-		var dt = new SsaDomTree(fn, idom);
+		var dt:SsaDomTree = null; // only once something may be replaced
 		var anyReplaced = false;
 		if (survivors.length > 0) {
+			dt = new SsaDomTree(fn, SsaOpt.computeDom(fn));
 			if (storeDeps.length > 0 && survivors.length > 1) {
 				var outerCount:Map<Int, Int> = new Map();
 				for (dep in storeDeps) {
@@ -161,7 +161,8 @@ class SsaSra {
 		return anyReplaced ? 1 : 0;
 	}
 
-	static function tryReplacePhiClusters(fn:SsaFunc, dt:SsaDomTree):Bool {
+	// dt: null until needed
+	static function tryReplacePhiClusters(fn:SsaFunc, dt:Null<SsaDomTree>):Bool {
 		var isAlloc:Map<Int, Bool> = new Map();
 		var allocs:Array<Int> = [];
 		for (bid in fn.rpo) {
@@ -331,6 +332,7 @@ class SsaSra {
 				if (nb != null) for (nx in nb) if (!visited.exists(nx)) { visited.set(nx, true); queue.push(nx); }
 			}
 			if (clAllocs.length == 0 || clPhis.length == 0) continue;
+			if (dt == null) dt = new SsaDomTree(fn, SsaOpt.computeDom(fn));
 			if (replacePhiCluster(fn, dt, clPhis, clAllocs, guardToCand)) anyReplaced = true;
 		}
 		return anyReplaced;
