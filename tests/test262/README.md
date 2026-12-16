@@ -173,3 +173,106 @@ alone, JIT=1 the JIT without its tier 2.
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
 | all | 41562 | 41871 | 99.3% | | |
 <!-- /interp-counts -->
+
+## On the engine that runs
+
+`node tests/test262/run.mjs --engine [part of a path...]` runs the same
+tests as `--interp` on helder.js's engine alone (`Val`/`Rt`/`Vm` and its
+JIT, `Engine.hx`): nothing of the old runtime is installed, so a
+built-in the engine lacks is a failure (helder/js/RUNTIME.md). Each test
+is a process of its own (no realm to restore, a crash ends that test
+alone); module tests fail until the engine has a loader. The gate is
+manifest-engine.json (BLESS=1 writes it); the bar is the interpreter's
+rate above, the old runtime's.
+
+<!-- engine-counts -->
+| area | pass | judged | rate | set aside (wrapping) | out of scope |
+| --- | --- | --- | --- | --- | --- |
+| annexB/built-ins | 34 | 225 | 15.1% | 0 | 16 |
+| annexB/language | 450 | 819 | 54.9% | 0 | 26 |
+| built-ins/AggregateError | 0 | 24 | 0.0% | 0 | 1 |
+| built-ins/Array | 959 | 3058 | 31.4% | 0 | 25 |
+| built-ins/ArrayBuffer | 30 | 182 | 16.5% | 0 | 39 |
+| built-ins/ArrayIteratorPrototype | 16 | 27 | 59.3% | 0 | 0 |
+| built-ins/AsyncFromSyncIteratorPrototype | 0 | 38 | 0.0% | 0 | 0 |
+| built-ins/AsyncFunction | 4 | 17 | 23.5% | 0 | 1 |
+| built-ins/AsyncGeneratorFunction | 3 | 21 | 14.3% | 0 | 2 |
+| built-ins/AsyncGeneratorPrototype | 0 | 48 | 0.0% | 0 | 0 |
+| built-ins/AsyncIteratorPrototype | 0 | 4 | 0.0% | 0 | 9 |
+| built-ins/BigInt | 0 | 76 | 0.0% | 0 | 1 |
+| built-ins/Boolean | 17 | 50 | 34.0% | 0 | 1 |
+| built-ins/DataView | 103 | 509 | 20.2% | 0 | 51 |
+| built-ins/Date | 39 | 599 | 6.5% | 0 | 11 |
+| built-ins/Error | 4 | 88 | 4.5% | 0 | 5 |
+| built-ins/FinalizationRegistry | 0 | 46 | 0.0% | 0 | 1 |
+| built-ins/Function | 92 | 496 | 18.5% | 0 | 13 |
+| built-ins/GeneratorFunction | 3 | 21 | 14.3% | 0 | 2 |
+| built-ins/GeneratorPrototype | 38 | 61 | 62.3% | 0 | 0 |
+| built-ins/Infinity | 3 | 6 | 50.0% | 0 | 0 |
+| built-ins/Iterator | 0 | 408 | 0.0% | 0 | 276 |
+| built-ins/JSON | 54 | 164 | 32.9% | 0 | 2 |
+| built-ins/Map | 51 | 203 | 25.1% | 0 | 1 |
+| built-ins/MapIteratorPrototype | 1 | 11 | 9.1% | 0 | 0 |
+| built-ins/Math | 121 | 327 | 37.0% | 0 | 0 |
+| built-ins/NaN | 3 | 6 | 50.0% | 0 | 0 |
+| built-ins/NativeErrors | 20 | 88 | 22.7% | 0 | 6 |
+| built-ins/Number | 174 | 339 | 51.3% | 0 | 1 |
+| built-ins/Object | 1233 | 3409 | 36.2% | 0 | 2 |
+| built-ins/Promise | 316 | 642 | 49.2% | 0 | 90 |
+| built-ins/Proxy | 95 | 274 | 34.7% | 0 | 37 |
+| built-ins/Reflect | 48 | 153 | 31.4% | 0 | 0 |
+| built-ins/RegExp | 822 | 1867 | 44.0% | 0 | 12 |
+| built-ins/RegExpStringIteratorPrototype | 0 | 17 | 0.0% | 0 | 0 |
+| built-ins/Set | 59 | 382 | 15.4% | 0 | 1 |
+| built-ins/SetIteratorPrototype | 1 | 11 | 9.1% | 0 | 0 |
+| built-ins/String | 567 | 1220 | 46.5% | 0 | 3 |
+| built-ins/StringIteratorPrototype | 3 | 7 | 42.9% | 0 | 0 |
+| built-ins/Symbol | 15 | 77 | 19.5% | 0 | 21 |
+| built-ins/ThrowTypeError | 0 | 13 | 0.0% | 0 | 1 |
+| built-ins/TypedArray | 11 | 1438 | 0.8% | 0 | 15 |
+| built-ins/TypedArrayConstructors | 47 | 658 | 7.1% | 0 | 86 |
+| built-ins/Uint8Array | 0 | 68 | 0.0% | 0 | 2 |
+| built-ins/WeakMap | 22 | 140 | 15.7% | 0 | 1 |
+| built-ins/WeakRef | 0 | 28 | 0.0% | 0 | 1 |
+| built-ins/WeakSet | 18 | 84 | 21.4% | 0 | 1 |
+| built-ins/decodeURI | 0 | 55 | 0.0% | 0 | 0 |
+| built-ins/decodeURIComponent | 0 | 56 | 0.0% | 0 | 0 |
+| built-ins/encodeURI | 0 | 31 | 0.0% | 0 | 0 |
+| built-ins/encodeURIComponent | 0 | 31 | 0.0% | 0 | 0 |
+| built-ins/eval | 2 | 10 | 20.0% | 0 | 0 |
+| built-ins/global | 16 | 29 | 55.2% | 0 | 0 |
+| built-ins/isFinite | 7 | 15 | 46.7% | 0 | 0 |
+| built-ins/isNaN | 7 | 15 | 46.7% | 0 | 0 |
+| built-ins/parseFloat | 49 | 54 | 90.7% | 0 | 0 |
+| built-ins/parseInt | 52 | 55 | 94.5% | 0 | 0 |
+| built-ins/undefined | 4 | 8 | 50.0% | 0 | 0 |
+| language/arguments-object | 60 | 263 | 22.8% | 0 | 0 |
+| language/asi | 101 | 102 | 99.0% | 0 | 0 |
+| language/block-scope | 145 | 145 | 100.0% | 0 | 0 |
+| language/comments | 48 | 52 | 92.3% | 0 | 0 |
+| language/computed-property-names | 39 | 48 | 81.3% | 0 | 0 |
+| language/destructuring | 15 | 19 | 78.9% | 0 | 0 |
+| language/directive-prologue | 40 | 62 | 64.5% | 0 | 0 |
+| language/eval-code | 59 | 346 | 17.1% | 0 | 1 |
+| language/export | 0 | 3 | 0.0% | 0 | 0 |
+| language/expressions | 5382 | 10725 | 50.2% | 0 | 431 |
+| language/function-code | 166 | 217 | 76.5% | 0 | 0 |
+| language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
+| language/global-code | 21 | 42 | 50.0% | 0 | 0 |
+| language/identifier-resolution | 10 | 14 | 71.4% | 0 | 0 |
+| language/identifiers | 264 | 268 | 98.5% | 0 | 0 |
+| language/import | 0 | 21 | 0.0% | 0 | 108 |
+| language/keywords | 25 | 25 | 100.0% | 0 | 0 |
+| language/line-terminators | 34 | 41 | 82.9% | 0 | 0 |
+| language/literals | 487 | 536 | 90.9% | 0 | 0 |
+| language/module-code | 1 | 595 | 0.2% | 0 | 4 |
+| language/punctuators | 10 | 11 | 90.9% | 0 | 0 |
+| language/reserved-words | 26 | 27 | 96.3% | 0 | 0 |
+| language/rest-parameters | 9 | 11 | 81.8% | 0 | 0 |
+| language/source-text | 1 | 1 | 100.0% | 0 | 0 |
+| language/statementList | 80 | 80 | 100.0% | 0 | 0 |
+| language/statements | 3728 | 9176 | 40.6% | 0 | 223 |
+| language/types | 82 | 111 | 73.9% | 0 | 2 |
+| language/white-space | 65 | 67 | 97.0% | 0 | 0 |
+| all | 16566 | 41871 | 39.6% | | |
+<!-- /engine-counts -->

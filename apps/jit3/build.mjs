@@ -27,7 +27,7 @@ function newest(dirs) {
 export const NODE = process.env.NODE_BIN || (fs.existsSync('/opt/node24/bin/node') ? '/opt/node24/bin/node' : 'node')
 export const nodeVersion = () => spawnSync(NODE, ['--version'], {encoding: 'utf8'}).stdout.trim()
 
-export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defines = [], out = null, quiet = false, target = null} = {}) {
+export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defines = [], out = null, quiet = false, target = null, main = 'Main', src = path.join(HERE, 'src')} = {}) {
   const os = target
     ? (target.startsWith('macos') ? 'macos' : target.startsWith('windows') ? 'windows' : 'linux')
     : ({darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux')
@@ -37,7 +37,7 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-jit3-sym' : (target ? `bin/helder-jit3-${target}` : 'bin/helder-jit3'))
   const exe = os == 'windows' ? `${base}.exe` : base
   const hxmc = hxmcSource()
-  const sources = [path.join(HERE, 'src'), path.join(ROOT, 'helder/js')]
+  const sources = [src, path.join(ROOT, 'helder/js')]
   if (!hxmc.includes('node_modules')) sources.push(path.join(hxmc, 'hxmc/src/hxmc'))
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources)) return exe
   fs.mkdirSync(path.dirname(exe), {recursive: true})
@@ -47,10 +47,10 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,
-    '-cp', path.join(HERE, 'src'),
+    '-cp', src,
     '-cp', path.join(hxmc, 'hxmc/src'),
     '-cp', path.join(hxmc, 'haxe/src'),
-    '-main', 'Main',
+    '-main', main,
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
