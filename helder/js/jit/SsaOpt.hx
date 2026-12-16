@@ -1,5 +1,6 @@
 package helder.js.jit;
 
+import helder.js.Gc;
 import helder.js.Ir;
 import helder.js.Val;
 import helder.js.jit.JitA64;
@@ -1654,6 +1655,32 @@ class SsaOpt {
 			}
 			return i == sub.length;
 		}
+		// Guards on stable shapes (Heap.isShapeStable: no object has left them) also hold across calls and
+		// shape-changing stores (stableGuards, by value): a later guard they cover becomes a check of the
+		// shapes epoch (GUARD_GLOB_EPOCH imm2 1), which an object leaving one of those shapes bumps.
+		var stableGuards:Map<Int, Array<{id:Int, sids:Array<Int>}>> = new Map();
+		var undoStableK:Array<Int> = [];
+		function allStable(sids:Array<Int>):Bool {
+			for (sd in sids) if (!Val.Heap.isShapeStable(sd)) return false;
+			return true;
+		}
+		function pushStable(v:Int, id:Int, sids:Array<Int>) {
+			var arr = stableGuards.get(v);
+			if (arr == null) { arr = []; stableGuards.set(v, arr); }
+			arr.push({id: id, sids: sids});
+			undoStableK.push(v);
+		}
+		function restoreStableTo(mark:Int) {
+			while (undoStableK.length > mark) stableGuards.get(undoStableK.pop()).pop();
+		}
+		// the dominating guard on v whose shapes are among `need` (or, with need null, are just [sid])
+		function stableHit(v:Int, need:Array<Int>, sid:Int):{id:Int, sids:Array<Int>} {
+			var domList = stableGuards.get(v);
+			if (domList != null) for (g in domList) {
+				if (need != null ? isSubsetSorted(g.sids, need) : (g.sids.length == 1 && g.sids[0] == sid)) return g;
+			}
+			return null;
+		}
 
 		var KILL_ELEM = 1 << 5;
 		var blkKills = [for (_ in 0...fn.blocks.length) 0];
@@ -1778,6 +1805,7 @@ class SsaOpt {
 			var mapMark = undoPrev.length;
 			var slotMark = undoSlotK.length;
 			var guardMark = undoGuardK.length;
+			var stableMark = undoStableK.length;
 			var locMark = undoLocK.length;
 			if (b.preds.length > 1) {
 				var lks = [for (k in localShape.keys()) if (localShape.get(k) >= 0) k];
@@ -1796,6 +1824,7 @@ class SsaOpt {
 						var recv = resolve(fn.insts[gId].a);
 						putKey(GK_GS, shapeEp, recv, pSid, 0, 0, gId);
 						pushObjGuard(shapeEp + ":" + recv, gId, [pSid]);
+						if (Val.Heap.isShapeStable(pSid)) pushStable(recv, gId, [pSid]);
 					}
 				}
 			}
@@ -1840,7 +1869,9 @@ class SsaOpt {
 							if (g0 >= 0 && g0 == g1 && fn.insts[g0].op == SsaOp.GUARD_OBJ_SHAPES) {
 								var s0 = p0.termCmp, s1 = p1.termCmp;
 								var recv = resolve(fn.insts[g0].a);
-								pushObjGuard(shapeEp + ":" + recv, g0, s0 == s1 ? [s0] : (s0 < s1 ? [s0, s1] : [s1, s0]));
+								var ss = s0 == s1 ? [s0] : (s0 < s1 ? [s0, s1] : [s1, s0]);
+								pushObjGuard(shapeEp + ":" + recv, g0, ss);
+								if (allStable(ss)) pushStable(recv, g0, ss);
 							}
 						}
 					}
@@ -1849,7 +1880,10 @@ class SsaOpt {
 
 			if (globEp != inGlobEp && b.entryDeoptId >= 0) epAnchor.set(globEp, {blk: bid, after: -1, call: null, deopt: b.entryDeoptId});
 
+			var lastSeen = -1;
 			for (ins in b.insts) {
+				var prevSeen = lastSeen;
+				lastSeen = ins.id;
 				if (ins.dead) continue;
 				if (ins.a >= 0) ins.a = resolve(ins.a);
 				if (ins.b >= 0) ins.b = resolve(ins.b);
@@ -1898,6 +1932,67 @@ class SsaOpt {
 					}
 				}
 
+				// A shape guard a dominating guard on a stable shape covers (across calls too): check the shapes epoch
+				// instead. A shape guard on a constant object already in that stable shape: its address, and an epoch check.
+				if ((op == SsaOp.GUARD_OBJ_SHAPE || op == SsaOp.GUARD_OBJ_SHAPES) && ins.deoptId >= 0
+					&& (stableGuards.exists(ins.a) || (op == SsaOp.GUARD_OBJ_SHAPE && fn.insts[ins.a].op == SsaOp.CONST_VAL))) {
+					var single = op == SsaOp.GUARD_OBJ_SHAPE;
+					var covered = single
+						? (localShape.exists(ins.a) || (setKey(kt, GK_GS, shapeEp, ins.a, ins.imm, 0, 0) && vmap.get(kt) != -2))
+						: false;
+					if (!single) {
+						var domList = objGuards.get(shapeEp + ":" + ins.a);
+						if (domList != null) for (g in domList) if (isSubsetSorted(g.sids, ins.sids)) { covered = true; break; }
+					}
+					if (!covered) {
+						var hit = stableHit(ins.a, single ? null : ins.sids, ins.imm);
+						if (hit != null) {
+							for (sd in hit.sids) Val.Heap.assumeShapeStable(sd);
+							subst[ins.id] = hit.id;
+							anySubst = true;
+							ins.op = SsaOp.GUARD_GLOB_EPOCH;
+							ins.rep = SsaRep.VAL;
+							ins.a = -1;
+							ins.sids = null;
+							ins.imm = Ir.shapeEpoch();
+							ins.imm2 = 1;
+							op = SsaOp.GUARD_GLOB_EPOCH;
+						} else if (op == SsaOp.GUARD_OBJ_SHAPE && fn.insts[ins.a].op == SsaOp.CONST_VAL && Val.isObj(fn.insts[ins.a].imm64)
+							&& Mem.getI32(Val.asPtr(fn.insts[ins.a].imm64), Val.OBJ_SHAPE_ID) == ins.imm && Val.Heap.isShapeStable(ins.imm)) {
+							Val.Heap.assumeShapeStable(ins.imm);
+							var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL, bid);
+							fn.insts.push(eg);
+							eg.imm = Ir.shapeEpoch();
+							eg.imm2 = 1;
+							eg.deoptId = ins.deoptId;
+							// the object's address, a constant (the object stays where it is; pinned like the CONST_VAL)
+							var cobj = fn.insts[ins.a].imm64;
+							Gc.jitPinnedVals.push(cobj);
+							ins.op = SsaOp.CONST_VAL;
+							ins.imm64 = Val.asPtr(cobj).toI64();
+							ins.a = -1;
+							ins.imm = 0;
+							ins.deoptId = -1;
+							op = SsaOp.CONST_VAL;
+							var ek = "gS:" + globEp + ":" + eg.imm;
+							setKey(kt, GK_GG, globEp, eg.imm, 1, 0, 0);
+							if (!epGuards.exists(ek) && vmap.get(kt) == -2) {
+								var an = epAnchor.get(globEp);
+								if (an != null && an.deopt == -2 && an.call != null) an.deopt = postCallDeopt(an.call);
+								if (an != null && an.deopt >= 0) {
+									eg.deoptId = an.deopt;
+									fn.deopts[an.deopt].weak = false;
+									epMoves.push({blk: an.blk, after: an.after, g: eg});
+									epGuards.set(ek, true);
+								} else {
+									epMoves.push({blk: bid, after: prevSeen, g: eg});
+									putScoped(kt, eg.id);
+								}
+							}
+						}
+					}
+				}
+
 				// Build GVN key for eligible instructions
 				var hasKey = false;
 				var noResultGuard = false;
@@ -1907,7 +2002,7 @@ class SsaOpt {
 					case SsaOp.CONST_F64:
 						hasKey = setKey(kb, GK_CF, ins.imm64.toInt(), (ins.imm64 >>> 32).toInt(), 0, 0, 0);
 					case SsaOp.CONST_VAL:
-						hasKey = setKey(kb, GK_CV, ins.imm64.toInt(), (ins.imm64 >>> 32).toInt(), 0, 0, 0);
+						hasKey = setKey(kb, GK_CV, ins.imm64.toInt(), (ins.imm64 >>> 32).toInt(), ins.rep == SsaRep.PTR ? 1 : 0, 0, 0);
 					case SsaOp.UNBOX_I32:
 						hasKey = setKey(kb, GK_UI, ins.a, 0, 0, 0, 0);
 					case SsaOp.TO_I32_TRUNC:
@@ -1981,6 +2076,7 @@ class SsaOpt {
 							continue;
 						}
 						pushObjGuard(gk, ins.id, ins.sids);
+						if (allStable(ins.sids)) pushStable(ins.a, ins.id, ins.sids);
 					case SsaOp.GET_PROP_POLY:
 						var gk = shapeEp + ":" + ins.a;
 						var domList = objGuards.get(gk);
@@ -2116,7 +2212,7 @@ class SsaOpt {
 					case SsaOp.GUARD_ARR:
 						hasKey = setKey(kb, GK_GA, arrEp, ins.a, ins.imm, 0, 0);
 					case SsaOp.GUARD_EPOCH | SsaOp.GUARD_GLOB_EPOCH:
-						var ek = (op == SsaOp.GUARD_EPOCH ? "ge:" : "gg:") + globEp + ":" + ins.imm;
+						var ek = (op == SsaOp.GUARD_EPOCH ? "ge:" : (ins.imm2 == 1 ? "gS:" : "gg:")) + globEp + ":" + ins.imm;
 						if (epGuards.exists(ek)) {
 							ins.dead = true;
 							anyDead = true;
@@ -2131,7 +2227,7 @@ class SsaOpt {
 							epGuards.set(ek, true);
 							continue;
 						}
-						hasKey = setKey(kb, op == SsaOp.GUARD_EPOCH ? GK_GE : GK_GG, globEp, ins.imm, 0, 0, 0);
+						hasKey = setKey(kb, op == SsaOp.GUARD_EPOCH ? GK_GE : GK_GG, globEp, ins.imm, op == SsaOp.GUARD_EPOCH ? 0 : ins.imm2, 0, 0);
 						noResultGuard = true;
 					case SsaOp.GUARD_BOUNDS:
 						if (ins.imm == 0) {
@@ -2180,6 +2276,7 @@ class SsaOpt {
 						putScoped(kb, ins.id);
 						if (op == SsaOp.GUARD_OBJ_SHAPE) {
 							pushObjGuard(shapeEp + ":" + ins.a, ins.id, [ins.imm]);
+							if (Val.Heap.isShapeStable(ins.imm)) pushStable(ins.a, ins.id, [ins.imm]);
 						} else if (op == SsaOp.GUARD_ARR && ins.imm >= 0) {
 							putKey(GK_GA, arrEp, ins.a, -1, 0, 0, ins.id);
 						}
@@ -2200,6 +2297,7 @@ class SsaOpt {
 								var objV = resolve(gi.a);
 								putKey(GK_GS, shapeEp, objV, ins.imm2, 0, 0, ins.a);
 								pushObjGuard(shapeEp + ":" + objV, ins.a, [ins.imm2]);
+								if (Val.Heap.isShapeStable(ins.imm2)) pushStable(objV, ins.a, [ins.imm2]);
 							}
 							if (ptrToObj.exists(ins.a)) {
 								var ov = ptrToObj.get(ins.a);
@@ -2277,6 +2375,7 @@ class SsaOpt {
 			restoreTo(mapMark);
 			restoreSlotTo(slotMark);
 			restoreGuardTo(guardMark);
+			restoreStableTo(stableMark);
 			restoreLocalTo(locMark);
 		}
 

@@ -335,6 +335,9 @@ class Ir {
 	public static inline var GLOB_MANY = 2;
 	public static inline var GLOB_ASSUMED = 3;
 	public static inline var GLOB_EPOCH_OFF = -8;
+	// The shapes epoch (I32 at globals[-4]): bumped when an object leaves a shape that optimized code assumed
+	// no object ever leaves (Heap.assumeShapeStable); checked by GUARD_GLOB_EPOCH with imm2 1.
+	public static inline var SHAPE_EPOCH_OFF = -4;
 	public static inline var GLOB_STATE_OFF = -9; // + -id
 
 	public static inline function globalState(id:Int):Int {
@@ -343,6 +346,14 @@ class Ir {
 
 	public static inline function globalEpoch():Int {
 		return Mem.getI32(globals, GLOB_EPOCH_OFF);
+	}
+
+	public static inline function shapeEpoch():Int {
+		return Mem.getI32(globals, SHAPE_EPOCH_OFF);
+	}
+
+	public static inline function bumpShapeEpoch() {
+		Mem.setI32(globals, SHAPE_EPOCH_OFF, Mem.getI32(globals, SHAPE_EPOCH_OFF) + 1);
 	}
 
 	// Optimized code being compiled folds global `id` (in GLOB_ONCE or GLOB_ASSUMED) to its current value.
@@ -360,6 +371,7 @@ class Ir {
 		var block = LibC.malloc(((8 + cap + cap * 8) : I64));
 		var g = block.add(8 + cap);
 		Mem.setI32(g, GLOB_EPOCH_OFF, 1);
+		Mem.setI32(g, SHAPE_EPOCH_OFF, 1);
 		for (i in 0...cap) {
 			Mem.setI8(g, GLOB_STATE_OFF - i, GLOB_UNWRITTEN);
 			Mem.setI64(g, i * 8, Val.HOLE());
@@ -385,6 +397,7 @@ class Ir {
 			var ncap = globalCap * 2;
 			var ng = allocGlobals(ncap);
 			Mem.setI32(ng, GLOB_EPOCH_OFF, Mem.getI32(globals, GLOB_EPOCH_OFF));
+			Mem.setI32(ng, SHAPE_EPOCH_OFF, Mem.getI32(globals, SHAPE_EPOCH_OFF));
 			for (i in 0...globalCap) {
 				Mem.setI8(ng, GLOB_STATE_OFF - i, Mem.getU8(globals, GLOB_STATE_OFF - i));
 				Mem.setI64(ng, i * 8, Mem.getI64(globals, i * 8));

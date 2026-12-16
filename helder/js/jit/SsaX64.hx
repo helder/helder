@@ -1872,7 +1872,7 @@ class SsaX64 {
 
 			case SsaOp.GUARD_GLOB_EPOCH:
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
-				a.aluMI(Asm.CMP, 4, new M(Asm.RCX, Ir.GLOB_EPOCH_OFF), ins.imm);
+				a.aluMI(Asm.CMP, 4, new M(Asm.RCX, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF), ins.imm);
 				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----

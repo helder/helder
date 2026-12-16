@@ -170,6 +170,7 @@ class SsaOp {
 	public static inline var LOAD_CELL            = 129; // a = cell(VAL) -> VAL
 	public static inline var STORE_CELL           = 130; // a = cell(VAL), b = VAL (write barrier)
 	public static inline var GUARD_GLOB_EPOCH     = 132; // imm = Ir.globalEpoch() when compiled, deoptId: deopt if a global this code assumed constant was written
+		// (imm2 1: imm = Ir.shapeEpoch() when compiled: deopt if an object left a shape this code assumed stable)
 	public static inline var CLOSURE_H            = 131; // imm = child protoId, args = cells(VAL) of its local captures in closureVars order -> VAL(fn)
 
 	public static inline function isRematConst(op:Int):Bool {
