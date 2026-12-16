@@ -866,7 +866,10 @@ class JitA64 {
 		return Val.ofFn(Heap.newFn(childPid, p.argCount, p.meta, nup > 0 ? Heap.newUpvals(nup) : Ptr.nil(), Val.NULL()));
 	}
 	@:hxmc.callback static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
-	@:hxmc.callback static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));
+	@:hxmc.callback static function hInOp(k:I64, o:I64):I64 {
+		var r = Rt.inOp(k, o);
+		return Rt.hasExc ? Val.EXC() : Val.ofBool(r);
+	}
 	@:hxmc.callback static function hInstOf(v:I64, c:I64):I64 {
 		var r = Rt.instanceofOp(v, c);
 		return Rt.hasExc ? Val.EXC() : Val.ofBool(r);
@@ -1155,8 +1158,19 @@ class JitA64 {
 		Mem.setI64(args, 8, a1);
 		return Rt.callBuiltin(Rt.B_STR_REPLACE, self, args, 2);
 	}
+	// p's Tier-2 code was invalidated (Deps): calls made while the interpreter finishes a deopted activation
+	// (recursion) go to Tier 1 rather than each deopt again on entering it, until it is recompiled
+	static function unlinkInvalid(p:Proto) {
+		if (p.isTier2 && !p.tier1Entry.isNull() && !Deps.codeValid(p.id)) {
+			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
+			syncFastEntry(p);
+			p.isTier2 = false;
+		}
+	}
+
 	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
+		unlinkInvalid(p);
 		p.deoptCount++;
 		p.ssaOsrEntries = null;
 		p.markDeoptPc(startPc);
@@ -1232,6 +1246,7 @@ class JitA64 {
 	@:hxmc.callback static function hDeoptInline(regs:Ptr, rootFn:Ptr, valsBuf:Ptr, chainId:Int):I64 {
 		var chain = SsaIr.SsaDeoptChain.table[chainId];
 		var rootP = Ir.protos[chain.rootProtoId];
+		unlinkInvalid(rootP);
 		rootP.deoptCount++;
 		rootP.ssaOsrEntries = null;
 		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {
@@ -2970,7 +2985,7 @@ class JitA64 {
 					a.bLabel(done);
 				});
 			case IrOp.IN_OP:
-				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); storeV(ra, 0);
+				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); checkExc(); storeV(ra, 0);
 				setKnownInt(ra, false);
 			case IrOp.INSTANCEOF:
 				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); checkExc(); storeV(ra, 0);

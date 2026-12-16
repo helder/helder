@@ -93,7 +93,7 @@ class SsaLower {
 			case SsaOp.GUARD_ARR_PLAIN: guardArrPlain(g, ins);
 			case SsaOp.GUARD_STR: g.branchTag(NE, g.useReg(ins.a, SsaGen.scratchOp0), 3, g.deoptLabel(ins));
 			case SsaOp.GUARD_EPOCH: guardEpoch(g, ins);
-			case SsaOp.GUARD_GLOB_EPOCH: guardGlobEpoch(g, ins);
+			case SsaOp.GUARD_DEPS: g.branchInvalid(g.deoptLabel(ins));
 			case SsaOp.GUARD_SLOT: guardSlot(g, ins);
 			case SsaOp.GUARD_BOUNDS: guardBounds(g, ins);
 			case SsaOp.GUARD_RANGE: guardRange(g, ins);
@@ -192,6 +192,7 @@ class SsaLower {
 			case SsaOp.CLOSURE_H: closure(g, ins);
 			case SsaOp.CALL_IC: callIc(g, ins);
 			case SsaOp.CALL_NEW_IC: callNewIc(g, ins);
+			case SsaOp.PARAM: param(g, ins);
 			default: return false;
 		}
 		return true;
@@ -389,21 +390,6 @@ class SsaLower {
 		for (i in 0...args.length) switch args[i] {
 			case I32(_) | I64(_) | StackAddr(_): g.setArg(dsts[i], args[i], -1);
 			default:
-		}
-	}
-
-	// The globals epoch (imm2 == 0) or the shapes epoch (1) is still imm; with its mate (the other one,
-	// adjacent), both at once
-	static inline function guardGlobEpoch(g:SsaGen, ins:SsaInst) {
-		var mate = g.epochMates != null ? g.epochMates.get(ins.id) : null;
-		var deopt = g.deoptLabel(ins);
-		var gl = g.globalsReg();
-		if (mate != null) {
-			// the globals epoch at GLOB_EPOCH_OFF, the shapes epoch just above it
-			var ge = ins.imm2 == 1 ? mate.imm : ins.imm, se = ins.imm2 == 1 ? ins.imm : mate.imm;
-			g.branch64Imm(NE, gl, Ir.GLOB_EPOCH_OFF, ((se : I64) << 32) | ((ge : I64) & (((1 : I64) << 32) - 1)), deopt);
-		} else {
-			g.branch32(NE, gl, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF, ins.imm, deopt);
 		}
 	}
 
@@ -1770,7 +1756,7 @@ class SsaLower {
 		if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
 		var d = g.defReg(ins.id);
 		if (!rsh.isNull()) {
-			var size = Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+			var size = Heap.ctorAllocSize(rsh);
 			if (!known) g.branchPtrConst(NE, proto, hint, generic);
 			g.movePtrConst(ctl, Val.asPtr(hint).toI64());
 			g.loadPtr(ctl, ctl, Val.OBJ_OVERFLOW);
@@ -1916,6 +1902,13 @@ class SsaLower {
 	static inline function fastCallable(g:SsaGen, cp:Proto):Bool
 		return cp.argCount <= g.fastArgRegs() && !cp.virtualArgs && cp.funcKind == 0;
 
+	// A plain call of cp can go to its code directly: not a class constructor (the call throws), nor one
+	// that checks it was called by `new`, nor one that reads new.target, which is undefined in a plain
+	// call while a direct call leaves it as the caller's (a constructor's). The runtime (H_CALL,
+	// Vm.callValue) does those; Tier 1 and the megamorphic path below (FM_FLAGS) check the same.
+	static inline function plainCallable(cp:Proto):Bool
+		return !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor;
+
 	// this and cp's arguments (args, then undefined) into the fast entry's registers, in parallel
 	static function setFastArgs(g:SsaGen, cp:Proto, thisArg:CallArg, args:Array<Int>) {
 		var dsts = [], srcs:Array<HelperArg> = [], late:Array<{dst:Int, v:Int}> = []; // v -1: undefined
@@ -1997,14 +1990,16 @@ class SsaLower {
 		var slow = g.newLabel(), done = g.newLabel();
 
 		var targets:Array<Int> = [];
+		inline function direct(pid:Int):Bool
+			return pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8) && plainCallable(Ir.protos[pid]);
 		if (tpid >= 0 && tpid < Ir.protos.length) {
-			if (!Ir.protos[tpid].virtualArgs || nargs <= 8) targets.push(tpid);
+			if (direct(tpid)) targets.push(tpid);
 		} else if (!isFnCall && tpid == -2) {
 			var pn = Mem.getI32(cic, Val.CIC_POLY_N);
 			if (pn >= 2 && pn <= 4) {
 				for (i in 0...pn) {
 					var pid = Mem.getI32(cic, Val.CIC_POLY_PIDS + i * 4);
-					if (pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8)) targets.push(pid);
+					if (direct(pid)) targets.push(pid);
 				}
 			}
 		}
@@ -2238,5 +2233,386 @@ class SsaLower {
 			callNewByHelper(g, ins, cic);
 			g.jump(done);
 		});
+	}
+
+	// The fast entry's live PARAMs when this code can have one, else null. Their values arrive in
+	// fastArgReg(0) (this) and fastArgReg(1 + i) (argument i) and move to their locations in the
+	// prologue, which is only right when nothing ahead of a PARAM in the entry block holds a PARAM's
+	// location (the entry block is never a loop header: SsaBuilder gives such a body an empty one).
+	static function fastEntryParams(g:SsaGen):Array<SsaInst> {
+		var fn = g.fn, p = fn.p;
+		if (p.argCount > g.fastArgRegs() || p.virtualArgs || fn.osrPc >= 0) return null;
+		var b0 = fn.blocks[0];
+		if (b0.preds.length != 0 || b0.phis.length != 0) return null;
+		var params:Array<SsaInst> = [];
+		var paramLocs:Array<Int> = [];
+		for (ins in b0.insts) if (!ins.dead && ins.op == SsaOp.PARAM) {
+			if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return null;
+			params.push(ins);
+			paramLocs.push(fn.loc[ins.id]);
+		}
+		for (bid in fn.rpo) if (bid != 0) for (ins in fn.blocks[bid].insts) if (!ins.dead && ins.op == SsaOp.PARAM) return null;
+		var seen = 0;
+		for (ins in b0.insts) {
+			if (seen == params.length) break;
+			if (ins.dead) continue;
+			if (ins.op == SsaOp.PARAM) { seen++; continue; }
+			switch ins.op {
+				case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.CONST_F64 | SsaOp.NOP:
+				case _: return null;
+			}
+			var l = fn.loc[ins.id];
+			if (ins.op != SsaOp.NOP && l != SsaRegAlloc.LOC_REMAT && (l < 0 || ins.rep != SsaRep.F64) && paramLocs.indexOf(l) >= 0) return null;
+		}
+		return params;
+	}
+
+	// Code that can call JS (and so recurse) checks the native stack on entry
+	static function callsJs(fn:SsaFunc):Bool {
+		for (bid in fn.rpo) for (ins in fn.blocks[bid].insts) {
+			if (ins.dead) continue;
+			switch ins.op {
+				case SsaOp.CALL_IC | SsaOp.CALL_NEW_IC | SsaOp.GET_PROP_IC | SsaOp.SET_PROP_IC | SsaOp.GET_ELEM_IC | SsaOp.SET_ELEM_IC:
+					return true;
+				case _:
+			}
+		}
+		return false;
+	}
+
+	// The entries and the prologue. The standard entry (the register file in argReg(0)) loads the live
+	// parameters into the fast entry's registers and falls into the fast entry (fastEntryLabel); then
+	// the frame, the stack check, and the parameters from their registers to their locations.
+	public static function prologue(g:SsaGen) {
+		var fn = g.fn, p = fn.p;
+		var params = fastEntryParams(g);
+		g.fastEntry = params != null;
+		g.fastEntryLabel = g.newLabel();
+		if (g.fastEntry) {
+			var regs = g.argReg(0);
+			// (this last: on x64 its register is the register file's)
+			for (pi in params) if (pi.imm != p.thisReg) g.loadPtr(g.fastArgReg(1 + pi.imm), regs, pi.imm * 8);
+			for (pi in params) if (pi.imm == p.thisReg) g.loadPtr(g.fastArgReg(0), regs, pi.imm * 8);
+			g.bind(g.fastEntryLabel);
+		}
+		g.enterFrame();
+		if (callsJs(fn)) {
+			var ovf = g.newLabel();
+			g.branchStackBelow(JitA64.H_CONST_REG_LIMIT, ovf);
+			g.outOfLine(() -> {
+				g.bind(ovf);
+				g.callHelper(JitA64.H_STACK_OVF);
+				g.jump(g.excLabel);
+			});
+		}
+		if (g.fastEntry) {
+			var moves:Array<{dst:Int, src:Int}> = [];
+			for (pi in params) {
+				var src = g.fastArgReg(pi.imm == p.thisReg ? 0 : 1 + pi.imm);
+				if (fn.loc[pi.id] != src) moves.push({dst: fn.loc[pi.id], src: src});
+			}
+			parallelMoves(g, moves, false);
+		}
+	}
+
+	// A parameter, from the register file (at the fast entry the prologue moved it)
+	static inline function param(g:SsaGen, ins:SsaInst) {
+		if (g.fastEntry) return;
+		var d = g.defReg(ins.id);
+		g.loadPtr(d, g.frameRegsReg(SsaGen.scratchTmp), ins.imm * 8);
+		g.putGpr(ins.id, d);
+	}
+
+	// The exception exit (out of line: a return in the last block falls into the epilogue), the epilogue
+	public static function epilogue(g:SsaGen) {
+		g.outOfLine(() -> {
+			g.bind(g.excLabel);
+			g.movePtrImm(SsaGen.returnReg, Val.EXC());
+			g.jump(g.epiLabel);
+		});
+		g.bind(g.epiLabel);
+		g.exitFrame();
+	}
+
+	// What block b's end fuses with its last instruction: a GUARD_OBJ_SHAPES of two shapes, one of them
+	// the BRANCH_OBJ_SHAPE's, whose compares the branch makes (fusedGs: not emitted); one of three or
+	// more, which leaves the shape id in scratchVal (shapeInScratch); a bool test only BRANCH_BOOL reads
+	// (fusedBool: compared by the branch, not emitted)
+	public static function fuseTerm(g:SsaGen, b:SsaBlock) {
+		var fn = g.fn;
+		g.fusedGs = -1;
+		g.shapeInScratch = false;
+		g.fusedBool = -1;
+		var last:SsaInst = null;
+		for (ins in b.insts) if (!ins.dead) last = ins;
+		if (last == null || last.id != b.termA) return;
+		if (b.term == SsaTerm.BRANCH_OBJ_SHAPE && last.op == SsaOp.GUARD_OBJ_SHAPES && last.sids != null) {
+			if (last.sids.length == 2 && (last.sids[0] == b.termCmp || last.sids[1] == b.termCmp)) g.fusedGs = last.id;
+			else if (last.sids.length >= 3) g.shapeInScratch = true;
+		}
+		if (b.term == SsaTerm.BRANCH_BOOL
+			&& (last.op == SsaOp.IS_NULLISH || last.op == SsaOp.IS_UNDEF || last.op == SsaOp.IS_NULL || last.op == SsaOp.INSTANCEOF_FAST)
+			&& soleUseIsTerm(g, last.id)) {
+			g.fusedBool = last.id;
+		}
+	}
+
+	// True when v is read by nothing but one block end: no instruction, phi or deopt snapshot
+	static function soleUseIsTerm(g:SsaGen, v:Int):Bool {
+		if (g.boolUses == null) {
+			var fn = g.fn;
+			var n = fn.insts.length;
+			var uses = SsaArr.ints(n, 0);
+			inline function use(x:Int) if (x >= 0 && x < n) uses[x]++;
+			for (ins in fn.insts) {
+				if (ins.dead) continue;
+				use(ins.a); use(ins.b); use(ins.c);
+				if (ins.args != null) for (x in ins.args) use(x);
+			}
+			for (bl in fn.blocks) { use(bl.termA); use(bl.termB); }
+			for (d in fn.deopts) {
+				for (x in d.vals) use(x);
+				use(d.fnValId); use(d.ctorThisValId);
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					use(vo.ntValId);
+					for (fv in vo.fieldVals) use(fv);
+				}
+			}
+			g.boolUses = uses;
+		}
+		return g.boolUses[v] == 1;
+	}
+
+	// True when the code of block bid comes right after that of the block at ri in fn.rpo, maybe past
+	// empty blocks that only jump on
+	static function fallsInto(fn:SsaFunc, ri:Int, bid:Int):Bool {
+		var idx = ri + 1;
+		while (idx < fn.rpo.length) {
+			var nb = fn.rpo[idx];
+			if (nb == bid) return true;
+			var fb = fn.blocks[nb];
+			if (fb.term == SsaTerm.JUMP && fb.phis.length == 0 && fn.blocks[fb.termT0].phis.length == 0) {
+				var anyLive = false;
+				for (fi in fb.insts) if (!fi.dead) { anyLive = true; break; }
+				if (!anyLive && idx + 1 < fn.rpo.length && fb.termT0 == fn.rpo[idx + 1]) {
+					idx++;
+					continue;
+				}
+			}
+			return false;
+		}
+		return false;
+	}
+
+	// Block b's end (after fuseTerm): nextBid is the block emitted next (-1: none), ri b's place in fn.rpo
+	public static function term(g:SsaGen, b:SsaBlock, nextBid:Int, ri:Int) {
+		switch b.term {
+			case SsaTerm.JUMP:
+				edgeMoves(g, b.id, b.termT0);
+				if (!fallsInto(g.fn, ri, b.termT0)) g.jump(g.blkLabels[b.termT0]);
+			case SsaTerm.RET:
+				g.useRegIn(b.termA, SsaGen.returnReg);
+				if (nextBid >= 0) g.jump(g.epiLabel);
+			case SsaTerm.DEOPT:
+				g.jump(g.deoptLabels[b.termDeopt]);
+			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ | SsaTerm.BRANCH_FN_PID | SsaTerm.BRANCH_OBJ_SHAPE:
+				branch(g, b, nextBid);
+			case _:
+		}
+	}
+
+	// A two-way branch to t0 (true) or t1. A target with phis is reached through its edge moves: t1's
+	// after the branch, t0's out of line. When t0 comes next and has none, the branch tests the opposite
+	// (bools, ints, shape ids) to t1 and falls into t0.
+	static function branch(g:SsaGen, b:SsaBlock, nextBid:Int) {
+		var fn = g.fn;
+		var t0 = b.termT0, t1 = b.termT1;
+		var shapePtr = b.term == SsaTerm.BRANCH_OBJ_SHAPE && fn.insts[b.termA].rep == SsaRep.PTR;
+		var inv = t0 == nextBid && fn.blocks[t0].phis.length == 0
+			&& (g.fusedGs >= 0 || b.term == SsaTerm.BRANCH_BOOL || b.term == SsaTerm.BRANCH_I32 || shapePtr);
+		// where the branch goes (t1 when inverted), through its edge moves if it has phis
+		var to = inv ? t1 : t0;
+		var toL = fn.blocks[to].phis.length > 0 ? g.newLabel() : g.blkLabels[to];
+		if (g.fusedGs >= 0) {
+			// the guard's object, and its shape id compared with the branch's and the other one
+			var gs = fn.insts[g.fusedGs];
+			var other = gs.sids[0] == b.termCmp ? gs.sids[1] : gs.sids[0];
+			var d = g.defReg(gs.id);
+			var s = g.useRegFor(gs.a, d);
+			var deopt = g.deoptLabel(gs);
+			g.untagChecked(d, s, 4, deopt);
+			g.putGpr(gs.id, d);
+			var sid = SsaGen.scratchVal;
+			g.load32(sid, d, Val.OBJ_SHAPE_ID);
+			g.branch32RI(EQ, sid, inv ? other : b.termCmp, toL);
+			g.branch32RI(NE, sid, inv ? b.termCmp : other, deopt);
+		} else if (b.term == SsaTerm.BRANCH_BOOL) {
+			boolBranch(g, b.termA, !inv, toL);
+		} else if (b.term == SsaTerm.BRANCH_I32) {
+			var c = intCond(inv ? SsaOpt.invertCmp(b.termCmp) : b.termCmp);
+			var x = g.useReg(b.termA, SsaGen.scratchOp0);
+			var bi = fn.insts[b.termB];
+			if (bi.op == SsaOp.CONST_I32) {
+				g.branch32RI(c, x, bi.imm, toL);
+			} else {
+				g.cmp32(x, g.useReg(b.termB, SsaGen.scratchOp1));
+				g.branchFlags(c, toL);
+			}
+		} else if (shapePtr) {
+			var c:Cond = inv ? NE : EQ;
+			if (g.shapeInScratch) g.branch32RI(c, SsaGen.scratchVal, b.termCmp, toL);
+			else g.branch32(c, g.useReg(b.termA, SsaGen.scratchOp0), Val.OBJ_SHAPE_ID, b.termCmp, toL);
+		} else if (b.term == SsaTerm.BRANCH_FN_PID || b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
+			// a function of proto id termCmp, an object of shape termCmp
+			var isFn = b.term == SsaTerm.BRANCH_FN_PID;
+			var r = g.useReg(b.termA, SsaGen.scratchOp0);
+			var ptr = SsaGen.scratchPtr;
+			var miss = g.newLabel();
+			g.untagChecked(ptr, r, isFn ? 6 : 4, miss);
+			g.branch32(EQ, ptr, isFn ? Val.FN_PROTO_ID : Val.OBJ_SHAPE_ID, b.termCmp, toL);
+			g.bind(miss);
+		} else if (b.term == SsaTerm.BRANCH_F64) {
+			var x = g.useFpr(b.termA, SsaGen.scratchF0), y = g.useFpr(b.termB, SsaGen.scratchF1);
+			g.branchF64(fltCond(b.termCmp), x, y, toL);
+		} else if (g.identityConstOf(b.termA) || g.identityConstOf(b.termB)) {
+			// === against a constant compared by identity: one 64-bit compare
+			var kb = g.identityConstOf(b.termB);
+			var r = g.useReg(kb ? b.termA : b.termB, SsaGen.scratchOp0);
+			g.branchPtrConst(b.termCmp == SsaCmp.EQ ? EQ : NE, r, fn.insts[kb ? b.termB : b.termA].imm64, toL);
+		} else {
+			valEqBranch(g, b, toL);
+		}
+		if (!inv) {
+			edgeMoves(g, b.id, t1);
+			if (t1 != nextBid) g.jump(g.blkLabels[t1]);
+		}
+		if (toL != g.blkLabels[to]) {
+			g.outOfLine(() -> {
+				g.bind(toL);
+				edgeMoves(g, b.id, to);
+				g.jump(g.blkLabels[to]);
+			});
+		}
+	}
+
+	// To l when the bool v is (ifTrue) or is not true. A fused test (fusedBool) is made here: a null
+	// test compares the value, instanceof walks to the targets.
+	static function boolBranch(g:SsaGen, v:Int, ifTrue:Bool, l:Int) {
+		if (v == g.fusedBool) {
+			var ins = g.fn.insts[v];
+			if (ins.op == SsaOp.INSTANCEOF_FAST) {
+				var other = g.newLabel();
+				if (ifTrue) { g.emitInstanceof(ins, l, other); g.jump(l); }
+				else g.emitInstanceof(ins, other, l);
+				g.bind(other);
+				return;
+			}
+			var r = g.useReg(ins.a, SsaGen.scratchOp0);
+			if (ins.op == SsaOp.IS_NULLISH) g.branchNullish(ifTrue, r, l);
+			else g.branchPtrImm(ifTrue ? EQ : NE, r, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL(), l);
+			return;
+		}
+		g.branchTest32R(ifTrue ? NE : EQ, g.useReg(v, SsaGen.scratchOp0), l);
+	}
+
+	// BRANCH_VAL_EQ: termA === termB (termCmp EQ) or !==, to l when it holds, as cmpValEq decides it
+	static function valEqBranch(g:SsaGen, b:SsaBlock, l:Int) {
+		var x = g.useReg(b.termA, SsaGen.scratchOp0), y = g.useReg(b.termB, SsaGen.scratchOp1);
+		var isEq = b.termCmp == SsaCmp.EQ;
+		var slow = g.newLabel(), strs = g.newLabel(), done = g.newLabel();
+		g.branchDouble(true, x, slow);
+		g.branchDouble(true, y, slow);
+		g.cmp64(x, y);
+		if (isEq) {
+			g.branchFlags(EQ, l);
+			g.branchTag(NE, x, 3, done);
+			g.branchTag(EQ, y, 3, strs);
+		} else {
+			g.branchFlags(EQ, done);
+			g.branchTag(NE, x, 3, l);
+			g.branchTag(EQ, y, 3, strs);
+			g.jump(l);
+		}
+		g.bind(done);
+		g.outOfLine(() -> {
+			g.bind(strs);
+			g.emitStrPairEq(x, y, isEq ? l : done, isEq ? done : l, slow);
+			g.bind(slow);
+			g.callHelperSaving(JitA64.H_STRICT_EQ, [Reg(x), Reg(y)]);
+			g.branchTest32R(isEq ? NE : EQ, SsaGen.helperRet, l);
+			g.jump(done);
+		});
+	}
+
+	// The phi moves of the edge from block `from` to `to`: the GPRs' in parallel, the FPRs', then the
+	// constants rematerialized
+	public static function edgeMoves(g:SsaGen, from:Int, to:Int) {
+		var fn = g.fn;
+		var tb = fn.blocks[to];
+		if (tb.phis.length == 0) return;
+		var pi = tb.preds.indexOf(from);
+		if (pi < 0) return;
+		var gMoves:Array<{dst:Int, src:Int}> = [];
+		var fMoves:Array<{dst:Int, src:Int}> = [];
+		var remat:Array<SsaInst> = [];
+		for (phi in tb.phis) {
+			var dl = fn.loc[phi.id], sl = fn.loc[phi.args[pi]];
+			if (dl == sl) continue;
+			if (sl == SsaRegAlloc.LOC_REMAT) remat.push(phi);
+			else if (phi.rep == SsaRep.F64) fMoves.push({dst: fprLoc(g, dl), src: fprLoc(g, sl)});
+			else gMoves.push({dst: dl, src: sl});
+		}
+		parallelMoves(g, gMoves, false);
+		parallelMoves(g, fMoves, true);
+		for (phi in remat) {
+			var dl = fn.loc[phi.id], v = phi.args[pi];
+			if (phi.rep == SsaRep.F64) {
+				if (dl >= 0) g.emitRematFpr(g.fprOfLoc(dl), v);
+				else { g.emitRematFpr(SsaGen.scratchF0, v); g.storeSpillF64(dl, SsaGen.scratchF0); }
+			} else {
+				if (dl >= 0) g.emitRematGpr(dl, v);
+				else { g.emitRematGpr(SsaGen.scratchOp0, v); g.storeSpill(dl, SsaGen.scratchOp0); }
+			}
+		}
+	}
+
+	// An FPR location as parallelMoves takes it: its register, or its spill slot (< 0)
+	static inline function fprLoc(g:SsaGen, l:Int):Int return l >= 0 ? g.fprOfLoc(l) : l;
+
+	// Moves between registers and spill slots (< 0) in parallel: GPRs, or FPRs (f64). A cycle is broken
+	// through scratchVal (scratchF1); slot to slot goes through scratchOp0 (scratchF0).
+	static function parallelMoves(g:SsaGen, moves:Array<{dst:Int, src:Int}>, f64:Bool) {
+		var tmp = f64 ? SsaGen.scratchF1 : SsaGen.scratchVal;
+		while (moves.length > 0) {
+			var ready = -1;
+			for (i in 0...moves.length) {
+				var d = moves[i].dst;
+				var blocked = false;
+				for (j in 0...moves.length) if (i != j && moves[j].src == d) { blocked = true; break; }
+				if (!blocked) { ready = i; break; }
+			}
+			if (ready >= 0) {
+				var m = moves.splice(ready, 1)[0];
+				moveLoc(g, m.dst, m.src, f64);
+			} else {
+				var s = moves[0].src;
+				moveLoc(g, tmp, s, f64);
+				for (m in moves) if (m.src == s) m.src = tmp;
+			}
+		}
+	}
+
+	static function moveLoc(g:SsaGen, d:Int, s:Int, f64:Bool) {
+		if (f64) {
+			if (d >= 0 && s >= 0) g.moveF64(d, s);
+			else if (d >= 0) g.loadSpillF64(d, s);
+			else if (s >= 0) g.storeSpillF64(d, s);
+			else { g.loadSpillF64(SsaGen.scratchF0, s); g.storeSpillF64(d, SsaGen.scratchF0); }
+		} else {
+			if (d >= 0 && s >= 0) g.movePtr(d, s);
+			else if (d >= 0) g.loadSpill(d, s);
+			else if (s >= 0) g.storeSpill(d, s);
+			else { g.loadSpill(SsaGen.scratchOp0, s); g.storeSpill(d, SsaGen.scratchOp0); }
+		}
 	}
 }
