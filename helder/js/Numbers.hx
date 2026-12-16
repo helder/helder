@@ -295,16 +295,18 @@ class Numbers {
 	// and hxmc's has 17 (2^-97: 6.310887241768095e-30, not ...0944e-30)
 	public static function text(x:Float):String {
 		var s = Std.string(x);
-		var significant = 0, i = 0;
-		while (i < s.length && s.charAt(i) != "e") {
-			var c = s.charCodeAt(i++);
+		var significant = 0, i = 0, n = s.length;
+		while (i < n) {
+			var c = StringTools.fastCodeAt(s, i++);
+			if (c == "e".code) break;
 			if (c >= "0".code && c <= "9".code && (significant > 0 || c != "0".code)) significant++;
 		}
 		if (significant < 17 || !Math.isFinite(x)) return s;
-		var a = Math.abs(x), e = Math.floor(Math.log(a) / Math.log(2));
-		while (Math.pow(2, e) > a) e--;
-		while (Math.pow(2, e + 1) <= a) e++;
-		if (Math.pow(2, e) != a) return s;
+		// a power of two: no fraction bits (a normal), or one (a subnormal)
+		var bits = FPHelper.doubleToI64(x);
+		var hi = bits.high & 0xFFFFF, lo = bits.low;
+		if (((bits.high >>> 20) & 0x7FF) != 0 ? (hi | lo) != 0 : (hi != 0 ? (lo != 0 || (hi & (hi - 1)) != 0) : (lo & (lo - 1)) != 0)) return s;
+		var a = Math.abs(x);
 		var d = digitsOf(x < 0 ? s.substr(1) : s);
 		if (d.digits.length != 17) return s;
 		var below = d.digits.substr(0, 16), above = increment(below);
