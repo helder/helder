@@ -2586,17 +2586,23 @@ class Rt {
 	// Number::remainder (a % b). fmod's result is exact, so for integral operands below 2^53 it is the
 	// integer remainder (truncating, the sign of the dividend), which a 64-bit divide gives without
 	// fmod's bit-by-bit loop; a zero remainder takes the dividend's sign (0 * a, as fmod gives).
-	public static function numMod(a:Float, b:Float):Float {
-		var d = b < 0 ? -b : b;
-		if (a > -9007199254740992.0 && a < 9007199254740992.0 && d >= 1.0 && d < 9007199254740992.0) {
-			var x:I64 = cast a, y:I64 = cast d;
-			var fx:Float = cast x, fy:Float = cast y;
-			if (fx == a && fy == d) {
-				var r:Float = cast (x % y);
-				return r == 0 ? 0 * a : r;
+	public static inline function numMod(a:Float, b:Float):Float {
+		var r = 0.0, exact = false;
+		if (a > -9007199254740992.0 && a < 9007199254740992.0) {
+			var x:I64 = cast a;
+			var fx:Float = cast x;
+			var d = b < 0 ? -b : b;
+			if (fx == a && d >= 1.0 && d < 9007199254740992.0) {
+				var y:I64 = cast d;
+				var fy:Float = cast y;
+				if (fy == d) {
+					var q:Float = cast (x % y);
+					r = q == 0 ? 0 * a : q;
+					exact = true;
+				}
 			}
 		}
-		return a % b;
+		return exact ? r : a % b;
 	}
 
 	public static inline function strictEq(a:I64, b:I64):Bool {
