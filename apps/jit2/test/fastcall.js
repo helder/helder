@@ -109,3 +109,11 @@ g = function (a) { return a; };
 console.log(viaG(5000));
 g = function () { return arguments.length; };
 console.log(viaG(5000));
+
+// entered from the interpreter (standard entry) and deopting there; four arguments and `this`
+var acc = { base: 1, f: function (a, b, c, d) { var l1, l2 = a; if (d > 2.5) l1 = d; return this.base + a + b + c + d + (l1 === undefined ? 0 : 1) + l2; } };
+var top = 0;
+for (var t = 0; t < 4000; t++) top += acc.f(t, 1, 2, t < 3000 ? 3 : 3.5);
+console.log(top);
+function four(o, n) { var s = 0; for (var i = 0; i < n; i++) s += o.f(i, i, i, i % 7 === 0 ? 0.5 : i); return s; }
+console.log(four(acc, 3000), four({ base: 2, f: acc.f }, 3000));
