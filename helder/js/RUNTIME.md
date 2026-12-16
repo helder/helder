@@ -382,13 +382,11 @@ programs, `validate.mjs`), independently, on `jit3`.
   dense-array fast paths; %TypedArray%'s with their own ids
   (ValidateTypedArray, TypedArraySpeciesCreate). `Rt.hasProperty`, which
   the `in` operator now uses (through prototypes that are arrays,
-  functions or proxies; a host object's own items). `@@species` getters;
+  functions or proxies; a host object's own items; a primitive a TypeError, now that both JIT tiers check after IN_OP). `@@species` getters;
   `constructor` on the eleven built-in prototypes that had none;
   `new Array` and subclasses honour newTarget. A built-in whose
   properties became a dictionary (an accessor) has them marked as a
-  prototype's, so that reads are cached by value per epoch. Gaps: `in`
-  on a primitive is still false (its TypeError waits for the JIT to check
-  exceptions after IN_OP); an array index defined with attributes other
+  prototype's, so that reads are cached by value per epoch. Gaps: an array index defined with attributes other
   than the defaults stays in the side properties (dictionary elements
   are to come); `Array.from`/`of` ignore `this` (74.3%).
 - Dec 16: async generators (a queue of requests; `next`/`return`/`throw`

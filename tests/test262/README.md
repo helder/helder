@@ -255,7 +255,7 @@ rate above, the old runtime's.
 | language/directive-prologue | 51 | 62 | 82.3% | 0 | 0 |
 | language/eval-code | 121 | 346 | 35.0% | 0 | 1 |
 | language/export | 0 | 3 | 0.0% | 0 | 0 |
-| language/expressions | 9347 | 10725 | 87.2% | 0 | 431 |
+| language/expressions | 9348 | 10725 | 87.2% | 0 | 431 |
 | language/function-code | 211 | 217 | 97.2% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
 | language/global-code | 35 | 42 | 83.3% | 0 | 0 |
@@ -274,5 +274,5 @@ rate above, the old runtime's.
 | language/statements | 8516 | 9176 | 92.8% | 0 | 223 |
 | language/types | 100 | 111 | 90.1% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 31115 | 41871 | 74.3% | | |
+| all | 31116 | 41871 | 74.3% | | |
 <!-- /engine-counts -->

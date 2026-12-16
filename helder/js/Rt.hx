@@ -3720,10 +3720,15 @@ class Rt {
 		return false;
 	}
 
-	// the in operator, on an object (a primitive is false for now: its TypeError waits for the JIT to check
-	// exceptions after IN_OP)
+	// the in operator (ECMA-262 13.10.1): HasProperty on an object; a primitive is a TypeError
 	public static function inOp(key:I64, obj:I64):Bool {
-		if (!Val.isObj(obj) && !Val.isArr(obj) && !Val.isFn(obj)) return false;
+		if (!Val.isObj(obj) && !Val.isArr(obj) && !Val.isFn(obj)) {
+			// (before ToPropertyKey: nothing of the key's is run for the message)
+			inline function show(v:I64):String
+				return Val.isStr(v) ? Heap.toHx(Val.asPtr(v)) : Val.isNum(v) || Val.isBool(v) || v == Val.UNDEF() || v == Val.NULL() ? Heap.toHx(toStrPtr(v)) : "a value";
+			throwError("TypeError", "Cannot use 'in' operator to search for '" + show(key) + "' in " + show(obj));
+			return false;
+		}
 		return hasProperty(obj, key);
 	}
 
