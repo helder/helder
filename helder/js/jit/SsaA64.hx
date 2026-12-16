@@ -71,8 +71,8 @@ class SsaA64 {
 	// The GUARD_CTOR_PROTO emitted last in this block, while only guards and constants have followed it
 	// (nothing that could change a function's prototype): null otherwise
 	var ctorProtoGuard:SsaInst = null;
-	var knownCtorProto:I64 = 0; // (see SsaX64)
-	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
+	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
+	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with
 	var fastEntry:Bool = false;
 	var fastEntryLabel:Int = -1;
 	var usedCallerFprs:Array<Int>;

@@ -155,8 +155,8 @@ class SsaX64 {
 	// The GUARD_CTOR_PROTO emitted last in this block, while only guards and constants have followed it
 	// (nothing that could change a function's prototype): null otherwise
 	var ctorProtoGuard:SsaInst = null;
-	var knownCtorProto:I64 = 0;
-	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
+	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
+	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with
 
 	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
