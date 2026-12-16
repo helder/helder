@@ -87,7 +87,8 @@ class SsaInline {
 				var i = 0;
 				while (i < b.insts.length) {
 					var ins = b.insts[i];
-					if (ins.dead || ins.inlineDepth >= MAX_INLINE_DEPTH || ins.callPreDeopt < 0 || ins.callPostDeopt < 0) {
+					// (not a call inside a try: an exception the callee throws must reach its handler)
+					if (ins.dead || ins.inlineDepth >= MAX_INLINE_DEPTH || ins.callPreDeopt < 0 || ins.callPostDeopt < 0 || b.inTry) {
 						i++;
 						continue;
 					}
@@ -614,6 +615,7 @@ class SsaInline {
 						if (ui.deoptId >= 0) liveDeopts.push(ui.deoptId);
 						if (ui.callPreDeopt >= 0) liveDeopts.push(ui.callPreDeopt);
 						if (ui.callPostDeopt >= 0) liveDeopts.push(ui.callPostDeopt);
+						if (SsaOp.excDeoptOf(ui) >= 0) liveDeopts.push(ui.excDeopt);
 					}
 					if (otherUse || ub.termA == calleeVal || ub.termB == calleeVal) { otherUse = true; break; }
 					if (ub.termDeopt >= 0) liveDeopts.push(ub.termDeopt);

@@ -74,6 +74,7 @@ class JitX64 {
 	inline function slotTmp2():Int return slotBase - 32;
 	inline function slotTmp3():Int return slotBase - 40;
 	inline function slotTmp4():Int return slotBase - 48;
+	inline function slotOsrCnt():Int return slotBase - 56; // loop-header passes left before trying Tier 2 (osrT2)
 
 	static inline var isWin:Bool = false;
 
@@ -174,7 +175,7 @@ class JitX64 {
 		var existing = Mem.getPtr(p.meta, Val.FM_ENTRY);
 		if (!existing.isNull()) return existing;
 		if (Mem.getI32(p.meta, Val.FM_JIT_STATE) != 0) return Ptr.nil();
-		if (p.virtualArgs && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
+		if ((p.virtualArgs || p.hasCatch) && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 			p.icChecksum = JitA64.computeIcChecksum(p);
 			var t0 = haxe.Timer.stamp();
@@ -186,7 +187,7 @@ class JitX64 {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
 				JitA64.syncFastEntry(p);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
-				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs)\n');
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs or try)\n');
 				return entry;
 			}
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
@@ -215,6 +216,7 @@ class JitX64 {
 	}
 
 	public static function compileOsr(p:Proto, loopPc:Int):Ptr {
+		if (p.hasCatch) return JitA64.osrCatchFn(p, loopPc);
 		if (!JitA64.isEligible(p)) return Ptr.nil();
 		var existing = p.osrEntries.get(loopPc);
 		if (existing != null && !existing.isNull()) return existing;
@@ -258,7 +260,7 @@ class JitX64 {
 	}
 
 	public static function maybeRecompileOne(p:Proto, force:Bool = false) {
-		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || (!p.virtualArgs && !JitA64.isEligible(p))) return;
+		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || (!p.virtualArgs && !p.hasCatch && !JitA64.isEligible(p))) return;
 		var cs = JitA64.computeIcChecksum(p);
 		var trySsa = SsaBuilder.enabled && p.deoptCount < 10 && SsaBuilder.canCompile(p);
 		if (!force && cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
@@ -273,7 +275,7 @@ class JitX64 {
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64)\n');
 			}
 		}
-		if (entry.isNull() && !p.virtualArgs) {
+		if (entry.isNull() && !p.virtualArgs && !p.hasCatch) {
 			var j = new JitX64(p, -1);
 			entry = j.compile();
 			if (!entry.isNull()) {
@@ -483,6 +485,29 @@ class JitX64 {
 		a.aluRR(Asm.OR, 8, r, R_TINT);
 	}
 
+	// At a loop header: count a pass, and after OSR_T2_ITERS in this call ask hOsrT2 to run the rest of
+	// the call in Tier 2 (every register is in regs here but the pinned one). Its result is the call's.
+	function emitOsrT2Check(pc:Int) {
+		var cold = a.newLabel(), back = a.newLabel();
+		a.aluMI(Asm.SUB, 4, mem(Asm.RBP, slotOsrCnt()), 1);
+		a.jcc(CC.S, cold);
+		a.bind(back);
+		addCold(() -> {
+			a.bind(cold);
+			flushPin();
+			a.movRR(8, argReg(0), R_REGS);
+			a.load(8, argReg(1), mem(Asm.RBP, slotFn()));
+			a.movRI(4, argReg(2), p.id);
+			a.movRI(4, argReg(3), pc);
+			callHelper(JitA64.H_OSR_T2);
+			movI64(Asm.R11, JitA64.OSR_NONE());
+			a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
+			a.jcc(CC.NE, epiLabel);
+			a.storeI(4, mem(Asm.RBP, slotOsrCnt()), 0x7FFFFFFF);
+			a.jmp(back);
+		});
+	}
+
 	function argReg(idx:Int):Int {
 		return if (win) {
 			switch idx { case 0: Asm.RCX; case 1: Asm.RDX; case 2: Asm.R8; case _: Asm.R9; };
@@ -660,7 +685,7 @@ class JitX64 {
 		// SysV: ret(8) + rbp(8) + 5 pushes(40) = 56 -> sub rsp, 72 gives 128 (16-aligned)
 		// Win64: ret(8) + rbp(8) + 7 pushes(56) = 72 -> sub rsp, 104 gives 176 (16-aligned)
 		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
-		var subBytes = (win ? 104 : 72) + localRegsBytes;
+		var subBytes = (win ? 120 : 88) + localRegsBytes;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 		movI64(R_TINT, Val.TAG_INT());
 
@@ -739,6 +764,11 @@ class JitX64 {
 		movI64(R_TMIN, Val.TAG_MIN());
 		reloadPin();
 
+		// Loops that run long in this call move to Tier 2 at their header (hOsrT2), when regs is the
+		// frame's own register array (not a copy made for an inlined callee).
+		var osrT2 = origP == p && localRegsBytes == 0 && SsaBuilder.enabled && !p.virtualArgs;
+		if (osrT2) a.storeI(4, mem(Asm.RBP, slotOsrCnt()), JitA64.OSR_T2_ITERS);
+
 		resetKnownF64(p.numRegs);
 		clearFprShadow();
 		if (osrPc >= 0) a.jmp(pcLabels[osrPc]);
@@ -747,6 +777,7 @@ class JitX64 {
 		for (pc in 0...n) {
 			if (isIrTgt[pc]) clearBbState();
 			a.bind(pcLabels[pc]);
+			if (osrT2 && pc < p.loopHeaders.length && p.loopHeaders[pc]) emitOsrT2Check(pc);
 			var w0 = Mem.getI32(p.ins, pc * 8);
 			var op = w0 & 0xFF;
 			var ra = (w0 >>> 8) & 0xFFF;
