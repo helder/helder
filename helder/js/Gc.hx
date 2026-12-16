@@ -1297,6 +1297,25 @@ class Gc {
 		return sweepRangeMajorImpl(cur, end, true);
 	}
 
+	// Whether a minor sweep of `slab` must look at each dead object for storage to free (sweepRangeMinorExt).
+	// Only young objects die in a minor collection, and the young objects that own storage are listed
+	// (slab.youngExtObjs, unless more than it holds: youngExtOverflow): the dead ones are finalized here,
+	// so that the walk is the plain one, unless the list overflowed. Old objects with storage (slab.hasExt)
+	// do not matter to it.
+	static function minorSweepsExt(slab:GcSlab):Bool {
+		if (!slab.hasExt) return false;
+		if (slab.youngExtOverflow) return true;
+		for (hdr in slab.youngExtObjs) {
+			var kind = Mem.getU8(hdr, 4);
+			if (kind != Val.GC_FREE && Mem.getU8(hdr, 5) == 0) {
+				finalizeDeadObject(hdr, kind);
+				Mem.setI8(hdr, 4, Val.GC_FREE);
+			}
+		}
+		slab.youngExtObjs.resize(0);
+		return false;
+	}
+
 	static function sweep(minor:Bool) {
 		if (minor) {
 			// Keep free spans that do NOT overlap the swept [dirtyLo, dirtyHi) range of dirty slabs!
@@ -1363,7 +1382,7 @@ class Gc {
 
 			// Exact dirtySpans minor sweep for surviving hasOld slabs (avoids scanning untouched old objects!)
 			if (minor && slab.hasOld) {
-				var oldHasExt = slab.hasExt;
+				var oldHasExt = minorSweepsExt(slab);
 				for (sp in slab.dirtySpans) {
 					var end = sp.isTail ? slab.used : sp.limit;
 					sweepSpanStarts.resize(0);
@@ -1471,7 +1490,7 @@ class Gc {
 				if (swLive > (0 : I64)) slabLive++;
 				slabHadDead = swReclaimed > (0 : I64);
 			} else {
-				runStart = oldHasExt ? sweepRangeMinorExt(cur, end, bm, baseI, bmValid) : sweepRangeMinor(cur, end, bm, baseI, bmValid);
+				runStart = minorSweepsExt(slab) ? sweepRangeMinorExt(cur, end, bm, baseI, bmValid) : sweepRangeMinor(cur, end, bm, baseI, bmValid);
 				promoted += swPromoted;
 				reclaimed += swReclaimed;
 				if (swLive > (0 : I64)) slabLive++;
