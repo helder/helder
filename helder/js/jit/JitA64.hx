@@ -191,7 +191,13 @@ class JitA64 {
 	public static inline var H_ITER_CLOSE          = 87;
 	public static inline var H_TIER_UP             = 88; // (pid) from a Tier-1 prologue every 1024 calls
 	public static inline var H_NEW_CLOSURE         = 89; // (childPid) -> Fn with an empty upvals array, for Tier 2 to fill
-	public static inline var H_TOTAL               = 90;
+	public static inline var H_OSR_T2              = 90; // (regs, fn, pid, loopPc) from a Tier-1 loop header: see hOsrT2
+	public static inline var H_TOTAL               = 91;
+
+	// Tier 1 enters Tier 2 at a loop header once the loop has run this many times in one call
+	public static inline var OSR_T2_ITERS = 2000;
+	// hOsrT2's result when it ran nothing (not a value JS code produces)
+	public static inline function OSR_NONE():I64 return Val.TAG_SPEC() | (0x4F5352 : I64);
 
 	public static var helpersTable:Ptr = Ptr.nil();
 	public static var compileCount:Int = 0;
@@ -305,6 +311,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_DEF_METH_COMP * 8, Callback.addr(hDefMethComp));
 		Mem.setPtr(helpersTable, H_ITER_CLOSE * 8, Callback.addr(hIterClose));
 		Mem.setPtr(helpersTable, H_NEW_CLOSURE * 8, Callback.addr(hNewClosure));
+		Mem.setPtr(helpersTable, H_OSR_T2 * 8, Callback.addr(hOsrT2));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -846,6 +853,43 @@ class JitA64 {
 		recompileOneFn(p, true);
 		return Val.UNDEF();
 	}
+	// A Tier-1 loop at loopPc has run OSR_T2_ITERS times in this call: compile (or reuse) a Tier-2 body
+	// entered at that loop header and run the rest of the call in it, reading every live register from
+	// regs (Tier 1 stored them there). Returns the call's result, or OSR_NONE when Tier 2 cannot run it.
+	@:hxmc.callback @:hxmc.fast static function hOsrT2(regs:Ptr, fn:Ptr, pid:Int, loopPc:Int):I64 {
+		if (pid < 0 || pid >= Ir.protos.length) return OSR_NONE();
+		var e = ssaOsrBody(Ir.protos[pid], loopPc);
+		if (e.isNull()) return OSR_NONE();
+		return Vm.enterJit(e, regs, fn, Ir.globals, helpersTable);
+	}
+
+	// The Tier-2 body of p entered at the loop header at loopPc (compiled on first use), or nil
+	static function ssaOsrBody(p:Proto, loopPc:Int):Ptr {
+		if (!SsaBuilder.enabled || p.deoptCount >= 10 || p.ssaOsrFails >= 2 || p.virtualArgs) return Ptr.nil();
+		var e = p.ssaOsrEntries != null ? p.ssaOsrEntries.get(loopPc) : null;
+		if (e == null) {
+			var t0 = haxe.Timer.stamp();
+			var np = Ptr.nil();
+			#if !helder_jit_arm64
+			if (JitMem.isX64()) np = SsaX64.compileOsr(p, loopPc);
+			#end
+			#if !helder_jit_x64
+			if (JitMem.isArm64()) np = SsaA64.compileOsr(p, loopPc);
+			#end
+			compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
+			if (np.isNull()) {
+				p.ssaOsrFails++;
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-osr-fail] ${p.name}#${p.id} pc=${loopPc}\n');
+				return Ptr.nil();
+			}
+			compileCount++;
+			if (p.ssaOsrEntries == null) p.ssaOsrEntries = new Map();
+			p.ssaOsrEntries.set(loopPc, np);
+			e = np;
+			if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-osr] ${p.name}#${p.id} pc=${loopPc}\n');
+		}
+		return e;
+	}
 	@:hxmc.callback @:hxmc.fast static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
 	@:hxmc.callback @:hxmc.fast static function hCheckCtor():I64 {
 		if (Vm.getNewTarget() == Val.UNDEF()) return Rt.throwError("TypeError", "Class constructor cannot be invoked without 'new'");
@@ -873,6 +917,7 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
 		p.deoptCount++;
+		p.ssaOsrEntries = null;
 		p.markDeoptPc(startPc);
 		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {
 			var dop = startPc >= 0 && startPc < p.insLen ? (Mem.getI32(p.ins, startPc * 8) & 0xFF) : -1;
@@ -902,6 +947,7 @@ class JitA64 {
 			#end
 			if (!np.isNull()) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, np);
+				p.isTier2 = true;
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${p.name}#${p.id}\n');
 			} else if (!p.tier1Entry.isNull()) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
@@ -939,6 +985,7 @@ class JitA64 {
 		var chain = SsaIr.SsaDeoptChain.table[chainId];
 		var rootP = Ir.protos[chain.rootProtoId];
 		rootP.deoptCount++;
+		rootP.ssaOsrEntries = null;
 		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {
 			var l0 = chain.frames.length > 0 ? Ir.protos[chain.frames[0].protoId] : null;
 			var linfo = l0 != null ? ' leaf=${l0.name}#${l0.id}@${chain.frames[0].pc}' : '';
@@ -989,6 +1036,7 @@ class JitA64 {
 			#end
 			if (!np.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, np);
+				rootP.isTier2 = true;
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${rootP.name}#${rootP.id}\n');
 			} else if (!rootP.tier1Entry.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, rootP.tier1Entry);
@@ -1209,6 +1257,36 @@ class JitA64 {
 			var v = coldFprSnap[k];
 			if (v >= 0) loadF64NoShadow(2 + k, v);
 		}
+	}
+
+	var osrSlot:Int = 0;
+	var osrT2:Bool = false;
+
+	// At a loop header: count a pass, and after OSR_T2_ITERS in this call ask hOsrT2 to run the rest of
+	// the call in Tier 2 (every register is in regs here but the pinned ones). Its result is the call's.
+	function emitOsrT2Check(pc:Int) {
+		var cold = a.newLabel(), back = a.newLabel();
+		a.ldst(true, 4, false, false, 16, 29, osrSlot);
+		a.addSubI(2, false, 16, 16, 1);
+		a.ldst(false, 4, false, false, 16, 29, osrSlot);
+		a.tbz(16, 31, cold, true);
+		a.bind(back);
+		addCold(() -> {
+			a.bind(cold);
+			flushPins();
+			a.movR(true, 0, R_REGS);
+			a.ldst(true, 8, false, true, 1, 29, osrSlot + 8);
+			a.movI(false, 2, p.id, 0);
+			a.movI(false, 3, pc, 0);
+			callHelper(H_OSR_T2);
+			var none = OSR_NONE();
+			movI64(16, none);
+			a.cmpR(true, 0, 16);
+			a.bcond(Asm.NE, epiLabel);
+			a.movI(false, 16, 0x7FFFFFFF, 0);
+			a.ldst(false, 4, false, false, 16, 29, osrSlot);
+			a.bLabel(back);
+		});
 	}
 
 	function addCold(fn:Void -> Void) {
@@ -2031,7 +2109,9 @@ class JitA64 {
 
 		// ---- Prologue (save fp, lr, x19, x20, x23..x28 = 80B, + exact fprPinCount FPRs aligned to 16B; x21/x22 pinned by outer trampoline!) ----
 		var fprBytes = ((fprPinCount * 8) + 15) & ~15;
-		var frameSz = 80 + fprBytes;
+		// (then 16B: the loop-header pass counter for osrT2 at [x29 + osrSlot], fn at [x29 + osrSlot + 8])
+		osrSlot = 80 + fprBytes;
+		var frameSz = 80 + fprBytes + 16;
 		var localRegsBytes = (osrPc < 0 && p.numRegs > origP.numRegs) ? ((p.numRegs * 8 + 15) & ~15) : 0;
 		a.pair(false, 29, 30, Asm.SP, -frameSz, 1); // stp x29, x30, [sp, #-frameSz]!
 		a.movSp(29, Asm.SP);
@@ -2061,6 +2141,14 @@ class JitA64 {
 			a.movR(true, R_REGS, 0);
 		}
 		if (usesFn) a.movR(true, R_FN, 1);
+		// Loops that run long in this call move to Tier 2 at their header (hOsrT2), when regs is the
+		// frame's own register array (not a copy made for an inlined callee).
+		osrT2 = origP == p && localRegsBytes == 0 && SsaBuilder.enabled && !p.virtualArgs;
+		if (osrT2) {
+			a.movI(false, 16, JitA64.OSR_T2_ITERS, 0);
+			a.ldst(false, 4, false, false, 16, 29, osrSlot);
+			a.ldst(false, 8, false, true, 1, 29, osrSlot + 8);
+		}
 		if (osrPc < 0) {
 			var ovfL = a.newLabel();
 			a.movSp(16, Asm.SP);
@@ -2118,6 +2206,7 @@ class JitA64 {
 				clearBbState(pc);
 			}
 			a.bind(pcLabels[pc]);
+			if (osrT2 && pc < p.loopHeaders.length && p.loopHeaders[pc]) emitOsrT2Check(pc);
 			var w0 = Mem.getI32(ins, pc * 8);
 			var c  = Mem.getI32(ins, pc * 8 + 4);
 			var op = w0 & 0xFF;

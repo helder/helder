@@ -250,6 +250,10 @@ class Proto {
 	public var globalDecls:Array<Array<GlobalInitEntry>> = [];
 	public var loopHeaders:Array<Bool> = [];
 	public var osrEntries:Map<Int, Ptr> = new Map(); // loopPc -> native OSR entry Ptr
+	// Tier-2 on-stack-replacement bodies by loop-header pc (Tier-1 code enters one from a loop that ran
+	// long in one call), dropped when the function deopts; and failed compiles of one (stop at 2)
+	public var ssaOsrEntries:Map<Int, Ptr> = null;
+	public var ssaOsrFails:Int = 0;
 	public var jitCodeBytes:Int = 0;
 	public var recompileCount:Int = 0;
 	public var tierUpTries:Int = 0;

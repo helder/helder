@@ -37,10 +37,15 @@ class SsaA64 {
 	var excLabel:Int;
 	var cold:Array<Void -> Void>;
 
-	public static function compile(p:Proto):Ptr {
+	public static function compile(p:Proto):Ptr return compileAt(p, -1);
+
+	// A body entered only at the loop header at loopPc (on-stack replacement): see SsaFunc.osrPc
+	public static function compileOsr(p:Proto, loopPc:Int):Ptr return compileAt(p, loopPc);
+
+	static function compileAt(p:Proto, osrPc:Int):Ptr {
 		if (!JitMem.isAvailable() || !JitMem.isArm64()) return Ptr.nil();
 		if (!SsaBuilder.canCompile(p)) return Ptr.nil();
-		var ssa = SsaBuilder.build(p);
+		var ssa = SsaBuilder.build(p, osrPc);
 		if (ssa == null) return Ptr.nil();
 		var canUseGlobReg = true;
 		for (bid in ssa.rpo) {
@@ -915,7 +920,7 @@ class SsaA64 {
 			p.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
 			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(fastOff) : Ptr.nil());
+			if (fn.osrPc < 0) Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(fastOff) : Ptr.nil());
 			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
 			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
 		}

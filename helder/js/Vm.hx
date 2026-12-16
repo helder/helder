@@ -55,7 +55,7 @@ class Vm {
 	// Dedicated non-inlined trampoline with zero Haxe GC locals so callers save shadow-stack roots
 	// while entering JIT code in Haxe RUNNING state (zero rt_blocking_enter/leave overhead!).
 	@:noInline
-	static function enterJit(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64 {
+	public static function enterJit(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64 {
 		if (!jitEntryTramp.isNull()) return JitCallNative.runTramp(jitEntryTramp, entry, regs, fn, globals, helpers);
 		return JitCallNative.run(entry, regs, fn, globals, helpers);
 	}

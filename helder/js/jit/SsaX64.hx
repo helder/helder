@@ -45,10 +45,15 @@ class SsaX64 {
 
 	public static inline function isWindows():Bool return hxmc.Platform.os() == 2;
 
-	public static function compile(p:Proto):Ptr {
+	public static function compile(p:Proto):Ptr return compileAt(p, -1);
+
+	// A body entered only at the loop header at loopPc (on-stack replacement): see SsaFunc.osrPc
+	public static function compileOsr(p:Proto, loopPc:Int):Ptr return compileAt(p, loopPc);
+
+	static function compileAt(p:Proto, osrPc:Int):Ptr {
 		if (!JitMem.isAvailable() || !JitMem.isX64()) return Ptr.nil();
 		if (!SsaBuilder.canCompile(p)) return Ptr.nil();
-		var ssa = SsaBuilder.build(p);
+		var ssa = SsaBuilder.build(p, osrPc);
 		if (ssa == null) return Ptr.nil();
 		var w = isWindows();
 		SsaRegAlloc.run(ssa, CALLEE_GPRS, w ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV, CALLEE_FPRS, w ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV, true);

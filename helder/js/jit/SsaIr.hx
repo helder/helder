@@ -466,6 +466,9 @@ class SsaFunc {
 	public var spillCount:Int = 0;
 	public var usedCalleeGprs:Array<Int> = [];
 	public var usedCalleeFprs:Array<Int> = [];
+	// >= 0: an on-stack-replacement body, entered only at the loop header at this pc with every
+	// register live there read from the regs array (PARAM); -1: the function's own entry
+	public var osrPc:Int = -1;
 
 	public function new(p:Proto) {
 		this.p = p;
@@ -849,8 +852,8 @@ class SsaBuilder {
 		}
 	}
 
-	public static function build(p:Proto):SsaFunc {
-		var fn = buildRaw(p);
+	public static function build(p:Proto, osrPc:Int = -1):SsaFunc {
+		var fn = buildRaw(p, osrPc);
 		if (fn == null) return null;
 		// Slice 3: CFG-aware inlining -> Slice 4: Escape Analysis & SRA -> Slice 2: LICM/GVN/Guard/BCE -> Refine + DCE
 		SsaInline.run(fn);
@@ -867,8 +870,9 @@ class SsaBuilder {
 		return fn;
 	}
 
-	public static function buildRaw(p:Proto):SsaFunc {
+	public static function buildRaw(p:Proto, osrPc:Int = -1):SsaFunc {
 		var n = p.insLen;
+		if (osrPc >= n || (osrPc >= 0 && (p.virtualArgs || osrPc >= p.loopHeaders.length || !p.loopHeaders[osrPc]))) return null;
 		var nreg = p.numRegs;
 		var ins = p.ins;
 
@@ -888,6 +892,7 @@ class SsaBuilder {
 		}
 
 		var fn = new SsaFunc(p);
+		fn.osrPc = osrPc;
 		var pcToBlk = SsaArr.ints((n + 1), -1);
 		// A jump back to pc 0 (a body that starts with a loop) would make the entry block a loop
 		// header: give the function an empty entry block that falls into it instead.
@@ -896,7 +901,10 @@ class SsaBuilder {
 			var op = Mem.getI32(ins, pc * 8) & 0xFF;
 			if (IrOp.isJumpOp(op) && Mem.getI32(ins, pc * 8 + 4) == 0) entryPad = true;
 		}
-		if (entryPad) fn.blocks.push(new SsaBlock(0, 0, 0));
+		// An OSR body starts with an empty block that falls into the loop header (the code before the
+		// loop is unreachable from it and is pruned below).
+		if (osrPc >= 0) entryPad = true;
+		if (entryPad) fn.blocks.push(new SsaBlock(0, osrPc >= 0 ? osrPc : 0, osrPc >= 0 ? osrPc : 0));
 		var curStart = 0;
 		for (pc in 1...(n + 1)) {
 			if (isLeader[pc]) {
@@ -921,7 +929,11 @@ class SsaBuilder {
 
 		// 2. Wire CFG edges
 		var nb = fn.blocks.length;
-		if (entryPad) { fn.blocks[0].succs.push(1); fn.blocks[1].preds.push(0); }
+		if (entryPad) {
+			var eb = osrPc >= 0 ? pcToBlk[osrPc] : 1;
+			fn.blocks[0].succs.push(eb);
+			fn.blocks[eb].preds.push(0);
+		}
 		for (b in fn.blocks) {
 			if (b.startPc == b.endPc) continue;
 			var lastPc = b.endPc - 1;
@@ -995,10 +1007,11 @@ class SsaBuilder {
 		var b0 = fn.blocks[0];
 		var initDef0 = SsaArr.ints(nreg, -1);
 		var hasEntryBackEdge = b0.preds.length > 0;
+		var entryPc = osrPc >= 0 ? osrPc : 0;
 		for (v in 0...nreg) {
-			if (!bitAt(liveBits, lw, 0, v)) continue;
+			if (!bitAt(liveBits, lw, entryPc, v)) continue;
 			var initVal:SsaInst;
-			if (v < p.argCount || v == p.thisReg) {
+			if (osrPc >= 0 || v < p.argCount || v == p.thisReg) {
 				initVal = fn.addInst(b0, SsaOp.PARAM, SsaRep.VAL);
 				initVal.imm = v;
 			} else {
@@ -1828,7 +1841,9 @@ class SsaBuilder {
 							var lp = fn.addInst(b, SsaOp.LOAD_FN_PROTO, SsaRep.VAL);
 							lp.a = objV; lp.deoptId = deoptAt(pc);
 							cur[ra] = lp.id;
-						} else if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4) {
+						} else if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4 && osrPc < 0) {
+							// (not in an OSR body: its feedback is from Tier 1, which leaves some ICs empty on
+							// code it ran, e.g. a fused builtin method call's GET_PROP; the generic IC there)
 							b.term = SsaTerm.DEOPT;
 							b.termDeopt = deoptAt(pc);
 							anyEarlyDeopt = true;
@@ -1918,7 +1933,7 @@ class SsaBuilder {
 							}
 						}
 						if (!specialized) {
-							if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4) {
+							if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4 && osrPc < 0) {
 								b.term = SsaTerm.DEOPT;
 								b.termDeopt = deoptAt(pc);
 								anyEarlyDeopt = true;
