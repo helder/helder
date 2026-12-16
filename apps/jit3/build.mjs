@@ -42,9 +42,8 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources)) return exe
   fs.mkdirSync(path.dirname(exe), {recursive: true})
   const allDefines = [...defines]
-  if (target && !allDefines.some(d => d.startsWith('hxmc.target='))) allDefines.push(`hxmc.target=${target}`)
-  const archDefine = arch === 'arm64' ? 'helder_jit_arm64' : 'helder_jit_x64'
-  if (!allDefines.includes('helder_jit_arm64') && !allDefines.includes('helder_jit_x64')) allDefines.push(archDefine)
+  // (always named, the host's by default: hxmc then defines hxmc.arch, which leaves the other processor's JIT untyped)
+  if (!allDefines.some(d => d.startsWith('hxmc.target='))) allDefines.push(`hxmc.target=${target ?? `${os}-${arch}`}`)
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,

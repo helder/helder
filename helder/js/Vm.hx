@@ -3,7 +3,7 @@ package helder.js;
 import helder.js.Ir;
 import helder.js.Val;
 import helder.js.jit.JitA64;
-#if !helder_jit_arm64
+#if (hxmc.arch != "arm64")
 import helder.js.jit.JitX64;
 #end
 import helder.js.jit.SsaIr;

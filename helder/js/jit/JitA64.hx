@@ -6,7 +6,7 @@ import helder.js.RegExpRt;
 import helder.js.Rt;
 import helder.js.Val;
 import helder.js.Vm;
-#if !helder_jit_x64
+#if (hxmc.arch != "x86_64")
 import helder.js.jit.SsaA64;
 #end
 import helder.js.jit.SsaIr;
@@ -380,7 +380,7 @@ class JitA64 {
 	static function emitStrFlatStub():Ptr {
 		if (!JitMem.isAvailable()) return Ptr.nil();
 		var cb = Callback.addr(hStrFlat).toI64();
-		#if !helder_jit_x64
+		#if (hxmc.arch != "x86_64")
 		if (JitMem.isArm64()) {
 			var a = new hxmc.a64.Asm();
 			var SP = hxmc.a64.Asm.SP;
@@ -409,7 +409,7 @@ class JitA64 {
 			return JitMem.emitRawBytes(a.b.b, a.b.len);
 		}
 		#end
-		#if !helder_jit_arm64
+		#if (hxmc.arch != "arm64")
 		if (JitMem.isX64()) {
 			var a = new hxmc.x64.Asm();
 			var isWin = hxmc.Platform.os() == 2;
@@ -1060,10 +1060,10 @@ class JitA64 {
 		if (e == null) {
 			var t0 = haxe.Timer.stamp();
 			var np = Ptr.nil();
-			#if !helder_jit_arm64
+			#if (hxmc.arch != "arm64")
 			if (JitMem.isX64()) np = SsaX64.compileOsr(p, loopPc);
 			#end
-			#if !helder_jit_x64
+			#if (hxmc.arch != "x86_64")
 			if (JitMem.isArm64()) np = SsaA64.compileOsr(p, loopPc);
 			#end
 			compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
@@ -1181,10 +1181,10 @@ class JitA64 {
 		} else if (p.deoptCount <= 9) {
 			// Recompile Tier-2 SSA with the newly recorded sawDbl & IC feedback from interpLoop!
 			var np = Ptr.nil();
-			#if !helder_jit_arm64
+			#if (hxmc.arch != "arm64")
 			if (JitMem.isX64()) np = SsaX64.compile(p);
 			#end
-			#if !helder_jit_x64
+			#if (hxmc.arch != "x86_64")
 			if (JitMem.isArm64()) np = SsaA64.compile(p);
 			#end
 			if (!np.isNull()) {
@@ -1274,10 +1274,10 @@ class JitA64 {
 		}
 		if (rootP.deoptCount <= 9) {
 			var np = Ptr.nil();
-			#if !helder_jit_arm64
+			#if (hxmc.arch != "arm64")
 			if (JitMem.isX64()) np = SsaX64.compile(rootP);
 			#end
-			#if !helder_jit_x64
+			#if (hxmc.arch != "x86_64")
 			if (JitMem.isArm64()) np = SsaA64.compile(rootP);
 			#end
 			if (!np.isNull()) {

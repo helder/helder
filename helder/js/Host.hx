@@ -9,7 +9,7 @@ import helder.js.eval.Parser;
 import helder.js.eval.Resolve;
 import helder.js.jit.JitMem;
 import helder.js.jit.JitA64;
-#if !helder_jit_arm64
+#if (hxmc.arch != "arm64")
 import helder.js.jit.JitX64;
 #end
 import hxmc.I64;
@@ -68,10 +68,10 @@ class Host {
 		symHostSlot = Heap.newSym(Heap.internHx("#host"), Ptr.nil(), true);
 		Vm.jitEnabled = jit;
 		if (jit) {
-			#if !helder_jit_x64
+			#if (hxmc.arch != "x86_64")
 			if (JitMem.isArm64()) JitA64.init();
 			#end
-			#if !helder_jit_arm64
+			#if (hxmc.arch != "arm64")
 			if (JitMem.isX64()) JitX64.init();
 			#end
 		}

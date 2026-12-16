@@ -63,7 +63,6 @@ export function build({
   if (!force && fs.existsSync(exe) && fs.statSync(exe).mtimeMs >= newest(sources))
     return exe
   fs.mkdirSync(path.dirname(base), {recursive: true})
-  const archDef = arch === 'arm64' ? 'helder_jit_arm64' : 'helder_jit_x64'
   const args = [
     '-D', 'hxmc.markup-braces',
     '-cp', ROOT,
@@ -73,10 +72,10 @@ export function build({
     '-dce', 'full',
     '-D', 'helder.release',
     '-D', 'helder.eval',
-    '-D', archDef,
     '-D', 'helder_eval_dump',
     '-D', `helder.os=${os}`,
-    ...(target ? ['-D', `hxmc.target=${target}`] : []),
+    // (always named, the host's by default: hxmc then defines hxmc.arch, which leaves the other processor's JIT untyped)
+    '-D', `hxmc.target=${target ?? `${os}-${arch}`}`,
     ...(os == 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
     ...defines.flatMap(d => ['-D', d]),
     '--custom-target', `hxmc=${base}`

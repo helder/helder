@@ -3,7 +3,7 @@ package helder.js;
 import helder.js.Ir;
 import helder.js.Val;
 import helder.js.jit.JitA64;
-#if !helder_jit_arm64
+#if (hxmc.arch != "arm64")
 import helder.js.jit.JitX64;
 #end
 import helder.js.jit.SsaIr;
@@ -91,7 +91,7 @@ class Gc {
 
 	static function emitWbStub():Ptr {
 		if (!JitMem.isAvailable()) return Ptr.nil();
-		#if !helder_jit_x64
+		#if (hxmc.arch != "x86_64")
 		if (JitMem.isArm64()) {
 			var a = new hxmc.a64.Asm();
 			// Input: x16 = objPtr. Preserves ALL GPRs (x0..x15, x19..x28) and ALL FPRs (d0..d31)!
@@ -150,7 +150,7 @@ class Gc {
 			return JitMem.emitRawBytes(a.b.b, a.b.len);
 		}
 		#end
-		#if !helder_jit_arm64
+		#if (hxmc.arch != "arm64")
 		if (JitMem.isX64()) {
 			var a = new hxmc.x64.Asm();
 			var isWin = hxmc.Platform.os() == 2;
@@ -227,7 +227,7 @@ class Gc {
 		}
 		if (wbStub.isNull()) wbStub = emitWbStub();
 		if (flushStub.isNull() && JitMem.isAvailable()) {
-			#if !helder_jit_x64
+			#if (hxmc.arch != "x86_64")
 			if (JitMem.isArm64()) {
 				var a = new hxmc.a64.Asm();
 				// Spill ALL ARM64 callee-saved GPRs (x19..x28) AND FPRs (d8..d15, used by JitA64 local pinning!)
@@ -253,7 +253,7 @@ class Gc {
 				flushStub = JitMem.emitRawBytes(a.b.b, a.b.len);
 			}
 			#end
-			#if !helder_jit_arm64
+			#if (hxmc.arch != "arm64")
 			if (JitMem.isX64()) {
 				var a = new hxmc.x64.Asm();
 				var isWin = hxmc.Platform.os() == 2;
