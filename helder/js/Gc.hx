@@ -422,26 +422,24 @@ class Gc {
 	// push it, or for a primitive-only array with no own props mark its proto inline.
 	@:noInline
 	static function markNewArrMajor(p:Ptr) {
-		{
-			var ak = Mem.getI32(p, Val.ARR_KIND);
-			if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull() && (Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
-				// Primitive-only array with no own props: mark proto inline if non-default, skip markBuf!
-				var pv = Mem.getI64(p, Val.ARR_PROTO);
-				if (pv != Rt.arrProto) {
-					var pt = Val.tagOf(pv);
-					if (pt >= Val.T_CELL && pt <= Val.T_STR) {
-						var pp = Val.asPtr(pv);
-						var ph = pp.add(-Val.GC_HDR);
-						var pm = Mem.getU8(ph, 5);
-						if ((pm & 1) == 0) {
-							Mem.setI8(ph, 5, pm | 1);
-							if (pt != Val.T_STR) pushGray(pp);
-						}
+		var ak = Mem.getI32(p, Val.ARR_KIND);
+		if (ak != Val.ELEM_VAL && ak != Val.ELEM_HOLEY && Mem.getPtr(p, Val.ARR_PROPS).isNull() && (Mem.getI32(p, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) == 0) {
+			// Primitive-only array with no own props: mark proto inline if non-default, skip markBuf!
+			var pv = Mem.getI64(p, Val.ARR_PROTO);
+			if (pv != Rt.arrProto) {
+				var pt = Val.tagOf(pv);
+				if (pt >= Val.T_CELL && pt <= Val.T_STR) {
+					var pp = Val.asPtr(pv);
+					var ph = pp.add(-Val.GC_HDR);
+					var pm = Mem.getU8(ph, 5);
+					if ((pm & 1) == 0) {
+						Mem.setI8(ph, 5, pm | 1);
+						if (pt != Val.T_STR) pushGray(pp);
 					}
 				}
-			} else {
-				pushGray(p);
 			}
+		} else {
+			pushGray(p);
 		}
 	}
 
