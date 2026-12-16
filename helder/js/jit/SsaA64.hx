@@ -546,7 +546,7 @@ class SsaA64 {
 	function setArg(dst:Int, arg:HelperArg, from:Int) {
 		switch arg {
 			case Reg(_): if (dst != from) a.movR(true, dst, from);
-			case RegPlus32(_, k): a.addSubI(0, false, dst, from, k);
+			case RegPlus32(_, k): if (k == 0) a.movR(false, dst, from) else a.addSubI(0, false, dst, from, k);
 			case I32(v): movI64(dst, (v : I64));
 			case I64(v): movI64(dst, v);
 		}
@@ -883,10 +883,10 @@ class SsaA64 {
 	}
 
 	// Arrays: an I32 value's register to index memory by (the accesses extend its low 32 bits),
-	// the 32 or 64 bits or the double at [base + idx * size]
+	// the 32 or 64 bits or the double at [base + idx * size] (loadPtrIndex: + off, see offsetBase)
 	inline function useIndex(v:Int, scratch:Int):Int return getGpr(v, scratch);
 	inline function load32Index(d:Int, base:Int, idx:Int) a.ldstR(true, 4, false, false, d, base, idx, true, 6);
-	inline function loadPtrIndex(d:Int, base:Int, idx:Int) a.ldstR(true, 8, false, true, d, base, idx, true, 6);
+	inline function loadPtrIndex(d:Int, base:Int, idx:Int, off:Int = 0) a.ldstR(true, 8, false, true, d, offsetBase(base, off), idx, true, 6);
 	inline function loadF64Index(fd:Int, base:Int, idx:Int) ldrDR(fd, base, idx);
 	inline function store32Index(base:Int, idx:Int, r:Int) a.ldstR(false, 4, false, false, r, base, idx, true, 6);
 	inline function storePtrIndex(base:Int, idx:Int, r:Int) a.ldstR(false, 8, false, true, r, base, idx, true, 6);
@@ -929,31 +929,46 @@ class SsaA64 {
 	// branchNotYoungRef can test val after branchUnremembered on obj (neither is x16 or x17)
 	inline function barrierCanFilter(obj:Int, val:Int):Bool return val != 16 && val != 17 && obj != 16 && obj != 17;
 
+	// base + off: base itself for off 0, else in x16 (through x17 when off is 4096 or more; an index used
+	// with it is then not x17)
+	function offsetBase(base:Int, off:Int):Int {
+		if (off == 0) return base;
+		if (off > 0 && off < 4096) a.addSubI(0, true, 16, base, off);
+		else { movI64(17, (off : I64)); a.addSubR(0, true, 16, base, 17); }
+		return 16;
+	}
+	// Strings: to l if the low 32 bits of r and mask have (NE) or have not (EQ) a bit in common (NE: a
+	// test-and-branch per bit; EQ: through x16 where no logical immediate holds mask)
+	function branchTestMask32(c:Cond, r:Int, mask:Int, l:Int) {
+		if (c == NE || (mask & (mask - 1)) == 0) {
+			for (b in 0...32) if ((mask & (1 << b)) != 0) a.tbz(r, b, l, c == NE);
+			return;
+		}
+		if (!a.logicI(3, false, Asm.ZR, r, mask, 0)) {
+			a.movI(false, 16, mask, 0);
+			a.tstR(false, r, 16);
+		}
+		a.bcond(cc(c), l);
+	}
+	// d = the byte at [base + off + idx] (idx: useIndex), zero-extended (see offsetBase)
+	inline function load8Index(d:Int, base:Int, idx:Int, off:Int) a.ldstR(true, 1, false, false, d, offsetBase(base, off), idx, false, 6);
+	// d = the pointer s (its top 16 bits 0) with the tag 0x10000 - negTag (through x16; s is not x16)
+	function tagPtr(d:Int, s:Int, negTag:Int) {
+		movI64(16, (0x10000 - negTag : I64) << 48);
+		a.logicR(1, true, d, s, 16);
+	}
+	// Calls the stub hid, which takes r's value in x16 and leaves its result there, keeping every other
+	// register but x17 and x30: the result into r
+	function callStub(hid:Int, r:Int) {
+		if (r != 16) a.movR(true, 16, r);
+		ldr64(17, R_HELP, hid * 8);
+		a.blr(17);
+		if (r != 16) a.movR(true, r, 16);
+	}
+
 	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
-	}
-
-	// x16 = a Str*, w17 = its STR_FLAGS: continues with x16 a flat Latin-1 string (for a rope, its flat copy, made
-	// by the H_STR_FLAT stub the first time), else (UTF-16) jumps to dl. Clobbers x17 and x30.
-	function emitStrLatin1(dl:Int) {
-		var ropeL = a.newLabel(), back = a.newLabel();
-		a.tbz(17, 4, ropeL, true); // STR_FLAG_ROPE
-		a.tbz(17, 1, dl, true); // STR_FLAG_UTF16 -> deopt
-		a.bind(back);
-		cold.push(() -> {
-			var flatL = a.newLabel();
-			a.bind(ropeL);
-			a.tbz(17, 1, dl, true);
-			ldr64(17, 16, Val.STR_ROPE_R);
-			a.cbz(true, 17, flatL);
-			ldr64(17, R_HELP, JitA64.H_STR_FLAT * 8);
-			a.blr(17);
-			a.bLabel(back);
-			a.bind(flatL);
-			ldr64(16, 16, Val.STR_ROPE_L);
-			a.bLabel(back);
-		});
 	}
 
 	function callHelperPreserveCaller(hid:Int) {
@@ -1559,50 +1574,6 @@ class SsaA64 {
 				} else {
 					ldr64(d, R_REGS, ins.imm * 8);
 				}
-				putGpr(ins.id, d);
-
-			case SsaOp.STR_CHARCODEAT:
-				var rs = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				var dl = deoptLabels[ins.deoptId];
-				checkTag(rs, 3); a.bcond(Asm.NE, dl); // T_STR (-3)
-				a.logicI(0, true, 16, rs, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				emitStrLatin1(dl);
-				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
-				a.cmpR(false, ri, 17); a.bcond(Asm.HS, dl); // OOB -> deopt
-				a.addSubI(0, true, 16, 16, Val.STR_DATA);
-				a.ldstR(true, 1, false, false, d, 16, ri, false, 6); // ldrb wd, [x16, wi, sxtw]
-				putGpr(ins.id, d);
-
-			case SsaOp.STR_CHARAT:
-				var rs = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				var dl = deoptLabels[ins.deoptId];
-				checkTag(rs, 3); a.bcond(Asm.NE, dl); // T_STR (-3)
-				a.logicI(0, true, 16, rs, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				emitStrLatin1(dl);
-				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
-				a.cmpR(false, ri, 17); a.bcond(Asm.HS, dl); // OOB -> deopt
-				a.addSubI(0, true, 16, 16, Val.STR_DATA);
-				a.ldstR(true, 1, false, false, 17, 16, ri, false, 6);
-				a.cmpI(false, 17, 128); a.bcond(Asm.HS, dl); // non-ASCII -> deopt
-				ldr64(16, R_HELP, JitA64.H_CONST_ASCII1 * 8);
-				a.ldstR(true, 8, false, true, d, 16, 17, true, 3);
-				movI64(16, Val.TAG_STR());
-				a.logicR(1, true, d, d, 16);
-				putGpr(ins.id, d);
-
-			case SsaOp.STR_FROM_CC:
-				var rc = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				var dl = deoptLabels[ins.deoptId];
-				a.cmpI(false, rc, 128); a.bcond(Asm.HS, dl);
-				ldr64(16, R_HELP, JitA64.H_CONST_ASCII1 * 8);
-				a.ldstR(true, 8, false, true, d, 16, rc, true, 3);
-				movI64(16, Val.TAG_STR());
-				a.logicR(1, true, d, d, 16);
 				putGpr(ins.id, d);
 
 			// ---- Memory: Object slots, Array elements, Globals ----
@@ -2333,23 +2304,6 @@ class SsaA64 {
 					a.bLabel(done);
 				});
 
-			case SsaOp.STR_ADD_INT:
-				var d = dstGpr(ins.id, 0);
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				a.movI(false, 2, ins.imm, 0);
-				callHelperPreserveCaller(JitA64.H_STR_ADD_INT);
-				if (d != 0) a.movR(true, d, 0);
-				putGpr(ins.id, d);
-
-			case SsaOp.STR_ADD_STR:
-				var d = dstGpr(ins.id, 0);
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				callHelperPreserveCaller(JitA64.H_STR_ADD_STR);
-				if (d != 0) a.movR(true, d, 0);
-				putGpr(ins.id, d);
-
 			case SsaOp.NEW_OBJ_H:
 				var inlN = ins.imm == 2 || ins.imm == 8 ? ins.imm : 4;
 				var allocSz = Val.objAllocSize(inlN);
@@ -2653,31 +2607,6 @@ class SsaA64 {
 				a.addSubI(0, true, 16, 16, 6); // FN=-6->0, ARR=-5->1, OBJ=-4->2
 				a.cmpI(true, 16, 2);
 				a.csel(true, d, rRet, rInst, Asm.LS);
-				putGpr(ins.id, d);
-
-			case SsaOp.RX_EXEC_FAST:
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				callHelper(JitA64.H_RX_EXEC);
-				checkExc();
-				putGpr(ins.id, 0);
-
-			case SsaOp.STR_REPLACE_FAST:
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				getGprIn(ins.c, 2);
-				callHelper(JitA64.H_STR_REPLACE);
-				checkExc();
-				putGpr(ins.id, 0);
-
-			case SsaOp.STR_ADD3:
-				var d = dstGpr(ins.id, 0);
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				getGprIn(ins.c, 2);
-				callHelperPreserveCaller(JitA64.H_STR_ADD3);
-				checkExc();
-				if (d != 0) a.movR(true, d, 0);
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_UPVAL:

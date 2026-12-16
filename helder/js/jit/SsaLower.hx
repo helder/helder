@@ -54,7 +54,7 @@ enum abstract FpOp(Int) {
 }
 
 // An argument of a helper call (SsaGen.callHelperSaving): a register, a constant, or a register's low 32
-// bits plus k
+// bits plus k (zero-extended)
 enum HelperArg {
 	Reg(r:Int);
 	RegPlus32(r:Int, k:Int);
@@ -153,6 +153,14 @@ class SsaLower {
 			case SsaOp.STORE_ARR_INT_HOLEY: storeArrIntHoley(g, ins);
 			case SsaOp.ARR_PUSH_FAST: arrPushFast(g, ins);
 			case SsaOp.ARR_POP_FAST: arrPopFast(g, ins);
+			case SsaOp.STR_CHARCODEAT: strCharCodeAt(g, ins);
+			case SsaOp.STR_CHARAT: strCharAt(g, ins);
+			case SsaOp.STR_FROM_CC: strFromCharCode(g, ins);
+			case SsaOp.STR_ADD_INT: strAddInt(g, ins);
+			case SsaOp.STR_ADD_STR: strAddStr(g, ins);
+			case SsaOp.STR_ADD3: strAdd3(g, ins);
+			case SsaOp.RX_EXEC_FAST: callValHelper(g, ins, JitA64.H_RX_EXEC, false);
+			case SsaOp.STR_REPLACE_FAST: callValHelper(g, ins, JitA64.H_STR_REPLACE, true);
 			default: return false;
 		}
 		return true;
@@ -1280,5 +1288,98 @@ class SsaLower {
 			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
 			g.jump(done);
 		});
+	}
+
+	// The string a's Str* in scratchPtr, flat and Latin-1 (a rope's flat copy, made by the H_STR_FLAT stub
+	// the first time), with b below its length; else deopt. b's index register.
+	static inline function strLatin1Index(g:SsaGen, ins:SsaInst):Int {
+		var s = g.useReg(ins.a, SsaGen.scratchOp0), i = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var deopt = g.deoptLabel(ins);
+		var p = SsaGen.scratchPtr, f = SsaGen.scratchOp3;
+		var rope = g.newLabel(), flat = g.newLabel(), back = g.newLabel();
+		g.untagChecked(p, s, 3, deopt);
+		g.load32(f, p, Val.STR_FLAGS);
+		g.branchTestMask32(NE, f, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE, rope);
+		g.bind(back);
+		g.outOfLine(() -> {
+			g.bind(rope);
+			// (a rope's STR_FLAG_UTF16 is that of the whole)
+			g.branchTestMask32(NE, f, Val.STR_FLAG_UTF16, deopt);
+			g.loadPtr(f, p, Val.STR_ROPE_R);
+			g.branchTestPtr(EQ, f, flat);
+			g.callStub(JitA64.H_STR_FLAT, p);
+			g.jump(back);
+			g.bind(flat); // flattened already: the flat copy on the left
+			g.loadPtr(p, p, Val.STR_ROPE_L);
+			g.jump(back);
+		});
+		g.branch32RM(HS, i, p, Val.STR_LEN, deopt);
+		return i;
+	}
+
+	// a.charCodeAt(b) of a Latin-1 string, else deopt
+	static inline function strCharCodeAt(g:SsaGen, ins:SsaInst) {
+		var i = strLatin1Index(g, ins);
+		var d = g.defReg(ins.id);
+		g.load8Index(d, SsaGen.scratchPtr, i, Val.STR_DATA);
+		g.putGpr(ins.id, d);
+	}
+
+	// a.charAt(b) of a Latin-1 string where that is ASCII, else deopt
+	static inline function strCharAt(g:SsaGen, ins:SsaInst) {
+		var i = strLatin1Index(g, ins);
+		var c = SsaGen.scratchVal;
+		g.load8Index(c, SsaGen.scratchPtr, i, Val.STR_DATA);
+		g.branch32RI(HS, c, 128, g.deoptLabel(ins));
+		ascii1(g, ins, c);
+	}
+
+	// String.fromCharCode(a) for an ASCII a, else deopt
+	static inline function strFromCharCode(g:SsaGen, ins:SsaInst) {
+		var c = g.useIndex(ins.a, SsaGen.scratchOp1);
+		g.branch32RI(HS, c, 128, g.deoptLabel(ins));
+		ascii1(g, ins, c);
+	}
+
+	// The one-character string of the ASCII code c (below 128), from H_CONST_ASCII1's table
+	static inline function ascii1(g:SsaGen, ins:SsaInst, c:Int) {
+		var t = SsaGen.scratchPtr;
+		g.loadHelperSlot(t, JitA64.H_CONST_ASCII1);
+		var d = g.defReg(ins.id);
+		g.loadPtrIndex(d, t, c);
+		g.tagPtr(d, d, 3);
+		g.putGpr(ins.id, d);
+	}
+
+	// The string a + the int b (imm 0) or b + a (imm 1) by H_STR_ADD_INT, a + b of two strings by
+	// H_STR_ADD_STR, a + b + c by H_STR_ADD3 (may throw), the caller-saved registers kept
+	static inline function strAddInt(g:SsaGen, ins:SsaInst) {
+		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		g.callHelperSaving(JitA64.H_STR_ADD_INT, [Reg(x), RegPlus32(y, 0), I32(ins.imm)]);
+		g.putGpr(ins.id, SsaGen.helperRet);
+	}
+
+	static inline function strAddStr(g:SsaGen, ins:SsaInst) {
+		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		g.callHelperSaving(JitA64.H_STR_ADD_STR, [Reg(x), Reg(y)]);
+		g.putGpr(ins.id, SsaGen.helperRet);
+	}
+
+	static inline function strAdd3(g:SsaGen, ins:SsaInst) {
+		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		var z = g.useReg(ins.c, SsaGen.scratchOp2);
+		g.callHelperSaving(JitA64.H_STR_ADD3, [Reg(x), Reg(y), Reg(z)]);
+		g.checkExc();
+		g.putGpr(ins.id, SsaGen.helperRet);
+	}
+
+	// Helper hid of the values a, b (and c with three: RX_EXEC_FAST is a regexp's exec of a string,
+	// STR_REPLACE_FAST a string's replace): may run JS, so may throw
+	static inline function callValHelper(g:SsaGen, ins:SsaInst, hid:Int, three:Bool) {
+		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		if (three) g.callHelperArgs(hid, [Reg(x), Reg(y), Reg(g.useReg(ins.c, SsaGen.scratchOp2))]);
+		else g.callHelperArgs(hid, [Reg(x), Reg(y)]);
+		g.checkExc();
+		g.putGpr(ins.id, SsaGen.helperRet);
 	}
 }
