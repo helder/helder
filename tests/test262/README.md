@@ -217,9 +217,9 @@ rate above, the old runtime's.
 | built-ins/NaN | 3 | 6 | 50.0% | 0 | 0 |
 | built-ins/NativeErrors | 20 | 88 | 22.7% | 0 | 6 |
 | built-ins/Number | 174 | 339 | 51.3% | 0 | 1 |
-| built-ins/Object | 1233 | 3409 | 36.2% | 0 | 2 |
+| built-ins/Object | 1431 | 3409 | 42.0% | 0 | 2 |
 | built-ins/Promise | 316 | 642 | 49.2% | 0 | 90 |
-| built-ins/Proxy | 95 | 274 | 34.7% | 0 | 37 |
+| built-ins/Proxy | 96 | 274 | 35.0% | 0 | 37 |
 | built-ins/Reflect | 48 | 153 | 31.4% | 0 | 0 |
 | built-ins/RegExp | 822 | 1867 | 44.0% | 0 | 12 |
 | built-ins/RegExpStringIteratorPrototype | 0 | 17 | 0.0% | 0 | 0 |
@@ -274,5 +274,5 @@ rate above, the old runtime's.
 | language/statements | 3728 | 9176 | 40.6% | 0 | 223 |
 | language/types | 82 | 111 | 73.9% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 16566 | 41871 | 39.6% | | |
+| all | 16765 | 41871 | 40.0% | | |
 <!-- /engine-counts -->

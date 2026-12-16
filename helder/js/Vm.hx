@@ -1069,7 +1069,7 @@ class Vm {
 				case IrOp.GET_SUPER:
 					var o = Mem.getI64(regs, b * 8);
 					var sp = if (Val.isObj(o)) Mem.getI64(Val.asPtr(o), Val.OBJ_PROTO)
-						else if (Val.isFn(o)) Mem.getI64(Val.asPtr(o), Val.FN_PROTO)
+						else if (Val.isFn(o)) Rt.fnProtoOf(Val.asPtr(o))
 						else if (Val.isArr(o)) Mem.getI64(Val.asPtr(o), Val.ARR_PROTO)
 						else Val.NULL();
 					Mem.setI64(regs, a * 8, sp == (0 : I64) ? Val.NULL() : sp);

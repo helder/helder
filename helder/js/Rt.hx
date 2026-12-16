@@ -7,6 +7,24 @@ import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
+// a property descriptor as ToPropertyDescriptor gives it: which fields are present, and their values
+class FullDesc {
+	public var hasE = false;
+	public var e = false;
+	public var hasC = false;
+	public var c = false;
+	public var hasV = false;
+	public var v:I64 = Val.UNDEF();
+	public var hasW = false;
+	public var w = false;
+	public var hasG = false;
+	public var g:I64 = Val.UNDEF();
+	public var hasS = false;
+	public var s:I64 = Val.UNDEF();
+
+	public function new() {}
+}
+
 // JS runtime, builtins, polymorphic inline caches, and exceptions.
 class PropDesc {
 	public var isAcc:Bool;
@@ -503,35 +521,98 @@ class Rt {
 		objSetOwn(o, key, Val.UNDEF());
 	}
 
+	// ToPropertyDescriptor (ECMA-262 6.2.6.5): each field's presence (HasProperty), then its value (Get), in the
+	// spec's order (enumerable, configurable, value, writable, get, set); null where that threw
+	public static function toPropDesc(descObj:I64):FullDesc {
+		if (!Val.isObj(descObj) && !Val.isArr(descObj) && !Val.isFn(descObj)) {
+			throwError("TypeError", "Property description must be an object");
+			return null;
+		}
+		var d = new FullDesc();
+		inline function field(name:String):Bool {
+			var present = inOp(Val.ofStr(Heap.internHx(name)), descObj);
+			return !hasExc && present;
+		}
+		inline function read(name:String):I64 return getProp(descObj, Heap.internHx(name));
+		d.hasE = field("enumerable");
+		if (hasExc) return null;
+		if (d.hasE) { d.e = truthy(read("enumerable")); if (hasExc) return null; }
+		d.hasC = field("configurable");
+		if (hasExc) return null;
+		if (d.hasC) { d.c = truthy(read("configurable")); if (hasExc) return null; }
+		d.hasV = field("value");
+		if (hasExc) return null;
+		if (d.hasV) { d.v = read("value"); if (hasExc) return null; }
+		d.hasW = field("writable");
+		if (hasExc) return null;
+		if (d.hasW) { d.w = truthy(read("writable")); if (hasExc) return null; }
+		d.hasG = field("get");
+		if (hasExc) return null;
+		if (d.hasG) {
+			d.g = read("get");
+			if (hasExc) return null;
+			if (d.g != Val.UNDEF() && !Val.isFn(d.g)) { throwError("TypeError", "Getter must be a function"); return null; }
+		}
+		d.hasS = field("set");
+		if (hasExc) return null;
+		if (d.hasS) {
+			d.s = read("set");
+			if (hasExc) return null;
+			if (d.s != Val.UNDEF() && !Val.isFn(d.s)) { throwError("TypeError", "Setter must be a function"); return null; }
+		}
+		if ((d.hasG || d.hasS) && (d.hasV || d.hasW)) {
+			throwError("TypeError", "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+			return null;
+		}
+		return d;
+	}
+
 	public static function defineOwnProp(objVal:I64, key:Ptr, descObj:I64):I64 {
-		if (!Val.isObj(descObj)) return throwError("TypeError", "Property description must be an object");
+		var d = toPropDesc(descObj);
+		if (d == null) return Val.EXC();
+		return defineOwnPropDesc(objVal, key, d);
+	}
+
+	// ObjectDefineProperties (ECMA-262 20.1.2.3.1): every enumerable own property's descriptor read first, in
+	// [[OwnPropertyKeys]] order, then each defined
+	public static function defineProperties(objVal:I64, props:I64):I64 {
+		if (props == Val.UNDEF() || props == Val.NULL()) return throwError("TypeError", "Cannot convert undefined or null to object");
+		// (ToObject: a string's indices are its enumerable own properties, a character no descriptor; other primitives have none)
+		if (Val.isStr(props)) return Heap.strLen(Val.asPtr(props)) > 0 ? throwError("TypeError", "Property description must be an object") : objVal;
+		if (!Val.isObj(props) && !Val.isArr(props) && !Val.isFn(props)) return objVal;
+		var keys:Array<Ptr> = [];
+		var ks = getOwnKeysArr(props);
+		var kd = Mem.getPtr(ks, Val.ARR_DATA);
+		for (i in 0...Mem.getI32(ks, Val.ARR_LEN)) keys.push(Val.asPtr(Mem.getI64(kd, i * 8)));
+		var syms = getOwnSymsArr(props);
+		var sd = Mem.getPtr(syms, Val.ARR_DATA);
+		var symOwner = Val.isObj(props) ? Val.asPtr(props) : Mem.getPtr(Val.asPtr(props), Val.isArr(props) ? Val.ARR_PROPS : Val.FN_PROPS);
+		for (i in 0...Mem.getI32(syms, Val.ARR_LEN)) {
+			var kp = Val.asPtr(Mem.getI64(sd, i * 8));
+			if (!isNonEnum(symOwner, kp)) keys.push(kp);
+		}
+		var descs:Array<FullDesc> = [];
+		for (k in keys) {
+			var dv = getProp(props, k);
+			if (hasExc) return Val.EXC();
+			var d = toPropDesc(dv);
+			if (d == null) return Val.EXC();
+			descs.push(d);
+		}
+		for (i in 0...keys.length) {
+			defineOwnPropDesc(objVal, keys[i], descs[i]);
+			if (hasExc) return Val.EXC();
+		}
+		return objVal;
+	}
+
+	public static function defineOwnPropDesc(objVal:I64, key:Ptr, d:FullDesc):I64 {
 		var o = objBackingPtr(objVal);
 		if (o.isNull()) return throwError("TypeError", "Object.defineProperty called on non-object");
-		var kGet = Heap.internHx("get"), kSet = Heap.internHx("set");
-		var kW = Heap.internHx("writable"), kE = Heap.internHx("enumerable"), kC = Heap.internHx("configurable");
-		var hasGet = inOp(Val.ofStr(kGet), descObj);
-		var hasSet = inOp(Val.ofStr(kSet), descObj);
-		var hasVal = inOp(Val.ofStr(sValue), descObj);
-		var hasW = inOp(Val.ofStr(kW), descObj);
-		var hasE = inOp(Val.ofStr(kE), descObj);
-		var hasC = inOp(Val.ofStr(kC), descObj);
+		var hasGet = d.hasG, hasSet = d.hasS, hasVal = d.hasV, hasW = d.hasW, hasE = d.hasE, hasC = d.hasC;
 		var isAccDesc = hasGet || hasSet;
 		var isDataDesc = hasVal || hasW;
-		if (isAccDesc && isDataDesc) return throwError("TypeError", "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
-		var gVal = hasGet ? getProp(descObj, kGet) : Val.UNDEF();
-		if (hasExc) return Val.EXC();
-		if (hasGet && gVal != Val.UNDEF() && !Val.isFn(gVal)) return throwError("TypeError", "Getter must be a function");
-		var sVal = hasSet ? getProp(descObj, kSet) : Val.UNDEF();
-		if (hasExc) return Val.EXC();
-		if (hasSet && sVal != Val.UNDEF() && !Val.isFn(sVal)) return throwError("TypeError", "Setter must be a function");
-		var vVal = hasVal ? getProp(descObj, sValue) : Val.UNDEF();
-		if (hasExc) return Val.EXC();
-		var wVal = hasW ? truthy(getProp(descObj, kW)) : false;
-		if (hasExc) return Val.EXC();
-		var eVal = hasE ? truthy(getProp(descObj, kE)) : false;
-		if (hasExc) return Val.EXC();
-		var cVal = hasC ? truthy(getProp(descObj, kC)) : false;
-		if (hasExc) return Val.EXC();
+		var gVal = d.g, sVal = d.s, vVal = d.v, wVal = d.w, eVal = d.e, cVal = d.c;
 
 		var curVal = objGetOwn(o, key);
 		var exists = curVal != Val.HOLE();
@@ -1379,8 +1460,7 @@ class Rt {
 		if (Val.isObj(a)) return Mem.getI64(Val.asPtr(a), Val.OBJ_PROTO);
 		if (Val.isArr(a)) return Mem.getI64(Val.asPtr(a), Val.ARR_PROTO);
 		if (Val.isFn(a)) {
-			var fp = Mem.getI64(Val.asPtr(a), Val.FN_PROTO);
-			return (Val.isObj(fp) || Val.isFn(fp)) ? fp : fnProto;
+			return fnProtoOf(Val.asPtr(a));
 		}
 		if (Val.isStr(a)) return strProto;
 		if (Val.isNum(a)) return numProto;
@@ -1397,11 +1477,16 @@ class Rt {
 			if (Val.isObj(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
 			else if (Val.isArr(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.ARR_PROTO);
 			else if (Val.isFn(cur)) {
-				var fp = Mem.getI64(Val.asPtr(cur), Val.FN_PROTO);
-				cur = (Val.isObj(fp) || Val.isFn(fp)) ? fp : fnProto;
+				cur = fnProtoOf(Val.asPtr(cur));
 			} else return cur != Val.NULL() && cur != Val.UNDEF();
 		}
 		return false;
+	}
+
+	// a function's [[Prototype]]: its FN_PROTO slot, where NULL is Function.prototype (none set) and HOLE is null
+	public static inline function fnProtoOf(f:Ptr):I64 {
+		var fp = Mem.getI64(f, Val.FN_PROTO);
+		return (Val.isObj(fp) || Val.isFn(fp)) ? fp : fp == Val.HOLE() ? Val.NULL() : fnProto;
 	}
 
 	public static function setPrototypeOf(objVal:I64, protoVal:I64, throwOnInvalid:Bool):I64 {
@@ -1424,8 +1509,7 @@ class Rt {
 			if (Val.isObj(walk)) walk = Mem.getI64(Val.asPtr(walk), Val.OBJ_PROTO);
 			else if (Val.isArr(walk)) walk = Mem.getI64(Val.asPtr(walk), Val.ARR_PROTO);
 			else if (Val.isFn(walk)) {
-				var fp = Mem.getI64(Val.asPtr(walk), Val.FN_PROTO);
-				walk = (Val.isObj(fp) || Val.isFn(fp)) ? fp : fnProto;
+				walk = fnProtoOf(Val.asPtr(walk));
 			} else break;
 		}
 		if (Val.isObj(objVal)) {
@@ -1449,6 +1533,8 @@ class Rt {
 		} else if (Val.isFn(objVal)) {
 			var f = Val.asPtr(objVal);
 			if (Val.isObj(protoVal)) Heap.markProto(protoVal);
+			// (NULL in the slot is the default, Function.prototype, as the JIT's guards read it: an explicit null is HOLE)
+			if (protoVal == Val.NULL()) protoVal = Val.HOLE();
 			Mem.setI64(f, Val.FN_PROTO, protoVal);
 			Heap.writeBarrierVal(f, protoVal);
 			Heap.bumpEpoch();
@@ -1543,9 +1629,8 @@ class Rt {
 				var r = objGetOwn(pr, key);
 				if (r != Val.HOLE()) return r;
 			}
-			var fp = Mem.getI64(f, Val.FN_PROTO);
-			if (Val.isFn(fp) || Val.isObj(fp)) return getPropWithRecv(fp, recv, key);
-			return getPropWithRecv(fnProto, recv, key);
+			var fp = fnProtoOf(f);
+			return fp == Val.NULL() ? Val.UNDEF() : getPropWithRecv(fp, recv, key);
 		}
 		if (Val.isSym(v)) {
 			if (key == sDescription) {
@@ -3338,7 +3423,7 @@ class Rt {
 				}
 				if (Val.isObj(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
 				else if (Val.isArr(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.ARR_PROTO);
-				else if (Val.isFn(cur)) cur = Mem.getI64(Val.asPtr(cur), Val.FN_PROTO);
+				else if (Val.isFn(cur)) cur = fnProtoOf(Val.asPtr(cur));
 				else break;
 				depth++;
 			}
@@ -5139,9 +5224,13 @@ class Rt {
 				return target;
 			case B_OBJ_CREATE:
 				var proto = argAt(args, argc, 0);
-				var o = Heap.newObj(Val.isObj(proto) ? proto : Val.NULL());
+				if (proto != Val.NULL() && !Val.isObj(proto) && !Val.isArr(proto) && !Val.isFn(proto))
+					return throwError("TypeError", "Object prototype may only be an Object or null: " + Heap.toHx(toStrPtr(proto)));
+				var o = Heap.newObj(proto);
 				// Object.create(null) is almost always a dictionary/hash-map!
 				if (proto == Val.NULL()) Heap.objToDict(o);
+				var props = argAt(args, argc, 1);
+				if (props != Val.UNDEF()) return defineProperties(Val.ofObj(o), props);
 				return Val.ofObj(o);
 			case B_OBJ_HASOWN:
 				var o = argAt(args, argc, 0);
@@ -5190,32 +5279,7 @@ class Rt {
 			case B_OBJ_DEFPROPS:
 				var o = argAt(args, argc, 0);
 				if (!Val.isObj(o) && !Val.isArr(o) && !Val.isFn(o)) return throwError("TypeError", "Object.defineProperties called on non-object");
-				var props = argAt(args, argc, 1);
-				if (Val.isObj(props)) {
-					var ks = getOwnKeysArr(props);
-					var n = Mem.getI32(ks, Val.ARR_LEN);
-					var kd = Mem.getPtr(ks, Val.ARR_DATA);
-					for (i in 0...n) {
-						var kp = Val.asPtr(Mem.getI64(kd, i * 8));
-						var d = getProp(props, kp);
-						if (hasExc) return Val.EXC();
-						defineOwnProp(o, kp, d);
-						if (hasExc) return Val.EXC();
-					}
-					var syms = getOwnSymsArr(props);
-					var sn = Mem.getI32(syms, Val.ARR_LEN);
-					var sd = Mem.getPtr(syms, Val.ARR_DATA);
-					for (i in 0...sn) {
-						var kp = Val.asPtr(Mem.getI64(sd, i * 8));
-						if (!isNonEnum(Val.asPtr(props), kp)) {
-							var d = getProp(props, kp);
-							if (hasExc) return Val.EXC();
-							defineOwnProp(o, kp, d);
-							if (hasExc) return Val.EXC();
-						}
-					}
-				}
-				return o;
+				return defineProperties(o, argAt(args, argc, 1));
 			case B_OBJ_GETDESC:
 				var o = argAt(args, argc, 0);
 				var k = toPropKey(argAt(args, argc, 1));
