@@ -1128,8 +1128,8 @@ class SsaX64 {
 				case SsaOp.BOX_I32:
 					demand[ins.a] = true;
 				case SsaOp.LOAD_ARR_F64 | SsaOp.LOAD_ARR_HOLEY | SsaOp.LOAD_ARR_HOLEY_DBL | SsaOp.LOAD_ARR_I32
-					| SsaOp.LOAD_ARR_INT_HOLEY | SsaOp.LOAD_ARR_INT_HOLEY_I32 | SsaOp.LOAD_ARR_VAL
-					| SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_INT_HOLEY | SsaOp.STORE_ARR_VAL:
+					| SsaOp.LOAD_ARR_INT_HOLEY | SsaOp.LOAD_ARR_INT_HOLEY_I32 | SsaOp.LOAD_ARR_VAL | SsaOp.LOAD_ARR_I32_HOLEY
+					| SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_INT_HOLEY | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_I32_HOLEY:
 					if (ins.b >= 0) demand[ins.b] = true;
 				default:
 			}
@@ -1140,7 +1140,7 @@ class SsaX64 {
 			zext[ins.id] = switch ins.op {
 				case SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF | SsaOp.MUL_I32 | SsaOp.MUL_I32_OVF
 					| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.NEG_I32_OVF | SsaOp.BNOT_I32
-					| SsaOp.MIN_I32 | SsaOp.MAX_I32 | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_I32 | SsaOp.CONST_I32:
+					| SsaOp.MIN_I32 | SsaOp.MAX_I32 | SsaOp.LOAD_ARR_LEN | SsaOp.LOAD_ARR_I32 | SsaOp.LOAD_ARR_I32_HOLEY | SsaOp.CONST_I32:
 					true;
 				case SsaOp.UNBOX_I32:
 					// the int path keeps the tag in the upper half unless a use needs it zero or the
@@ -2108,7 +2108,40 @@ class SsaX64 {
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
 				a.movsdRM(xd, JitX64.mem(dp, 0, ri, 8));
+				if (ins.imm == 1) {
+					// a Float64Array element: any NaN becomes the canonical NaN (a NaN with tag bits would box as a tagged value)
+					var isNan = a.newLabel(), got = a.newLabel();
+					a.ucomisdRR(xd, xd);
+					a.jcc(CC.P, isNan);
+					a.bind(got);
+					cold.push(() -> {
+						a.bind(isNan);
+						movI64(Asm.RAX, Val.CANON_NAN());
+						a.movqXR(xd, Asm.RAX);
+						a.jmp(got);
+					});
+				}
 				putFpr(ins.id, xd);
+
+			case SsaOp.LOAD_ARR_I32_HOLEY:
+				// HOLE_I32 is a hole (deopt) unless the array is ELEM_INT, where it is that int
+				var d = gdst(ins.id);
+				var dp = getGpr(ins.a, Asm.RAX);
+				var ri = idxGpr(ins.b, Asm.RCX);
+				a.load(4, d, JitX64.mem(dp, 0, ri, 4));
+				a.aluRI(Asm.CMP, 4, d, Val.HOLE_I32);
+				var maybeHole = a.newLabel(), got = a.newLabel();
+				a.jcc(CC.E, maybeHole);
+				a.bind(got);
+				putGpr(ins.id, d);
+				var deopt = deoptLabels[ins.deoptId], arrId = ins.c;
+				cold.push(() -> {
+					a.bind(maybeHole);
+					var rArr = getGpr(arrId, Asm.RDX);
+					a.aluMI(Asm.CMP, 4, JitX64.mem(rArr, Val.ARR_KIND), Val.ELEM_INT);
+					a.jcc(CC.NE, deopt);
+					a.jmp(got);
+				});
 
 			case SsaOp.LOAD_ARR_INT_HOLEY:
 				var dp = getGpr(ins.a, Asm.RCX);
@@ -2206,6 +2239,29 @@ class SsaX64 {
 				var ri = idxGpr(ins.b, Asm.RCX);
 				var rv = getGpr(ins.c, Asm.RDX);
 				a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
+
+			case SsaOp.STORE_ARR_I32_HOLEY:
+				// storing the int HOLE_I32 is only an int in an ELEM_INT array: otherwise deopt (the runtime transitions)
+				var dp = getGpr(ins.a, Asm.RAX);
+				var ri = idxGpr(ins.b, Asm.RCX);
+				var rv = getGpr(ins.c, Asm.RDX);
+				if (SsaOp.neverHoleI32(fn, ins.c)) {
+					a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
+				} else {
+					var isHoleBits = a.newLabel(), st = a.newLabel();
+					a.aluRI(Asm.CMP, 4, rv, Val.HOLE_I32);
+					a.jcc(CC.E, isHoleBits);
+					a.bind(st);
+					a.store(4, JitX64.mem(dp, 0, ri, 4), rv);
+					var deopt = deoptLabels[ins.deoptId], arrId = ins.args[0];
+					cold.push(() -> {
+						a.bind(isHoleBits);
+						var rArr = getGpr(arrId, Asm.R11);
+						a.aluMI(Asm.CMP, 4, JitX64.mem(rArr, Val.ARR_KIND), Val.ELEM_INT);
+						a.jcc(CC.NE, deopt);
+						a.jmp(st);
+					});
+				}
 
 			case SsaOp.STORE_ARR_F64:
 				var dp = getGpr(ins.a, Asm.RAX);
@@ -2645,12 +2701,20 @@ class SsaX64 {
 					a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 					a.jmp(done);
 					a.bind(notVal);
+					var isHi = a.newLabel();
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_INT); a.jcc(CC.E, isHi);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.A, slow); // ELEM_HOLEY(3) or ELEM_HOLEY_DBL(4)
 					a.load(8, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 8));
 					aluRipConst(Asm.CMP, Asm.RAX, Val.HOLE()); a.jcc(CC.E, slow);
 					a.bind(done);
 					putGpr(ins.id, Asm.RAX);
 					cold.push(() -> {
+						// ELEM_HOLEY_INT (a hole goes the slow way)
+						a.bind(isHi);
+						a.load(4, Asm.RAX, JitX64.mem(Asm.RDX, 0, Asm.RCX, 4));
+						a.aluRI(Asm.CMP, 4, Asm.RAX, Val.HOLE_I32); a.jcc(CC.E, slow);
+						boxIntTag(Asm.RAX);
+						a.jmp(done);
 						a.bind(slow);
 						getGprIn(ins.a, Asm.RAX);
 						getGprIn(ins.b, Asm.RCX);
@@ -2753,6 +2817,16 @@ class SsaX64 {
 					a.store(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), Asm.RCX);
 					a.jmp(done);
 					a.bind(appNotInt);
+					var appNotHi = a.newLabel();
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_INT); a.jcc(CC.NE, appNotHi);
+					cmpTint(Asm.RDX); a.jcc(CC.B, slow);
+					a.aluRI(Asm.CMP, 4, Asm.RDX, Val.HOLE_I32); a.jcc(CC.E, slow);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(4, JitX64.mem(Asm.R11, 0, Asm.RCX, 4), Asm.RDX);
+					a.aluRI(Asm.ADD, 4, Asm.RCX, 1);
+					a.store(4, JitX64.mem(Asm.RAX, Val.ARR_LEN), Asm.RCX);
+					a.jmp(done);
+					a.bind(appNotHi);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_VAL); a.jcc(CC.B, slow);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY); a.jcc(CC.A, slow);
 					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
@@ -2792,6 +2866,14 @@ class SsaX64 {
 					emitWb(Asm.RAX, ins.c);
 					a.jmp(done);
 					a.bind(notHoley);
+					var notHi = a.newLabel();
+					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_INT); a.jcc(CC.NE, notHi);
+					cmpTint(Asm.RDX); a.jcc(CC.B, slow);
+					a.aluRI(Asm.CMP, 4, Asm.RDX, Val.HOLE_I32); a.jcc(CC.E, slow);
+					a.load(8, Asm.R11, JitX64.mem(Asm.RAX, Val.ARR_DATA));
+					a.store(4, JitX64.mem(Asm.R11, 0, Asm.RCX, 4), Asm.RDX);
+					a.jmp(done);
+					a.bind(notHi);
 					a.aluRI(Asm.CMP, 4, Asm.R11, Val.ELEM_HOLEY_DBL); a.jcc(CC.NE, slow);
 					var hdNonDbl = a.newLabel();
 					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, hdNonDbl);

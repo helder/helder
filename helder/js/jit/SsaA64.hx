@@ -1919,7 +1919,40 @@ class SsaA64 {
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
 				var fd = dstFpr(ins.id, 0);
 				ldrDR(fd, dp, ri);
+				if (ins.imm == 1) {
+					// a Float64Array element: any NaN becomes the canonical NaN (a NaN with tag bits would box as a tagged value)
+					var isNan = a.newLabel(), got = a.newLabel();
+					a.fcmp(fd, fd);
+					a.bcond(Asm.VS, isNan);
+					a.bind(got);
+					cold.push(() -> {
+						a.bind(isNan);
+						movI64(16, Val.CANON_NAN());
+						a.fmovFromGpr(fd, 16);
+						a.bLabel(got);
+					});
+				}
 				putFpr(ins.id, fd);
+
+			case SsaOp.LOAD_ARR_I32_HOLEY:
+				// HOLE_I32 is a hole (deopt) unless the array is ELEM_INT, where it is that int
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
+				a.movI(false, 16, 0x80000000, 0);
+				a.cmpR(false, d, 16);
+				var maybeHole = a.newLabel(), got = a.newLabel();
+				a.bcond(Asm.EQ, maybeHole);
+				a.bind(got);
+				putGpr(ins.id, d);
+				var deopt = deoptLabels[ins.deoptId], arrId = ins.c;
+				cold.push(() -> {
+					a.bind(maybeHole);
+					var rArr = getGpr(arrId, 2);
+					a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
+					a.cbz(false, 17, deopt, true); // cbnz: not ELEM_INT -> a hole
+					a.bLabel(got);
+				});
 
 			case SsaOp.LOAD_ARR_INT_HOLEY:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rArr = getGpr(ins.c, 2);
@@ -2009,6 +2042,28 @@ class SsaA64 {
 			case SsaOp.STORE_ARR_I32:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
 				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
+
+			case SsaOp.STORE_ARR_I32_HOLEY:
+				// storing the int HOLE_I32 is only an int in an ELEM_INT array: otherwise deopt (the runtime transitions)
+				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
+				if (SsaOp.neverHoleI32(fn, ins.c)) {
+					a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
+				} else {
+					var isHoleBits = a.newLabel(), st = a.newLabel();
+					a.movI(false, 16, 0x80000000, 0);
+					a.cmpR(false, rv, 16);
+					a.bcond(Asm.EQ, isHoleBits);
+					a.bind(st);
+					a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
+					var deopt = deoptLabels[ins.deoptId], arrId = ins.args[0];
+					cold.push(() -> {
+						a.bind(isHoleBits);
+						var rArr = getGpr(arrId, 3);
+						a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
+						a.cbz(false, 17, deopt, true); // cbnz: not ELEM_INT -> deopt
+						a.bLabel(st);
+					});
+				}
 
 			case SsaOp.STORE_ARR_F64:
 				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
@@ -2485,11 +2540,20 @@ class SsaA64 {
 					a.ldstR(true, 8, false, true, d, 16, 1, true, 6);
 					a.bLabel(done);
 					a.bind(notVal);
+					var isHi = a.newLabel();
+					a.cmpI(false, 17, Val.ELEM_HOLEY_INT); a.bcond(Asm.EQ, isHi);
 					a.cmpI(false, 17, Val.ELEM_HOLEY_DBL); a.bcond(Asm.HI, slow); // ELEM_HOLEY(3) or ELEM_HOLEY_DBL(4)
 					a.ldstR(true, 8, false, true, 17, 16, 1, true, 6);
 					movI64(2, Val.HOLE());
 					a.cmpR(true, 17, 2); a.bcond(Asm.EQ, slow);
 					a.movR(true, d, 17);
+					a.bLabel(done);
+					// ELEM_HOLEY_INT (a hole goes the slow way)
+					a.bind(isHi);
+					a.ldstR(true, 4, false, false, 17, 16, 1, true, 6);
+					a.movI(false, 2, 0x80000000, 0);
+					a.cmpR(false, 17, 2); a.bcond(Asm.EQ, slow);
+					boxIntTag(d, 17);
 					a.bind(done);
 					putGpr(ins.id, d);
 					cold.push(() -> {
@@ -2582,6 +2646,17 @@ class SsaA64 {
 					a.ldst(false, 4, false, false, 17, 16, Val.ARR_LEN);
 					a.bLabel(done);
 					a.bind(appNotInt);
+					var appNotHi = a.newLabel();
+					a.cmpI(false, 3, Val.ELEM_HOLEY_INT); a.bcond(Asm.NE, appNotHi);
+					a.movI(true, 5, 0, 0xFFFF0000);
+					a.cmpR(true, 2, 5); a.bcond(Asm.LO, slow);
+					a.movI(false, 5, 0x80000000, 0);
+					a.cmpR(false, 2, 5); a.bcond(Asm.EQ, slow); // HOLE_I32: a transition
+					a.ldstR(false, 4, false, false, 2, 4, 1, true, 6);
+					a.addSubI(0, false, 17, 17, 1);
+					a.ldst(false, 4, false, false, 17, 16, Val.ARR_LEN);
+					a.bLabel(done);
+					a.bind(appNotHi);
 					a.cmpI(false, 3, Val.ELEM_VAL); a.bcond(Asm.LO, slow);
 					a.cmpI(false, 3, Val.ELEM_HOLEY); a.bcond(Asm.HI, slow);
 					a.ldstR(false, 8, false, true, 2, 4, 1, true, 6);
@@ -2607,6 +2682,15 @@ class SsaA64 {
 					emitWb(16, ins.c);
 					a.bLabel(done);
 					a.bind(notHoley);
+					var notHi = a.newLabel();
+					a.cmpI(false, 17, Val.ELEM_HOLEY_INT); a.bcond(Asm.NE, notHi);
+					a.movI(true, 5, 0, 0xFFFF0000);
+					a.cmpR(true, 2, 5); a.bcond(Asm.LO, slow);
+					a.movI(false, 5, 0x80000000, 0);
+					a.cmpR(false, 2, 5); a.bcond(Asm.EQ, slow); // HOLE_I32: a transition
+					a.ldstR(false, 4, false, false, 2, 4, 1, true, 6);
+					a.bLabel(done);
+					a.bind(notHi);
 					a.cmpI(false, 17, Val.ELEM_HOLEY_DBL); a.bcond(Asm.NE, slow);
 					var hdNonDbl = a.newLabel();
 					cmpTmin(2); a.bcond(Asm.HS, hdNonDbl);

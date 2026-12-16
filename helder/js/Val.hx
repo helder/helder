@@ -183,20 +183,31 @@ class Val {
 	public static inline var ELEM_DBL       = 1; // packed float64 (8B)
 	public static inline var ELEM_VAL       = 2; // packed Val (8B)
 	public static inline var ELEM_HOLEY     = 3; // holey Val (8B, may contain HOLE)
-	public static inline var ELEM_HOLEY_DBL = 4; // holey float64 (8B, non-hole = raw f64 < TAG_MIN, hole = Val.HOLE())
-	public static inline var ELEM_U8        = 5; // Uint8Array (1B)
-	public static inline var ELEM_I32       = 6; // Int32Array (4B)
-	public static inline var ELEM_F64       = 7; // Float64Array (8B)
-	public static inline var ELEM_U32       = 8; // Uint32Array (4B)
-	public static inline var ELEM_I8        = 9; // Int8Array (1B)
-	public static inline var ELEM_I16       = 10; // Int16Array (2B)
-	public static inline var ELEM_U16       = 11; // Uint16Array (2B)
-	public static inline var ELEM_F32       = 12; // Float32Array (4B)
-	public static inline var ELEM_U8C       = 13; // Uint8ClampedArray (1B)
+	// holey float64 (8B): a non-hole is a double's bits, always < TAG_MIN (every double a store can see is
+	// canonical: see Val.ofDbl, and typed-array loads canonicalize); the hole is Val.HOLE(), a NaN bit
+	// pattern no double ever has, so it never aliases a user NaN
+	public static inline var ELEM_HOLEY_DBL = 4;
+	// holey int32 (4B): an element is an int32 other than HOLE_I32, a hole is HOLE_I32; storing the int
+	// HOLE_I32 itself moves the array to ELEM_HOLEY_DBL
+	public static inline var ELEM_HOLEY_INT = 5;
+	public static inline var ELEM_U8        = 6; // Uint8Array (1B); every kind from here on is a TypedArray
+	public static inline var ELEM_I32       = 7; // Int32Array (4B)
+	public static inline var ELEM_F64       = 8; // Float64Array (8B)
+	public static inline var ELEM_U32       = 9; // Uint32Array (4B)
+	public static inline var ELEM_I8        = 10; // Int8Array (1B)
+	public static inline var ELEM_I16       = 11; // Int16Array (2B)
+	public static inline var ELEM_U16       = 12; // Uint16Array (2B)
+	public static inline var ELEM_F32       = 13; // Float32Array (4B)
+	public static inline var ELEM_U8C       = 14; // Uint8ClampedArray (1B)
+	public static inline var HOLE_I32       = -2147483647 - 1; // the hole of ELEM_HOLEY_INT
 
-	public static inline var EIC_BIT_OBJ     = 1 << 14; // 0x4000: keyed-object IC seen
-	public static inline var EIC_BIT_STR     = 1 << 15; // 0x8000: string charAt seen
-	public static inline var EIC_BIT_OBJ_INT = 1 << 16; // 0x10000: dense integer-indexed Obj seen
+	public static inline function isHoleyKind(kind:Int):Bool {
+		return kind == ELEM_HOLEY || kind == ELEM_HOLEY_DBL || kind == ELEM_HOLEY_INT;
+	}
+
+	public static inline var EIC_BIT_OBJ     = 1 << 15; // keyed-object IC seen
+	public static inline var EIC_BIT_STR     = 1 << 16; // string charAt seen
+	public static inline var EIC_BIT_OBJ_INT = 1 << 17; // dense integer-indexed Obj seen
 
 	// Dict (40 bytes):
 	// [0]=count(i32), [4]=mask(i32), [8]=used(i32), [12]=orderCount(i32),
@@ -1962,7 +1973,7 @@ class Heap {
 
 	public static inline function elemSize(kind:Int):Int {
 		return switch kind {
-			case Val.ELEM_INT | Val.ELEM_I32 | Val.ELEM_U32 | Val.ELEM_F32: 4;
+			case Val.ELEM_INT | Val.ELEM_HOLEY_INT | Val.ELEM_I32 | Val.ELEM_U32 | Val.ELEM_F32: 4;
 			case Val.ELEM_U8 | Val.ELEM_I8 | Val.ELEM_U8C: 1;
 			case Val.ELEM_I16 | Val.ELEM_U16: 2;
 			case _: 8;
@@ -1991,6 +2002,7 @@ class Heap {
 			Mem.setPtr(a, Val.ARR_DATA, data);
 			Mem.setI64(a, Val.ARR_PROTO, proto);
 			Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+			if (Val.isHoleyKind(kind)) fillHoles(data, kind, 0, len);
 			return a;
 		}
 		if (dataBytes > 0) {
@@ -2007,7 +2019,39 @@ class Heap {
 		Mem.setPtr(a, Val.ARR_DATA, data);
 		Mem.setI64(a, Val.ARR_PROTO, proto);
 		Mem.setPtr(a, Val.ARR_PROPS, Ptr.nil());
+		if (Val.isHoleyKind(kind)) fillHoles(data, kind, 0, len);
 		return a;
+	}
+
+	// Writes holes into [from, to) of a holey kind's data.
+	public static function fillHoles(data:Ptr, kind:Int, from:Int, to:Int) {
+		if (kind == Val.ELEM_HOLEY_INT) {
+			for (k in from...to) Mem.setI32(data, k * 4, Val.HOLE_I32);
+		} else {
+			var hole = Val.HOLE();
+			for (k in from...to) Mem.setI64(data, k * 8, hole);
+		}
+	}
+
+	// Makes room for holes in [len, to) (a write past the length, or a longer length) and writes them;
+	// a packed array becomes the holey kind of its element type first.
+	public static function arrExtendHoley(a:Ptr, to:Int) {
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		var hk = holeyKindOf(kind);
+		if (hk != kind) arrTransition(a, hk);
+		arrGrow(a, to);
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		fillHoles(Mem.getPtr(a, Val.ARR_DATA), hk, len, to);
+		Mem.setI32(a, Val.ARR_LEN, to);
+	}
+
+	public static inline function holeyKindOf(kind:Int):Int {
+		return switch kind {
+			case Val.ELEM_INT: Val.ELEM_HOLEY_INT;
+			case Val.ELEM_DBL: Val.ELEM_HOLEY_DBL;
+			case Val.ELEM_VAL: Val.ELEM_HOLEY;
+			case _: kind;
+		}
 	}
 
 	public static function newArrHoley(len:Int, proto:I64):Ptr {
@@ -2091,7 +2135,25 @@ class Heap {
 			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY);
 			return;
 		}
-		if (oldKind == Val.ELEM_HOLEY_DBL && newKind == Val.ELEM_VAL) {
+		if (oldKind == Val.ELEM_DBL && newKind == Val.ELEM_HOLEY_DBL) {
+			// a DBL element is a canonical double (< TAG_MIN), so it is already a HOLEY_DBL element
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY_DBL);
+			return;
+		}
+		if (oldKind == Val.ELEM_INT && newKind == Val.ELEM_HOLEY_INT) {
+			// HOLE_I32 is an int a packed array can hold: such an array has to take a wider holey kind
+			for (i in 0...len) {
+				if (Mem.getI32(old, i * 4) == Val.HOLE_I32) { arrTransition(a, Val.ELEM_HOLEY_DBL); return; }
+			}
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_HOLEY_INT);
+			return;
+		}
+		if (oldKind == Val.ELEM_HOLEY_INT && newKind == Val.ELEM_INT) {
+			// only when no element is a hole (the caller knows)
+			Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
+			return;
+		}
+		if ((oldKind == Val.ELEM_HOLEY_DBL || oldKind == Val.ELEM_HOLEY) && newKind == Val.ELEM_VAL) {
 			var hole = Val.HOLE();
 			var undef = Val.UNDEF();
 			for (i in 0...len) {
@@ -2101,17 +2163,24 @@ class Heap {
 			return;
 		}
 		if (len == 0 && old == a.add(Val.ARR_INLINE) && newKind < Val.ELEM_U8) {
-			Mem.setI32(a, Val.ARR_CAP, newKind == Val.ELEM_INT ? Val.ARR_INLINE_INT_CAP : Val.ARR_INLINE_VAL_CAP);
+			Mem.setI32(a, Val.ARR_CAP, elemSize(newKind) == 4 ? Val.ARR_INLINE_INT_CAP : Val.ARR_INLINE_VAL_CAP);
 			Mem.setI32(a, Val.ARR_KIND, newKind);
 			return;
 		}
 		var ncap = cap < len ? len : cap;
 		var neu = ncap > 0 ? rawAlloc(ncap * 8) : Ptr.nil();
 		if (oldKind == Val.ELEM_INT) {
-			if (newKind == Val.ELEM_DBL) {
+			if (newKind == Val.ELEM_DBL || newKind == Val.ELEM_HOLEY_DBL) {
 				for (i in 0...len) Mem.setF64(neu, i * 8, (Mem.getI32(old, i * 4) : Float));
 			} else {
 				for (i in 0...len) Mem.setI64(neu, i * 8, Val.ofInt(Mem.getI32(old, i * 4)));
+			}
+		} else if (oldKind == Val.ELEM_HOLEY_INT) {
+			// to HOLEY_DBL or HOLEY: the holes stay holes; to VAL they read as undefined
+			var hole = newKind == Val.ELEM_VAL ? Val.UNDEF() : Val.HOLE();
+			for (i in 0...len) {
+				var v = Mem.getI32(old, i * 4);
+				Mem.setI64(neu, i * 8, v == Val.HOLE_I32 ? hole : (newKind == Val.ELEM_HOLEY_DBL || newKind == Val.ELEM_DBL ? Mem.f64Bits((v : Float)) : Val.ofInt(v)));
 			}
 		} else if (oldKind == Val.ELEM_DBL) {
 			for (i in 0...len) Mem.setI64(neu, i * 8, Val.ofDbl(Mem.getF64(old, i * 8)));
@@ -2141,9 +2210,12 @@ class Heap {
 	@:noInline
 	static function arrGetSlow(a:Ptr, idx:Int, kind:Int, data:Ptr):I64 {
 		return switch kind {
+			case Val.ELEM_HOLEY_INT:
+				var v = Mem.getI32(data, idx * 4);
+				v == Val.HOLE_I32 ? holeGet(a, idx) : Val.ofInt(v);
 			case Val.ELEM_HOLEY | Val.ELEM_HOLEY_DBL:
 				var v = Mem.getI64(data, idx * 8);
-				v == Val.HOLE() ? Val.UNDEF() : v;
+				v == Val.HOLE() ? holeGet(a, idx) : v;
 			case Val.ELEM_U8 | Val.ELEM_U8C: Val.ofInt(Mem.getU8(data, idx));
 			case Val.ELEM_I8: Val.ofInt(Mem.getI8(data, idx));
 			case Val.ELEM_I16: Val.ofInt(Mem.getI16(data, idx * 2));
@@ -2169,6 +2241,10 @@ class Heap {
 			}
 			if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) && Val.isNum(val)) {
 				Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
+				return;
+			}
+			if (kind == Val.ELEM_HOLEY_INT && Val.isInt(val) && Val.asInt(val) != Val.HOLE_I32) {
+				Mem.setI32(data, idx * 4, Val.asInt(val));
 				return;
 			}
 			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
@@ -2217,23 +2293,11 @@ class Heap {
 			}
 			return;
 		}
-		// Holey write past len?
+		// A write past the length leaves holes: the array takes the holey kind of its elements
 		if (idx > len) {
-			if (kind == Val.ELEM_HOLEY_DBL && Val.isNum(val)) {
-				arrGrow(a, idx + 1);
-				var data = Mem.getPtr(a, Val.ARR_DATA);
-				for (k in len...idx) Mem.setI64(data, k * 8, Val.HOLE());
-				Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
-				Mem.setI32(a, Val.ARR_LEN, idx + 1);
-				return;
-			}
-			if (kind != Val.ELEM_HOLEY) { arrTransition(a, Val.ELEM_HOLEY); kind = Val.ELEM_HOLEY; }
-			arrGrow(a, idx + 1);
-			var data = Mem.getPtr(a, Val.ARR_DATA);
-			for (k in len...idx) Mem.setI64(data, k * 8, Val.HOLE());
-			Mem.setI64(data, idx * 8, val);
-			Mem.setI32(a, Val.ARR_LEN, idx + 1);
-			return;
+			arrExtendHoley(a, idx);
+			kind = Mem.getI32(a, Val.ARR_KIND);
+			len = idx;
 		}
 		// Check element kind transition
 		if (kind == Val.ELEM_INT) {
@@ -2245,22 +2309,62 @@ class Heap {
 			if (!Val.isNum(val)) { arrTransition(a, Val.ELEM_VAL); kind = Val.ELEM_VAL; }
 		} else if (kind == Val.ELEM_HOLEY_DBL) {
 			if (!Val.isNum(val)) { arrTransition(a, Val.ELEM_HOLEY); kind = Val.ELEM_HOLEY; }
+		} else if (kind == Val.ELEM_HOLEY_INT) {
+			if (!Val.isInt(val) || Val.asInt(val) == Val.HOLE_I32) {
+				kind = Val.isNum(val) ? Val.ELEM_HOLEY_DBL : Val.ELEM_HOLEY;
+				arrTransition(a, kind);
+			}
 		}
 		if (idx == len) {
 			arrGrow(a, len + 1);
 			Mem.setI32(a, Val.ARR_LEN, len + 1);
 		}
 		var data = Mem.getPtr(a, Val.ARR_DATA);
-		if (kind == Val.ELEM_INT) Mem.setI32(data, idx * 4, Val.asInt(val));
+		if (kind == Val.ELEM_INT || kind == Val.ELEM_HOLEY_INT) Mem.setI32(data, idx * 4, Val.asInt(val));
 		else if (kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
 		else Mem.setI64(data, idx * 8, val);
 	}
 
+	// Whether idx is an element of a (not a hole); a plain array's holes are its only missing indices below its length.
 	public static inline function arrHas(a:Ptr, idx:Int):Bool {
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		if (idx < 0 || idx >= len) return false;
 		var kind = Mem.getI32(a, Val.ARR_KIND);
-		return (kind != Val.ELEM_HOLEY && kind != Val.ELEM_HOLEY_DBL) || Mem.getI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8) != Val.HOLE();
+		return !Val.isHoleyKind(kind) || !arrIsHole(Mem.getPtr(a, Val.ARR_DATA), kind, idx) || holeHas(a, idx);
+	}
+
+	// A hole is a missing own element: reading it, or asking whether the index is there, goes on to the
+	// prototype chain (Array.prototype[i] = x shows through every hole at i).
+	@:noInline
+	static function holeGet(a:Ptr, idx:Int):I64 {
+		var proto = Mem.getI64(a, Val.ARR_PROTO);
+		return Val.isNullish(proto) ? Val.UNDEF() : Rt.getElemSlow(proto, Val.ofInt(idx), Ptr.nil());
+	}
+
+	@:noInline
+	static function holeHas(a:Ptr, idx:Int):Bool {
+		var proto = Mem.getI64(a, Val.ARR_PROTO);
+		return !Val.isNullish(proto) && Rt.inOp(Val.ofInt(idx), proto);
+	}
+
+	// Whether idx is an own element of a (a hole is not; the prototype chain is not looked at).
+	public static inline function arrHasOwn(a:Ptr, idx:Int):Bool {
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		return idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN) && (!Val.isHoleyKind(kind) || !arrIsHole(Mem.getPtr(a, Val.ARR_DATA), kind, idx));
+	}
+
+	public static inline function arrIsHole(data:Ptr, kind:Int, idx:Int):Bool {
+		return kind == Val.ELEM_HOLEY_INT ? Mem.getI32(data, idx * 4) == Val.HOLE_I32 : Mem.getI64(data, idx * 8) == Val.HOLE();
+	}
+
+	// Makes idx (< length) a hole (delete): a packed array takes its holey kind.
+	public static function arrMakeHole(a:Ptr, idx:Int) {
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		var hk = holeyKindOf(kind);
+		if (hk != kind) arrTransition(a, hk);
+		hk = Mem.getI32(a, Val.ARR_KIND);
+		var data = Mem.getPtr(a, Val.ARR_DATA);
+		if (hk == Val.ELEM_HOLEY_INT) Mem.setI32(data, idx * 4, Val.HOLE_I32) else Mem.setI64(data, idx * 8, Val.HOLE());
 	}
 
 	public static function arrPush(a:Ptr, val:I64):Int {
@@ -2276,6 +2380,11 @@ class Heap {
 			}
 			if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) && Val.isNum(val)) {
 				Mem.setI64(data, len * 8, Val.ofDbl(Val.toNumFast(val)));
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return len + 1;
+			}
+			if (kind == Val.ELEM_HOLEY_INT && Val.isInt(val) && Val.asInt(val) != Val.HOLE_I32) {
+				Mem.setI32(data, len * 4, Val.asInt(val));
 				Mem.setI32(a, Val.ARR_LEN, len + 1);
 				return len + 1;
 			}

@@ -5153,6 +5153,15 @@ class JitA64 {
 		checkExc();
 	}
 
+	// x0 = a Float64Array element as a Val: its bits can be any NaN, and a NaN goes the slow way (which
+	// canonicalizes it), since a NaN with tag bits would read as a tagged value.
+	function emitLoadF64Canon(rData:Int, rIdx:Int, slow:Int) {
+		a.ldstR(true, 8, false, true, 0, rData, rIdx, true, 6);
+		a.fmovFromGpr(Asm.D0, 0);
+		a.fcmp(Asm.D0, Asm.D0);
+		a.bcond(Asm.VS, slow);
+	}
+
 	// ---- Inline Packed-Array GET_ELEM ----
 	function emitGetElemIC(ra:Int, rb:Int, rk:Int, eicIdx:Int) {
 		var eic = p.elemIcs.add(eicIdx * Val.EIC_SIZE);
@@ -5247,10 +5256,16 @@ class JitA64 {
 				a.cmpI(false, 17, Val.ELEM_HOLEY_DBL); a.bcond(Asm.NE, slow);
 				a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
 				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, slow);
+			} else if (kinds == (1 << Val.ELEM_HOLEY_INT)) {
+				a.cmpI(false, 17, Val.ELEM_HOLEY_INT); a.bcond(Asm.NE, slow);
+				a.ldstR(true, 4, false, false, 0, 16, rIdx, true, 6);
+				a.movI(false, 17, 0x80000000, 0);
+				a.cmpR(false, 0, 17); a.bcond(Asm.EQ, slow); // a hole
+				a.logicR(1, true, 0, 0, R_TINT);
 			} else if (kinds == (1 << Val.ELEM_F64) || kinds == (1 << Val.ELEM_I32) || kinds == (1 << Val.ELEM_U8)) {
 				var preferKind = kinds == (1 << Val.ELEM_F64) ? Val.ELEM_F64 : (kinds == (1 << Val.ELEM_I32) ? Val.ELEM_I32 : Val.ELEM_U8);
 				a.cmpI(false, 17, preferKind); a.bcond(Asm.NE, slow);
-				if (preferKind == Val.ELEM_F64) a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
+				if (preferKind == Val.ELEM_F64) emitLoadF64Canon(16, rIdx, slow);
 				else if (preferKind == Val.ELEM_I32) { a.ldstR(true, 4, false, false, 0, 16, rIdx, true, 6); a.logicR(1, true, 0, 0, R_TINT); }
 				else { a.ldstR(true, 1, false, false, 0, 16, rIdx, false, 6); a.logicR(1, true, 0, 0, R_TINT); }
 			} else {
@@ -5274,7 +5289,7 @@ class JitA64 {
 					case Val.ELEM_VAL:   [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL];
 					case Val.ELEM_HOLEY: [Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_VAL, Val.ELEM_DBL, Val.ELEM_INT];
 					case Val.ELEM_HOLEY_DBL: [Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_INT];
-					case _:              [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL, Val.ELEM_HOLEY];
+					case _:              [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_INT];
 				};
 				for (ki in 0...order.length) {
 					var k = order[ki];
@@ -5283,14 +5298,19 @@ class JitA64 {
 					if (k == Val.ELEM_INT) {
 						a.ldstR(true, 4, false, false, 0, 16, rIdx, true, 6);
 						a.logicR(1, true, 0, 0, R_TINT);
-					} else if (k == Val.ELEM_DBL || k == Val.ELEM_F64 || k == Val.ELEM_VAL) {
+					} else if (k == Val.ELEM_F64) {
+						emitLoadF64Canon(16, rIdx, slow);
+					} else if (k == Val.ELEM_HOLEY_INT) {
+						a.ldstR(true, 4, false, false, 0, 16, rIdx, true, 6);
+						a.movI(false, 17, 0x80000000, 0);
+						a.cmpR(false, 0, 17); a.bcond(Asm.EQ, slow); // a hole
+						a.logicR(1, true, 0, 0, R_TINT);
+					} else if (k == Val.ELEM_DBL || k == Val.ELEM_VAL) {
 						a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
 					} else {
 						a.ldstR(true, 8, false, true, 0, 16, rIdx, true, 6);
 						movI64(17, Val.HOLE());
-						a.cmpR(true, 0, 17);
-						movI64(17, Val.UNDEF());
-						a.csel(true, 0, 17, 0, Asm.EQ);
+						a.cmpR(true, 0, 17); a.bcond(Asm.EQ, slow); // a hole reads the prototype chain
 					}
 					if (ki + 1 < order.length) { a.bLabel(done); a.bind(nxt); }
 				}
@@ -5591,9 +5611,11 @@ class JitA64 {
 				else if (kinds == (1 << Val.ELEM_F64)) Val.ELEM_F64
 				else if (kinds == (1 << Val.ELEM_I32)) Val.ELEM_I32
 				else if (kinds == (1 << Val.ELEM_U8))  Val.ELEM_U8
+				else if (kinds == (1 << Val.ELEM_HOLEY_INT)) Val.ELEM_HOLEY_INT
 				else -1;
 
-			if (preferKind == Val.ELEM_F64 || preferKind == Val.ELEM_HOLEY_DBL || preferKind == Val.ELEM_I32 || preferKind == Val.ELEM_U8) {
+			if (preferKind == Val.ELEM_F64 || preferKind == Val.ELEM_HOLEY_DBL || preferKind == Val.ELEM_I32 || preferKind == Val.ELEM_U8
+				|| preferKind == Val.ELEM_HOLEY_INT) {
 				a.cmpI(false, 17, preferKind); a.bcond(Asm.NE, slow);
 				if (preferKind == Val.ELEM_F64 || preferKind == Val.ELEM_HOLEY_DBL) {
 					if (kVal) {
@@ -5607,8 +5629,13 @@ class JitA64 {
 						a.bind(doSt);
 					}
 					a.ldstR(false, 8, false, true, 3, 16, rIdx, true, 6);
-				} else if (preferKind == Val.ELEM_I32) {
+				} else if (preferKind == Val.ELEM_I32 || preferKind == Val.ELEM_HOLEY_INT) {
 					if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow); }
+					if (preferKind == Val.ELEM_HOLEY_INT) {
+						// the int HOLE_I32 is the hole: storing it goes the slow way (a transition)
+						a.movI(false, 3, 0x80000000, 0);
+						a.cmpR(false, rVal, 3); a.bcond(Asm.EQ, slow);
+					}
 					a.ldstR(false, 4, false, false, rVal, 16, rIdx, true, 6);
 				} else {
 					if (!kVal) { a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow); }

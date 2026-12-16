@@ -195,7 +195,7 @@ class SsaOpt {
 				if (ins.deoptId >= 0 || SsaOp.isCall(ins.op)
 					|| ins.op == SsaOp.LOAD_SLOT || ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES
 					|| ins.op == SsaOp.GET_PROP_POLY || ins.op == SsaOp.STORE_GLOB || ins.op == SsaOp.STORE_UPVAL || ins.op == SsaOp.STORE_CELL
-					|| ins.op == SsaOp.STORE_ARR_VAL || ins.op == SsaOp.STORE_ARR_INT_HOLEY) {
+					|| ins.op == SsaOp.STORE_ARR_VAL || ins.op == SsaOp.STORE_ARR_INT_HOLEY || ins.op == SsaOp.STORE_ARR_I32_HOLEY) {
 					lastShapeStore.clear();
 				}
 			}
@@ -951,7 +951,7 @@ class SsaOpt {
 					case SsaOp.STORE_UPVAL | SsaOp.STORE_CELL:
 						// (cells and upvals share one class: a cell made here can be an inlined closure's upval)
 						L.killMask |= KILL_UPVAL;
-					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY | SsaOp.STORE_ARR_I32_HOLEY:
 						// Packed array element stores do NOT mutate arr.len, arr.data, shapes, or object slots!
 					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ | SsaOp.NEW_CELL_H | SsaOp.CLOSURE_H:
 						// Allocation does not mutate existing objects/arrays/globals!
@@ -1810,7 +1810,7 @@ class SsaOpt {
 						km |= KILL_GLOB;
 					case SsaOp.STORE_UPVAL | SsaOp.STORE_CELL:
 						km |= KILL_UPVAL;
-					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY | SsaOp.STORE_ARR_I32_HOLEY:
 						km |= KILL_ELEM;
 					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ | SsaOp.NEW_CELL_H | SsaOp.CLOSURE_H:
 					case _:
@@ -2430,7 +2430,7 @@ class SsaOpt {
 						var av = fn.insts[ins.a].op == SsaOp.GUARD_ARR ? fn.insts[ins.a].a : ins.a;
 						hasKey = setKey(kb, GK_AD, arrEp, av, 0, 0, 0);
 					case SsaOp.LOAD_ARR_I32 | SsaOp.LOAD_ARR_F64 | SsaOp.LOAD_ARR_VAL
-						| SsaOp.LOAD_ARR_HOLEY | SsaOp.LOAD_ARR_HOLEY_DBL | SsaOp.LOAD_ARR_INT_HOLEY:
+						| SsaOp.LOAD_ARR_HOLEY | SsaOp.LOAD_ARR_HOLEY_DBL | SsaOp.LOAD_ARR_INT_HOLEY | SsaOp.LOAD_ARR_I32_HOLEY:
 						hasKey = setKey(kb, GK_LA, op, elemEp, ins.a, ins.b, 0);
 					case SsaOp.LOAD_SLOT:
 						hasKey = setKey(kb, GK_LS, getSlotEp(ins.imm, baseSlotEp), ins.a, ins.imm, 0, 0);
@@ -2518,7 +2518,7 @@ class SsaOpt {
 						putKey(GK_LC, upvalEp, ins.id, 0, 0, 0, ins.a);
 					case SsaOp.CLOSURE_H:
 						if (ins.args != null) for (av in ins.args) escapeLocal(av);
-					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY:
+					case SsaOp.STORE_ARR_I32 | SsaOp.STORE_ARR_F64 | SsaOp.STORE_ARR_VAL | SsaOp.STORE_ARR_INT_HOLEY | SsaOp.STORE_ARR_I32_HOLEY:
 						escapeLocal(ins.c);
 						elemEp = ++nextEpoch;
 					case SsaOp.NEW_OBJ_H:

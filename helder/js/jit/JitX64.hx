@@ -3104,7 +3104,7 @@ class JitX64 {
 
 		// Determine single monomorphic array kind if observed
 		var monoKind = -1;
-		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
+		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY_INT, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
 			if (kinds == (1 << k)) { monoKind = k; break; }
 		}
 
@@ -3142,12 +3142,20 @@ class JitX64 {
 					case Val.ELEM_INT | Val.ELEM_I32:
 						a.load(4, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 4));
 						a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
+					case Val.ELEM_HOLEY_INT:
+						a.load(4, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 4));
+						a.aluRI(Asm.CMP, 4, Asm.RAX, Val.HOLE_I32); a.jcc(CC.E, slow);
+						a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
 					case Val.ELEM_U8:
 						a.movzx8(Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 1));
 						a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
-					case Val.ELEM_DBL | Val.ELEM_HOLEY_DBL | Val.ELEM_F64:
+					case Val.ELEM_DBL | Val.ELEM_F64:
 						a.movsdRM(Asm.XMM0, mem(Asm.R8, 0, Asm.RCX, 8));
 						boxXmm0();
+					case Val.ELEM_HOLEY_DBL:
+						// an element is a canonical double, the hole is a NaN pattern above them (slow: a hole)
+						a.load(8, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 8));
+						a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, slow);
 					case Val.ELEM_HOLEY:
 						a.load(8, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 8));
 						movI64(Asm.R9, Val.HOLE());
@@ -3218,9 +3226,7 @@ class JitX64 {
 			a.bind(doHoleyG);
 			a.load(8, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 8));
 			movI64(Asm.R9, Val.HOLE());
-			a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R9);
-			movI64(Asm.R9, Val.UNDEF());
-			a.cmovRR(CC.E, 8, Asm.RAX, Asm.R9);
+			a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R9); a.jcc(CC.E, slow); // a hole reads the prototype chain
 			a.jmp(done);
 			// ELEM_U8 (4)
 			a.bind(tryU8G);
@@ -3228,10 +3234,18 @@ class JitX64 {
 			a.movzx8(Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 1));
 			a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
 			a.jmp(done);
-			// ELEM_I32 (5)
+			// ELEM_I32, or ELEM_HOLEY_INT (a hole goes the slow way)
 			a.bind(tryI32G);
-			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_I32); a.jcc(CC.NE, slow);
+			var doI32G = a.newLabel();
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_I32); a.jcc(CC.E, doI32G);
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_HOLEY_INT); a.jcc(CC.NE, slow);
 			a.load(4, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 4));
+			a.aluRI(Asm.CMP, 4, Asm.RAX, Val.HOLE_I32); a.jcc(CC.E, slow);
+			var orTagG = a.newLabel();
+			a.jmp(orTagG);
+			a.bind(doI32G);
+			a.load(4, Asm.RAX, mem(Asm.R8, 0, Asm.RCX, 4));
+			a.bind(orTagG);
 			a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
 			a.jmp(done);
 			if (tryObjKeyed) {
@@ -3452,7 +3466,7 @@ class JitX64 {
 		var slow = a.newLabel(), done = a.newLabel();
 
 		var monoKind = -1;
-		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
+		for (k in [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY_INT, Val.ELEM_U8, Val.ELEM_I32, Val.ELEM_F64]) {
 			if (kinds == (1 << k)) { monoKind = k; break; }
 		}
 
@@ -3473,6 +3487,10 @@ class JitX64 {
 			switch monoKind {
 				case Val.ELEM_INT | Val.ELEM_I32:
 					a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
+					a.store(4, mem(Asm.R8, 0, Asm.RCX, 4), Asm.RDX);
+				case Val.ELEM_HOLEY_INT:
+					a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
+					a.aluRI(Asm.CMP, 4, Asm.RDX, Val.HOLE_I32); a.jcc(CC.E, slow);
 					a.store(4, mem(Asm.R8, 0, Asm.RCX, 4), Asm.RDX);
 				case Val.ELEM_U8:
 					a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
@@ -3552,9 +3570,13 @@ class JitX64 {
 			a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
 			a.store(1, mem(Asm.R8, 0, Asm.RCX, 1), Asm.RDX);
 			a.jmp(done);
-			// ELEM_I32 (5)
+			// ELEM_I32, or ELEM_HOLEY_INT (storing HOLE_I32 goes the slow way)
 			a.bind(tryI32S);
-			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_I32); a.jcc(CC.NE, slow);
+			var doI32S = a.newLabel();
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_I32); a.jcc(CC.E, doI32S);
+			a.aluRI(Asm.CMP, 4, Asm.R9, Val.ELEM_HOLEY_INT); a.jcc(CC.NE, slow);
+			a.aluRI(Asm.CMP, 4, Asm.RDX, Val.HOLE_I32); a.jcc(CC.E, slow);
+			a.bind(doI32S);
 			a.aluRR(Asm.CMP, 8, Asm.RDX, R_TINT); a.jcc(CC.B, slow);
 			a.store(4, mem(Asm.R8, 0, Asm.RCX, 4), Asm.RDX);
 			a.jmp(done);

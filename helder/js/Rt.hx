@@ -600,7 +600,7 @@ class Rt {
 			}
 			var idx = parseArrayIdx(key);
 			if (idx >= 0) {
-				if (!Heap.arrHas(a, idx)) return Val.UNDEF();
+				if (!Heap.arrHasOwn(a, idx)) return Val.UNDEF();
 				var out = Heap.newObj(objProto);
 				objSetOwn(out, sValue, Heap.arrGet(a, idx));
 				objSetOwn(out, Heap.internHx("writable"), Val.TRUE());
@@ -1625,13 +1625,7 @@ class Rt {
 				if (nl >= 0 && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) {
 					var cur = Mem.getI32(a, Val.ARR_LEN);
 					if (nl < cur) Mem.setI32(a, Val.ARR_LEN, nl);
-					else if (nl > cur) {
-						if (Mem.getI32(a, Val.ARR_KIND) != Val.ELEM_HOLEY_DBL) Heap.arrTransition(a, Val.ELEM_HOLEY);
-						Heap.arrGrow(a, nl);
-						var d = Mem.getPtr(a, Val.ARR_DATA);
-						for (k in cur...nl) Mem.setI64(d, k * 8, Val.HOLE());
-						Mem.setI32(a, Val.ARR_LEN, nl);
-					}
+					else if (nl > cur) Heap.arrExtendHoley(a, nl);
 				}
 				return val;
 			}
@@ -2405,10 +2399,7 @@ class Rt {
 		if (Val.isArr(obj) && Val.isInt(key)) {
 			var a = Val.asPtr(obj);
 			var idx = Val.asInt(key);
-			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN)) {
-				if (Mem.getI32(a, Val.ARR_KIND) != Val.ELEM_HOLEY_DBL) Heap.arrTransition(a, Val.ELEM_HOLEY);
-				Mem.setI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8, Val.HOLE());
-			}
+			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN) && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) Heap.arrMakeHole(a, idx);
 			return Val.TRUE();
 		}
 		return Val.TRUE();
@@ -2806,10 +2797,7 @@ class Rt {
 			if (Val.isInt(key)) {
 				var i = Val.asInt(key);
 				if (i >= 0 && i < Mem.getI32(a, Val.ARR_LEN)) {
-					var k = Mem.getI32(a, Val.ARR_KIND);
-					if (k == Val.ELEM_HOLEY || k == Val.ELEM_HOLEY_DBL)
-						return Mem.getI64(Mem.getPtr(a, Val.ARR_DATA), i * 8) != Val.HOLE();
-					return true;
+					return Heap.arrHas(a, i);
 				}
 			}
 			var ks = toPropKey(key);
@@ -3263,7 +3251,7 @@ class Rt {
 			var n = Mem.getI32(a, Val.ARR_LEN);
 			var out = Heap.newArr(0, n, Val.ELEM_VAL, arrProto);
 			for (i in 0...n) {
-				if (Heap.arrHas(a, i)) Heap.arrPush(out, Val.ofStr(intToStrPtr(i)));
+				if (Heap.arrHasOwn(a, i)) Heap.arrPush(out, Val.ofStr(intToStrPtr(i)));
 			}
 			var pr = Mem.getPtr(a, Val.ARR_PROPS);
 			if (!pr.isNull()) {
@@ -3295,7 +3283,7 @@ class Rt {
 			var a = Val.asPtr(o);
 			if (k == sLength) return true;
 			var idx = parseArrayIdx(k);
-			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN)) return Heap.arrHas(a, idx);
+			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN)) return Heap.arrHasOwn(a, idx);
 			var pr = Mem.getPtr(a, Val.ARR_PROPS);
 			return !pr.isNull() && objGetOwn(pr, k) != Val.HOLE();
 		}
@@ -4230,7 +4218,7 @@ class Rt {
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				if (n == 0) return Val.UNDEF();
 				var first = Heap.arrGet(a, 0);
-				for (i in 1...n) Heap.arrSet(a, i - 1, Heap.arrGet(a, i));
+				for (i in 1...n) if (Heap.arrHas(a, i)) Heap.arrSet(a, i - 1, Heap.arrGet(a, i)) else Heap.arrMakeHole(a, i - 1);
 				Mem.setI32(a, Val.ARR_LEN, n - 1);
 				return first;
 			case B_ARR_UNSHIFT:
@@ -4239,7 +4227,7 @@ class Rt {
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var nl = n + argc;
 				if (argc > 0) {
-					Heap.arrTransition(a, Val.ELEM_VAL);
+					Heap.arrTransition(a, Val.isHoleyKind(Mem.getI32(a, Val.ARR_KIND)) ? Val.ELEM_HOLEY : Val.ELEM_VAL);
 					Heap.arrGrow(a, nl);
 					var d = Mem.getPtr(a, Val.ARR_DATA);
 					var i = n - 1;
@@ -4263,7 +4251,8 @@ class Rt {
 				var kind = Mem.getI32(a, Val.ARR_KIND);
 				var resKind = kind < Val.ELEM_U8 ? kind : Val.ELEM_VAL;
 				var out = Heap.newArr(len, len, resKind, arrProto);
-				for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(a, s + i));
+				// (a holey kind starts as all holes: a hole stays one)
+				for (i in 0...len) if (Heap.arrHas(a, s + i)) Heap.arrSet(out, i, Heap.arrGet(a, s + i));
 				return Val.ofArr(out);
 			case B_ARR_SPLICE:
 				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_VAL, arrProto));
@@ -4278,7 +4267,7 @@ class Rt {
 				var ins = argc > 2 ? argc - 2 : 0;
 				var rem = Heap.newArr(del, del, Val.ELEM_VAL, arrProto);
 				for (i in 0...del) Heap.arrSet(rem, i, Heap.arrGet(a, s + i));
-				Heap.arrTransition(a, Val.ELEM_VAL);
+				Heap.arrTransition(a, Val.isHoleyKind(Mem.getI32(a, Val.ARR_KIND)) ? Val.ELEM_HOLEY : Val.ELEM_VAL);
 				var nl = n - del + ins;
 				Heap.arrGrow(a, nl);
 				var d = Mem.getPtr(a, Val.ARR_DATA);
@@ -4320,7 +4309,7 @@ class Rt {
 				var needle = argAt(args, argc, 0);
 				var from = argc > 1 ? toInt32(argAt(args, argc, 1)) : 0;
 				if (from < 0) from = n + from < 0 ? 0 : n + from;
-				for (i in from...n) if (strictEq(Heap.arrGet(a, i), needle)) return Val.ofInt(i);
+				for (i in from...n) if (strictEq(Heap.arrGet(a, i), needle) && Heap.arrHas(a, i)) return Val.ofInt(i);
 				return Val.ofInt(-1);
 			case B_ARR_LASTIDX:
 				if (!Val.isArr(self)) return Val.ofInt(-1);
@@ -4331,7 +4320,7 @@ class Rt {
 				if (from < 0) from = n + from;
 				if (from >= n) from = n - 1;
 				var i = from;
-				while (i >= 0) { if (strictEq(Heap.arrGet(a, i), needle)) return Val.ofInt(i); i--; }
+				while (i >= 0) { if (strictEq(Heap.arrGet(a, i), needle) && Heap.arrHas(a, i)) return Val.ofInt(i); i--; }
 				return Val.ofInt(-1);
 			case B_ARR_INCLUDES:
 				if (!Val.isArr(self)) return Val.FALSE();
@@ -4352,9 +4341,9 @@ class Rt {
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var i = 0, j = n - 1;
 				while (i < j) {
-					var t = Heap.arrGet(a, i);
-					Heap.arrSet(a, i, Heap.arrGet(a, j));
-					Heap.arrSet(a, j, t);
+					var t = Heap.arrGet(a, i), hi = Heap.arrHas(a, i), hj = Heap.arrHas(a, j);
+					if (hj) Heap.arrSet(a, i, Heap.arrGet(a, j)) else Heap.arrMakeHole(a, i);
+					if (hi) Heap.arrSet(a, j, t) else Heap.arrMakeHole(a, j);
 					i++; j--;
 				}
 				return self;
@@ -4391,10 +4380,11 @@ class Rt {
 						return self;
 					}
 				}
-				if (kind == Val.ELEM_INT && Val.isInt(v)) {
+				if ((kind == Val.ELEM_INT || (kind == Val.ELEM_HOLEY_INT && Val.isInt(v) && Val.asInt(v) != Val.HOLE_I32)) && Val.isInt(v)) {
 					var iv = Val.asInt(v);
 					var d = Mem.getPtr(a, Val.ARR_DATA);
 					for (i in s...e) Mem.setI32(d, i * 4, iv);
+					if (s == 0 && e == n) Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
 				} else if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL || kind == Val.ELEM_F64) && Val.isNum(v)) {
 					var fv = Val.toNumFast(v);
 					var d = Mem.getPtr(a, Val.ARR_DATA);
@@ -4412,7 +4402,7 @@ class Rt {
 				var out = Heap.newArr(0, n, Val.ELEM_INT, arrProto);
 				var ca = Mem.stack(24);
 				for (i in 0...n) {
-					if (!Heap.arrHas(a, i)) { Heap.arrSet(out, i, Val.HOLE()); continue; }
+					if (!Heap.arrHas(a, i)) { Heap.arrExtendHoley(out, i + 1); continue; }
 					Mem.setI64(ca, 0, Heap.arrGet(a, i));
 					Mem.setI64(ca, 8, Val.ofInt(i));
 					Mem.setI64(ca, 16, self);
@@ -4579,15 +4569,19 @@ class Rt {
 				// Copy into Val buffer (or sort in-place if ELEM_VAL)
 				var kind = Mem.getI32(a, Val.ARR_KIND);
 				var vals = kind == Val.ELEM_VAL ? Mem.getPtr(a, Val.ARR_DATA) : LibC.malloc((n * 8 : I64));
+				// a holey array sorts its elements; its holes end up after them
+				var m = n;
 				if (kind != Val.ELEM_VAL) {
-					for (i in 0...n) Mem.setI64(vals, i * 8, Heap.arrGet(a, i));
+					m = 0;
+					for (i in 0...n) if (Heap.arrHas(a, i)) Mem.setI64(vals, (m++) * 8, Heap.arrGet(a, i));
 				}
-				var tmp = LibC.malloc((n * 8 : I64));
-				var ok = mergeSort(vals, tmp, 0, n, cmpFn);
+				var tmp = LibC.malloc((m * 8 : I64));
+				var ok = mergeSort(vals, tmp, 0, m, cmpFn);
 				LibC.free(tmp);
 				if (kind != Val.ELEM_VAL) {
 					if (ok) {
-						for (i in 0...n) Heap.arrSet(a, i, Mem.getI64(vals, i * 8));
+						for (i in 0...m) Heap.arrSet(a, i, Mem.getI64(vals, i * 8));
+						for (i in m...n) Heap.arrMakeHole(a, i);
 					}
 					LibC.free(vals);
 				}
