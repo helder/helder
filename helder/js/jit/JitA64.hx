@@ -45,8 +45,17 @@ class JitLeaf {
 			var u16a = (Mem.getI32(sa, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 			var u16b = (Mem.getI32(sb, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 			var da = sa.add(Val.STR_DATA), db = sb.add(Val.STR_DATA);
-			if (!u16a && !u16b) {
-				for (i in 0...la) if (Mem.getU8(da, i) != Mem.getU8(db, i)) return 0;
+			if (u16a == u16b) {
+				// same encoding: compare the bytes, 8 at a time
+				var n = u16a ? la * 2 : la, i = 0;
+				while (i + 8 <= n) {
+					if (Mem.getI64(da, i) != Mem.getI64(db, i)) return 0;
+					i += 8;
+				}
+				while (i < n) {
+					if (Mem.getU8(da, i) != Mem.getU8(db, i)) return 0;
+					i++;
+				}
 				return 1;
 			}
 			for (i in 0...la) {

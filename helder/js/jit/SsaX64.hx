@@ -410,6 +410,42 @@ class SsaX64 {
 		a.aluRI(Asm.ADD, 8, Asm.RSP, total);
 	}
 
+	// r1, r2: two strings, not the same one. Jumps to `equal` or `differ` when that is quick to tell: lengths
+	// differ, both are interned (the intern table holds one string per content), or one code unit each in the
+	// same encoding. Else to `slow` (the helper compares them). Clobbers R11 and RDX.
+	function emitStrPairEq(r1:Int, r2:Int, equal:Int, differ:Int, slow:Int) {
+		var notOne = a.newLabel(), u16 = a.newLabel(), cmpOne = a.newLabel();
+		untagPtr(Asm.R11, r1);
+		a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.STR_LEN));
+		untagPtr(Asm.RDX, r2);
+		a.aluRM(Asm.CMP, 4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_LEN));
+		a.jcc(CC.NE, differ);
+		a.aluRI(Asm.CMP, 4, Asm.R11, 1); a.jcc(CC.NE, notOne);
+		untagPtr(Asm.R11, r1);
+		a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.STR_FLAGS));
+		a.aluRM(Asm.XOR, 4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
+		a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+		untagPtr(Asm.R11, r1);
+		a.testMI(4, JitX64.mem(Asm.RDX, Val.STR_FLAGS), Val.STR_FLAG_UTF16); a.jcc(CC.NE, u16);
+		a.movzx8(Asm.R11, JitX64.mem(Asm.R11, Val.STR_DATA));
+		a.movzx8(Asm.RDX, JitX64.mem(Asm.RDX, Val.STR_DATA));
+		a.jmp(cmpOne);
+		a.bind(u16);
+		a.movzx16(Asm.R11, JitX64.mem(Asm.R11, Val.STR_DATA));
+		a.movzx16(Asm.RDX, JitX64.mem(Asm.RDX, Val.STR_DATA));
+		a.bind(cmpOne);
+		a.aluRR(Asm.CMP, 4, Asm.R11, Asm.RDX);
+		a.jcc(CC.E, equal);
+		a.jmp(differ);
+		a.bind(notOne);
+		untagPtr(Asm.R11, r1);
+		a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.STR_FLAGS));
+		a.aluRM(Asm.AND, 4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
+		a.testRI(4, Asm.R11, Val.STR_FLAG_INTERN);
+		a.jcc(CC.NE, differ);
+		a.jmp(slow);
+	}
+
 	function checkExc() {
 		aluRipConst(Asm.CMP, Asm.RAX, Val.EXC());
 		a.jcc(CC.E, excLabel);
@@ -1643,11 +1679,21 @@ class SsaX64 {
 				a.aluRR(Asm.CMP, 8, r1, r2);
 				a.jcc(CC.E, eqDone);
 				a.movRI(4, Asm.RDX, isEq ? 0 : 1);
+				var strs = a.newLabel();
 				checkTag(r1, 3); a.jcc(CC.NE, eqDone);
-				checkTag(r2, 3); a.jcc(CC.E, slow);
+				checkTag(r2, 3); a.jcc(CC.E, strs);
 				a.bind(eqDone);
 				putGpr(ins.id, Asm.RDX);
 				cold.push(() -> {
+					a.bind(strs);
+					var eqL = a.newLabel(), neL = a.newLabel();
+					emitStrPairEq(r1, r2, eqL, neL, slow);
+					a.bind(eqL);
+					a.movRI(4, Asm.RDX, isEq ? 1 : 0);
+					a.jmp(eqDone);
+					a.bind(neL);
+					a.movRI(4, Asm.RDX, isEq ? 0 : 1);
+					a.jmp(eqDone);
 					a.bind(slow);
 					// Preserve caller-saved GPRs & XMMs across pure-leaf H_STRICT_EQ
 					var cg = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
@@ -4083,18 +4129,21 @@ class SsaX64 {
 					a.aluRR(Asm.CMP, 8, r1, Asm.R11); a.jcc(CC.B, slow);
 					a.aluRR(Asm.CMP, 8, r2, Asm.R11); a.jcc(CC.B, slow);
 					a.aluRR(Asm.CMP, 8, r1, r2);
+					var strs = a.newLabel();
 					if (isEq) {
 						a.jcc(CC.E, trueTarget);
 						checkTag(r1, 3); a.jcc(CC.NE, fallDone);
-						checkTag(r2, 3); a.jcc(CC.E, slow);
+						checkTag(r2, 3); a.jcc(CC.E, strs);
 					} else {
 						a.jcc(CC.E, fallDone);
 						checkTag(r1, 3); a.jcc(CC.NE, trueTarget);
-						checkTag(r2, 3); a.jcc(CC.E, slow);
+						checkTag(r2, 3); a.jcc(CC.E, strs);
 						a.jmp(trueTarget);
 					}
 					a.bind(fallDone);
 					cold.push(() -> {
+						a.bind(strs);
+						emitStrPairEq(r1, r2, isEq ? trueTarget : fallDone, isEq ? fallDone : trueTarget, slow);
 						a.bind(slow);
 						var cg = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
 						var cf = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;

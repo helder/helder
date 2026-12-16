@@ -1641,11 +1641,21 @@ class SsaA64 {
 				a.cmpR(true, r1, r2);
 				a.cset(false, d, isEq ? Asm.EQ : Asm.NE);
 				a.bcond(Asm.EQ, eqDone);
+				var strs = a.newLabel();
 				checkTag(r1, 3); a.bcond(Asm.NE, eqDone);
-				checkTag(r2, 3); a.bcond(Asm.EQ, slow);
+				checkTag(r2, 3); a.bcond(Asm.EQ, strs);
 				a.bind(eqDone);
 				putGpr(ins.id, d);
 				cold.push(() -> {
+					a.bind(strs);
+					var eqL = a.newLabel(), neL = a.newLabel();
+					emitStrPairEq(r1, r2, eqL, neL, slow);
+					a.bind(eqL);
+					a.movI(false, d, isEq ? 1 : 0, 0);
+					a.bLabel(eqDone);
+					a.bind(neL);
+					a.movI(false, d, isEq ? 0 : 1, 0);
+					a.bLabel(eqDone);
 					a.bind(slow);
 					if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
 					else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
@@ -3782,6 +3792,44 @@ class SsaA64 {
 		});
 	}
 
+	// r1, r2: two strings, not the same one. Branches to `equal` or `differ` when that is quick to tell: lengths
+	// differ, both are interned (the intern table holds one string per content), or one code unit each in the
+	// same encoding. Else to `slow` (the helper compares them). Clobbers x2, x16 and x17.
+	function emitStrPairEq(r1:Int, r2:Int, equal:Int, differ:Int, slow:Int) {
+		var notOne = a.newLabel(), u16 = a.newLabel(), cmpOne = a.newLabel();
+		a.logicI(0, true, 16, r1, -1, 0xFFFF); // x16 = string a
+		a.logicI(0, true, 17, r2, -1, 0xFFFF); // x17 = string b
+		a.ldst(true, 4, false, false, 16, 16, Val.STR_LEN);
+		a.ldst(true, 4, false, false, 2, 17, Val.STR_LEN);
+		a.cmpR(false, 16, 2);
+		a.bcond(Asm.NE, differ);
+		a.cmpI(false, 16, 1); a.bcond(Asm.NE, notOne);
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.ldst(true, 4, false, false, 16, 16, Val.STR_FLAGS);
+		a.ldst(true, 4, false, false, 2, 17, Val.STR_FLAGS);
+		a.logicR(2, false, 16, 16, 2);
+		a.tbz(16, 1, slow, true); // encodings differ (STR_FLAG_UTF16)
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.tbz(2, 1, u16, true);
+		a.ldst(true, 1, false, false, 16, 16, Val.STR_DATA);
+		a.ldst(true, 1, false, false, 2, 17, Val.STR_DATA);
+		a.bLabel(cmpOne);
+		a.bind(u16);
+		a.ldst(true, 2, false, false, 16, 16, Val.STR_DATA);
+		a.ldst(true, 2, false, false, 2, 17, Val.STR_DATA);
+		a.bind(cmpOne);
+		a.cmpR(false, 16, 2);
+		a.bcond(Asm.EQ, equal);
+		a.bLabel(differ);
+		a.bind(notOne);
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.ldst(true, 4, false, false, 16, 16, Val.STR_FLAGS);
+		a.ldst(true, 4, false, false, 2, 17, Val.STR_FLAGS);
+		a.logicR(0, false, 16, 16, 2);
+		a.tbz(16, 0, differ, true); // both interned
+		a.bLabel(slow);
+	}
+
 	function boolBranch(v:Int, ifTrue:Bool, target:Int) {
 		if (v == fusedBool) {
 			var ins = fn.insts[v];
@@ -3995,18 +4043,21 @@ class SsaA64 {
 					a.cmpR(true, r1, 17); a.bcond(Asm.LO, slow);
 					a.cmpR(true, r2, 17); a.bcond(Asm.LO, slow);
 					a.cmpR(true, r1, r2);
+					var strs = a.newLabel();
 					if (isEq) {
 						a.bcond(Asm.EQ, trueTarget);
 						checkTag(r1, 3); a.bcond(Asm.NE, fallDone);
-						checkTag(r2, 3); a.bcond(Asm.EQ, slow);
+						checkTag(r2, 3); a.bcond(Asm.EQ, strs);
 					} else {
 						a.bcond(Asm.EQ, fallDone);
 						checkTag(r1, 3); a.bcond(Asm.NE, trueTarget);
-						checkTag(r2, 3); a.bcond(Asm.EQ, slow);
+						checkTag(r2, 3); a.bcond(Asm.EQ, strs);
 						a.bLabel(trueTarget);
 					}
 					a.bind(fallDone);
 					cold.push(() -> {
+						a.bind(strs);
+						emitStrPairEq(r1, r2, isEq ? trueTarget : fallDone, isEq ? fallDone : trueTarget, slow);
 						a.bind(slow);
 						if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
 						else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
