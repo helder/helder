@@ -12,23 +12,13 @@ This file is the inventory and the plan. It is updated as steps land.
 Nothing below is decided. Work that depends on an answer waits for it;
 everything else proceeds.
 
-1. **What `helder/tools/tsc/lower` targets.** Compiled TypeScript (the
-   browser chrome among it) is hxmc IR that calls about 130
-   `helder_js_Seed_*` helpers and puts each TS class under
-   `helder.js.JsObject` with typed fields (`Reps.hx:70-93`), reading
-   `JsObject.proto/shape/slots/bits`, `JsArray.items/nums/length`,
-   `Site.shape/slot`, `Layout.root` directly. Options:
-   - (a) **Compiled code targets `Val`/`Heap` directly**: a TS class is a
-     `Heap` object of a fixed shape, its fields inline slots, sites the
-     engine's PropIC, arrays `Arr`. One object model; compiled code and
-     page code share inline caches. Largest change to `lower/`.
-   - (b) Compiled code keeps hxmc classes for its *own* typed fields
-     (unboxed `F64`, `Bool`), but every such object *is* a `Heap` object
-     (header + shape) with the typed fields after it, as the JIT's
-     inline slots are. Faster typed access, still one model.
-   - Recommendation: (b) if `Heap` can host an hxmc class's payload
-     (needs a GC layout hook), else (a). Either way `Seed`'s helper ABI is
-     rewritten over `Rt`.
+1. ~~What `helder/tools/tsc/lower` targets~~ **Decided by the owner,
+   Dec 16:** the engine's `Heap` objects, the clean way. Compiled
+   TypeScript makes and reads the engine's own objects, arrays, strings
+   and functions; what TypeScript's checker infers and Haxe's static types
+   say is used to compile ahead of time. No hxmc class per TS class, no
+   second representation. Design: [Compiled TypeScript on the
+   engine](#compiled-typescript-on-the-engine).
 2. **How DOM bindings get their objects.** Today a wrapper is `JsDom
    extends JsObject` cached in the engine node's `script` field
    (`dom/Dom.hx:332-393`). `Host.newHostObj` stores the Haxe object in a
@@ -168,6 +158,101 @@ generators: 1886), a Haxe null access inside the runtime (881), BigInt
 Engine-only, no old model: `helder/engine/ui`, `helder/pdf`,
 `helder/platform` (mentions in comments only).
 
+## Compiled TypeScript on the engine
+
+The owner's decision 1. Today `lower/` already compiles from the checker's
+types: a `number` is an `F64`, a class instance an hxmc class with typed
+fields under `JsObject`, an array a `JsArray`, a property access a guard
+(the class, not deopted) then a field load, a store into a typed slot
+checked (TSHX100). The same type knowledge now targets the engine's
+representation instead:
+
+- **Values.** In compiled code's locals and parameters, what the checker
+  proves stays unboxed (`number` as `F64`, `boolean` as `Bool`); anywhere
+  else, and wherever the type is not proven, a value is the engine's
+  `I64` (`Val`): doubles are their own bits, so boxing a number is free
+  and unboxing one is a tag test. Strings are the engine's (`Heap` Str):
+  one string type in the program; a Haxe API taking `String` converts at
+  the call, which the manifest's Haxe types make a static, known
+  conversion (lower/Haxe.hx), never a runtime type switch.
+- **Class instances** are `Heap` objects. Each class has its root shape,
+  its declared fields in declaration order as the first slots (inline,
+  then overflow), made once at startup, the way the VM's constructors'
+  `ctorShape` is. `o.x` where `o`'s type is the class is a shape-id compare
+  and a load at a constant offset; a different shape (the object was
+  changed by page code, or is structurally typed but of another class)
+  takes the engine's generic path (`Rt.getProp`), never a crash. A field
+  whose type is `number` keeps a double's bits in its slot.
+- **Object literals** get a shape per (keys, order) as today's layouts do;
+  their accesses guard on it the same way.
+- **Arrays** are the engine's `Arr`: `number[]` starts as the DOUBLE
+  elements kind, which compiled code reads and writes directly after a kind
+  check (as the JIT's fast paths do), any other kind through `Rt`.
+- **Functions** are the engine's `Fn`s with a native entry: a known callee
+  is called directly (as compiled code does now), a function value
+  through the engine's call path, so page code and compiled code call
+  each other with the same `Fn`. This needs a native-entry function kind
+  in the engine (`Host.newNativeFn` today allocates an `Array<I64>` per
+  call): `(self, args:Ptr, argc, newTarget) -> I64`, the builtins' ABI.
+- **Inline caches** for what the types do not settle are the engine's
+  `PropIC`s, the same records the interpreter and JIT fill, so a site is
+  warmed by whichever code runs first.
+- **The collector**: the engine's `Gc` scans native stacks conservatively
+  and never moves objects (`Gc.hx:27`), so compiled code's locals need no
+  stack maps; `I64`s kept in Haxe-side objects are explicit roots
+  (`Host`'s root table).
+- **Field representations in shapes** (later, with the JIT session):
+  shapes record "double", "small int" or "object" for a field, so the JIT
+  and compiled code skip tag tests on fields that keep one kind, for page
+  code too.
+- **Helpers**: `Seed`'s ~130 `helder_js_Seed_*` helpers are replaced by
+  the engine's (`Rt`/`Host`, named once in `lower/` instead of by
+  mangled name); `Interop`'s conversions become typed, per the manifest.
+- **Built-ins**: compiled code calls the engine's built-ins. The
+  frozen-built-ins question (decision 4) decides whether calls like
+  `array.map` may be compiled to direct calls (today's `Direct.hx`).
+
+Order: compiled TS talks to the DOM bindings, so the browser chrome moves
+with them (step 5) or after; programs without the DOM (CLI tools,
+`tests/typescript`) move first, once the engine's built-ins are at the
+old runtime's test262 rate. Each step's gate adds startup, RSS and frame
+timings of the browser chrome.
+
+## Every engine-like piece: part of the engine, or deleted
+
+One engine, everything on it (owner, Dec 16): the browser, headless, edge,
+compiled TypeScript, test262, the tests and benchmarks. Nothing else that
+runs JavaScript is kept beside it.
+
+**Becomes part of the engine** (kept: the engine's own, or a pure-Haxe
+library it binds):
+
+| piece | as |
+| --- | --- |
+| `Val.hx` (`Val`, `Heap`), `Gc`, `Ir`, `Vm`, `Rt`, `PromiseRt`, `ProxyRt`, `RegExpRt`, `Host`, `jit/*` | the engine |
+| `eval/Lexer`, `Parser`, `Emitter`, `Resolve`, `Def`, `Op`, `Coalesce`, `Liveness`, `CodeCache` | its front end (the `#if !helder_jit3` sides go with the old runtime) |
+| `eval/Scripts`, `eval/ImportMap`, `eval/Modules`, `eval/Eval` | the host's script and module loading, rewritten over `Host` and `Ir`'s cells (no `Run.Ref`) |
+| `eval/Inspector` | devtools' Runtime/Debugger domains, over the VM's frames |
+| `Regex`, `RegexParser`, `RegexMatcher`, `RegexCase`, `RegexEscapes`, `RegexProperties`, `UnicodeProperties`, `properties.bin` | RegExp's compiler and matcher (already `RegExpRt`'s), minus their `JsObject` surface |
+| `Numbers` (number texts), `Cases`, `Normalization`, `BigInts` (limb arithmetic), `Dates` (calendar), `Intl` (data and algorithms), `Urls`, `UrlPatterns`, `Base64Arrays` (codecs) | pure-Haxe libraries under `Rt` bindings (decision 3); their `Lib`/`JsObject` parts deleted |
+| `Inspect` (console formatting), `Frames` (stack text), `Lines` (TS positions) | ported to read `Val`s |
+| `Interop`, `Script` (natives) | rewritten over `Val` (decision 1 sets the ABI) |
+| `dom/*`, `wasm/*` | bindings over `Host` (decision 2) |
+| `apps/js` | the engine's shell (was `apps/jit3`; `apps/jit2`'s corpus moved in) |
+
+**Deleted:**
+
+| piece | replaced by |
+| --- | --- |
+| `Values`, `Shapes`, `Sites`, `Kind`, `Exotics` | `Val`'s objects, shapes and ICs |
+| `Objects`, `Arrays`, `Strings`, `Symbols`, `Json`, `RawJson`, `Collections`, `Sets`, `Weaks`, `Iterators`, `Steps`, `Promises`, `Async`, `AsyncArray`, `Proxies`, `TypedArrays`, `Buffers`, `Globals`, `WebGlobals`, `Timing`, `Builtins`, `Direct`, `Named`, `Groups` | `Rt`, `PromiseRt`, `ProxyRt`, `RegExpRt` and their bindings (ported from these first: they encode the spec's details) |
+| `Lib`, `Seed` | `Rt`/`Host`; the tsc helper ABI rewritten (decision 1) |
+| `Bridge` | nothing: one model |
+| `eval/Run`, `Slots`, `Functions`, `MappedArguments`, `Operators`, `StrRope`, `BytecodeCache` | the VM (`Ir`/`Vm`), its `Function` constructor, its arguments objects |
+| `tests/test262/Interp.hx`, `manifest-interp.json` | `tests/test262/Engine.hx`, `manifest-engine.json` |
+| the `helder_jit3` define | nothing: one side of each `#if` remains |
+| `apps/jit2` | deleted Dec 16 (its corpus is `apps/js/test`, `apps/js/bench/programs`) |
+
 ## Order of work
 
 Each step lands green (`bun run test`, `apps/js/test` against node 24,
@@ -198,7 +283,7 @@ programs, `validate.mjs`), independently, on `jit3`.
    Typed arrays and buffers become shared views, not copies.
 6. **wasm**, **web/host**, **apps** (headless, edge, browser content
    process).
-7. **tsc lowering** (decision 1) and `Seed`'s ABI.
+7. **tsc lowering** onto `Heap` objects ([design](#compiled-typescript-on-the-engine)) and `Seed`'s ABI replaced; the native-entry `Fn` kind lands with step 2.
 8. **Delete**: `Values`, `Objects`, `Arrays`, `Strings`, `Builtins`,
    `Lib`, `Seed`, `Promises`, `Proxies`, `Collections`, `Json`, `Numbers`,
    `Iterators`, `Shapes`, `Inspect`, `Interop` (old), `Globals`,
@@ -211,6 +296,7 @@ programs, `validate.mjs`), independently, on `jit3`.
   `eval` and `Function` on the new VM restored (it was open on jit3:
   checked in the browser); `Object.create`'s properties,
   `ObjectDefineProperties`, `setPrototypeOf(fn, null)` (40.0%).
-  Gate notes for this machine: no node 24 (apps/js/test compared with
-  node 22: `numtostr_pow2.js` differs before and after these changes);
-  tests/browser's wheel-scroll check fails before and after.
+  Gate note for this machine: tests/browser's wheel-scroll check fails
+  before and after.
+- Dec 16: `apps/jit3` is `apps/js` (`bin/helder-js`), `apps/jit2`'s corpus
+  moved into it; `apps/js/test` matches node 24 on all 240 runs.
