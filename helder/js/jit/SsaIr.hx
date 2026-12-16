@@ -1174,6 +1174,12 @@ class SsaBuilder {
 					ci.imm = Val.asInt(ins0.imm64);
 					return ci.id;
 				}
+				if (ins0.op == SsaOp.CONST_F64 || (ins0.op == SsaOp.CONST_VAL && Val.isDbl(ins0.imm64))) {
+					// ToInt32 of a constant double (as `x & 0xffffffff`): computed now
+					var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+					ci.imm = Rt.toInt32(Val.ofDbl(Val.asDbl(ins0.imm64)));
+					return ci.id;
+				}
 				if (ins0.rep == SsaRep.F64 || ins0.op == SsaOp.BOX_F64) {
 					var u = fn.addInst(b, SsaOp.F64_TO_I32_TRUNC, SsaRep.I32);
 					u.a = ins0.rep == SsaRep.F64 ? valId : ins0.a;
