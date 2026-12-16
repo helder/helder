@@ -1906,6 +1906,7 @@ class JitA64 {
 						else if (pname == Rt.sIsArray && nargs == 1) Rt.B_ARR_ISARRAY
 						else if (pname == Rt.sSubstring && nargs == 1) Rt.B_STR_SUBSTRING
 						else 0;
+					if (bid > 0 && !Rt.fusedBuiltinIntact(bid, pname)) bid = 0;
 					if (bid > 0) {
 						skipProp[i] = true;
 						fusedCallBid.set(j, bid);

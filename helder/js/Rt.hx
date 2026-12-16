@@ -30,6 +30,7 @@ class Rt {
 	// Well-known prototype objects
 	public static var objProto:I64 = (0 : I64);
 	public static var arrProto:I64 = (0 : I64);
+	public static var arrCtorVal:I64 = (0 : I64); // the Array constructor (for Array.isArray)
 	public static var fnProto:I64  = (0 : I64);
 	public static var strProto:I64 = (0 : I64);
 	public static var numProto:I64 = (0 : I64);
@@ -699,6 +700,7 @@ class Rt {
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
 		markVal(objProto);
 		markVal(arrProto);
+		markVal(arrCtorVal);
 		markVal(fnProto);
 		markVal(strProto);
 		markVal(numProto);
@@ -769,6 +771,19 @@ class Rt {
 		markNonEnum(Val.ofObj(o), sName);
 		markNonEnum(Val.ofObj(o), sMessage);
 		return throwExc(Val.ofObj(o));
+	}
+
+	// Whether `key` on the object Tier 1 fuses calls of builtin `bid` through (Array.prototype, String.prototype
+	// or Array) still holds that builtin: the fused code assumes it and checks only the prototype epoch after.
+	public static function fusedBuiltinIntact(bid:Int, key:Ptr):Bool {
+		var holder = bid == B_ARR_PUSH || bid == B_ARR_POP ? arrProto
+			: bid == B_STR_CHARCODEAT || bid == B_STR_CHARAT || bid == B_STR_SUBSTRING ? strProto
+			: bid == B_ARR_ISARRAY ? arrCtorVal : (0 : I64);
+		// with an accessor anywhere, a lookup could run user code: do not fuse
+		if (holder == (0 : I64) || hasAnyAccessor || ProxyRt.hasAnyProxy) return false;
+		var v = getProp(holder, key);
+		if (hasExc) { hasExc = false; return false; }
+		return Val.isFn(v) && Mem.getI32(Val.asPtr(v), Val.FN_PROTO_ID) == -(bid + 1);
 	}
 
 	public static function makeNativeFn(builtinId:Int, arity:Int):I64 {
@@ -855,6 +870,10 @@ class Rt {
 		iterProto  = Val.ofObj(Heap.newObj(objProto));
 		abProto    = Val.ofObj(Heap.newObj(objProto));
 		dvProto    = Val.ofObj(Heap.newObj(objProto));
+		// Prototypes from the start, so that writes to them (Array.prototype.pop = f) bump the prototype epoch
+		// that inline caches and compiled code check (no instance is made with newObj from most of them)
+		for (pv in [arrProto, fnProto, strProto, numProto, errProto, typeErrProto, rangeErrProto, refErrProto, syntaxErrProto,
+			typedProto, mapProto, setProto, dateProto]) Heap.markProto(pv);
 		symReg     = new Map();
 		dateSlots  = [];
 		dateFree   = [];
@@ -1121,6 +1140,7 @@ class Rt {
 
 		// Global Array
 		var arrCtor = makeNativeFn(B_ARR_CTOR, 1);
+		arrCtorVal = arrCtor;
 		fnSetProp(Val.asPtr(arrCtor), sPrototype, arrProto);
 		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("isArray"), makeNativeFn(B_ARR_ISARRAY, 1));
 		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("from"), makeNativeFn(B_ARR_FROM, 1));
