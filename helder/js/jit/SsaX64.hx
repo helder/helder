@@ -155,7 +155,8 @@ class SsaX64 {
 	// The GUARD_CTOR_PROTO emitted last in this block, while only guards and constants have followed it
 	// (nothing that could change a function's prototype): null otherwise
 	var ctorProtoGuard:SsaInst = null;
-	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
+	var knownCtorProto:I64 = 0;
+	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
 
 	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
 		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
@@ -708,9 +709,24 @@ class SsaX64 {
 				&& soleUseIsTerm(lastLive.id)) {
 				fusedBool = lastLive.id;
 			}
+			// Two adjacent epoch guards (globals and shapes) with one deopt: one 64-bit compare of both counters
+			epochMates = null;
+			var epochSkip:Map<Int, Bool> = null;
+			var prevLive:SsaInst = null;
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				if (prevLive != null && ins.op == SsaOp.GUARD_GLOB_EPOCH && prevLive.op == SsaOp.GUARD_GLOB_EPOCH && ins.imm2 != prevLive.imm2
+					&& ins.deoptId == prevLive.deoptId && (epochSkip == null || !epochSkip.exists(prevLive.id))) {
+					if (epochMates == null) { epochMates = new Map(); epochSkip = new Map(); }
+					epochMates.set(prevLive.id, ins);
+					epochSkip.set(ins.id, true);
+				}
+				prevLive = ins;
+			}
 			ctorProtoGuard = null;
 			for (ins in b.insts) {
 				if (ins.id == fusedGsId || ins.id == fusedBool) continue;
+				if (epochSkip != null && epochSkip.exists(ins.id)) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				var cpg = ctorProtoGuard;
 				switch ins.op {
@@ -2107,8 +2123,16 @@ class SsaX64 {
 				JitX64.markGlobStored(a, Asm.RCX, ins.imm);
 
 			case SsaOp.GUARD_GLOB_EPOCH:
+				var mate = epochMates != null ? epochMates.get(ins.id) : null;
 				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
-				a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.RCX, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF), ins.imm);
+				if (mate != null) {
+					// the globals epoch at GLOB_EPOCH_OFF, the shapes epoch just above it
+					var ge = ins.imm2 == 1 ? mate.imm : ins.imm, se = ins.imm2 == 1 ? ins.imm : mate.imm;
+					movI64(Asm.RAX, ((se : I64) << 32) | ((ge : I64) & (((1 : I64) << 32) - 1)));
+					a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(Asm.RCX, Ir.GLOB_EPOCH_OFF));
+				} else {
+					a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.RCX, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF), ins.imm);
+				}
 				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----

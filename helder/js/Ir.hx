@@ -339,7 +339,8 @@ class Ir {
 	public static inline var GLOB_ASSUMED = 3;
 	public static inline var GLOB_EPOCH_OFF = -8;
 	// The shapes epoch (I32 at globals[-4]): bumped when an object leaves a shape that optimized code assumed
-	// no object ever leaves (Heap.assumeShapeStable); checked by GUARD_GLOB_EPOCH with imm2 1.
+	// no object ever leaves (Heap.assumeShapeStable); checked by GUARD_GLOB_EPOCH with imm2 1. Just above the
+	// globals epoch: the backends check both with one 64-bit compare at GLOB_EPOCH_OFF.
 	public static inline var SHAPE_EPOCH_OFF = -4;
 	public static inline var GLOB_STATE_OFF = -9; // + -id
 
