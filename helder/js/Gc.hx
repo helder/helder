@@ -1182,31 +1182,48 @@ class Gc {
 		var endI = end.toI64();
 		var pfEnd = endI - (SWEEP_AHEAD : I64);
 		var touch = 0;
-		while (Mem.ult(cur.toI64(), endI)) {
+		var stop = false;
+		while (!stop && Mem.ult(cur.toI64(), endI)) {
 			touch += touchAhead(cur, pfEnd);
 			var h = Mem.getI64(cur, 0);
 			var sz = h.toInt();
 			if (sz <= 0) break;
 			var hi = (h >>> 32).toInt();
 			if ((hi & 0xFF00) != 0 && (hi & 0xFF) != Val.GC_FREE) {
-				if (!runStart.isNull()) {
-					closeRunMinor(runStart, cur);
-					runStart = Ptr.nil();
-				}
 				if ((hi & 0xFF00) == 0x100) {
 					Mem.setI8(cur, 5, 2); // promote young -> OLD
 					prom += (sz : I64);
 				}
 				live += (sz : I64);
-			} else {
+				cur = cur.add(sz);
+				continue;
+			}
+			// A free run starts here: walk it to the next live object (or the end).
+			var rs = cur;
+			while (true) {
 				if ((hi & 0xFF) != Val.GC_FREE) {
 					if (bmValid) clearBit(bm, ((cur.toI64() - baseI).toInt()) >>> 3);
 					if (ext) finalizeDeadExt(cur, hi & 0xFF);
 					recl += (sz : I64);
 				}
-				if (runStart.isNull()) runStart = cur;
+				cur = cur.add(sz);
+				if (!Mem.ult(cur.toI64(), endI)) {
+					runStart = rs;
+					stop = true;
+					break;
+				}
+				touch += touchAhead(cur, pfEnd);
+				h = Mem.getI64(cur, 0);
+				sz = h.toInt();
+				if (sz <= 0) {
+					runStart = rs;
+					stop = true;
+					break;
+				}
+				hi = (h >>> 32).toInt();
+				if ((hi & 0xFF00) != 0 && (hi & 0xFF) != Val.GC_FREE) break;
 			}
-			cur = cur.add(sz);
+			if (!stop) closeRunMinor(rs, cur);
 		}
 		swLive = live;
 		swPromoted = prom;
@@ -1235,28 +1252,45 @@ class Gc {
 		var endI = end.toI64();
 		var pfEnd = endI - (SWEEP_AHEAD : I64);
 		var touch = 0;
-		while (Mem.ult(cur.toI64(), endI)) {
+		var stop = false;
+		while (!stop && Mem.ult(cur.toI64(), endI)) {
 			touch += touchAhead(cur, pfEnd);
 			var h = Mem.getI64(cur, 0);
 			var sz = h.toInt();
 			if (sz <= 0) break;
 			var hi = (h >>> 32).toInt();
 			if ((hi & 0x100) != 0 && (hi & 0xFF) != Val.GC_FREE) {
-				if (!runStart.isNull()) {
-					closeRunMajor(runStart, cur);
-					runStart = Ptr.nil();
-				}
 				Mem.setI8(cur, 5, 2); // clear MARK/REM, keep OLD
 				live += (sz : I64);
 				if (ext) liveExtMajor(cur, hi & 0xFF);
-			} else {
+				cur = cur.add(sz);
+				continue;
+			}
+			// A free run starts here: walk it to the next live object (or the end).
+			var rs = cur;
+			while (true) {
 				if ((hi & 0xFF) != Val.GC_FREE) {
 					if (ext) finalizeDeadExt(cur, hi & 0xFF);
 					recl += (sz : I64);
 				}
-				if (runStart.isNull()) runStart = cur;
+				cur = cur.add(sz);
+				if (!Mem.ult(cur.toI64(), endI)) {
+					runStart = rs;
+					stop = true;
+					break;
+				}
+				touch += touchAhead(cur, pfEnd);
+				h = Mem.getI64(cur, 0);
+				sz = h.toInt();
+				if (sz <= 0) {
+					runStart = rs;
+					stop = true;
+					break;
+				}
+				hi = (h >>> 32).toInt();
+				if ((hi & 0x100) != 0 && (hi & 0xFF) != Val.GC_FREE) break;
 			}
-			cur = cur.add(sz);
+			if (!stop) closeRunMajor(rs, cur);
 		}
 		swLive = live;
 		swReclaimed = recl;
