@@ -1093,7 +1093,7 @@ class Gc {
 		var rsz = (end.toI64() - runStart.toI64()).toInt();
 		Mem.setI32(runStart, 0, rsz);
 		Mem.setI32(runStart, 4, 0); // GC_FREE
-		if (rsz >= 16384) {
+		if (rsz >= Heap.MIN_SPAN) {
 			sweepSpanStarts.push(runStart);
 			sweepSpanEnds.push(end);
 		} else if (rsz >= 56 && sweepSpanStarts.length == 0) {
@@ -1112,7 +1112,7 @@ class Gc {
 		var rsz = (end.toI64() - runStart.toI64()).toInt();
 		Mem.setI32(runStart, 0, rsz);
 		Mem.setI32(runStart, 4, 0); // GC_FREE
-		if (rsz >= 16384) {
+		if (rsz >= Heap.MIN_SPAN) {
 			sweepSpanStarts.push(runStart);
 			sweepSpanEnds.push(end);
 		}
@@ -1302,9 +1302,11 @@ class Gc {
 			// Keep free spans that do NOT overlap the swept [dirtyLo, dirtyHi) range of dirty slabs!
 			Heap.freeSpans = filterMinorSpans(Heap.freeSpans);
 			Heap.medSpans = filterMinorSpans(Heap.medSpans);
+			Heap.smallSpans = filterMinorSpans(Heap.smallSpans);
 		} else {
 			Heap.freeSpans.resize(0);
 			Heap.medSpans.resize(0);
+			Heap.smallSpans.resize(0);
 			Heap.clearSmallFree();
 		}
 		var keepSlabs:Array<GcSlab> = [];
@@ -1376,12 +1378,12 @@ class Gc {
 					if (sp.isTail) {
 						if (!runStart.isNull()) slab.used = runStart;
 						var tailRem = (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt();
-						if (tailRem >= 16384) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
+						if (tailRem >= Heap.MIN_SPAN) Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
 					} else if (!runStart.isNull()) {
 						var rsz = (end.toI64() - runStart.toI64()).toInt();
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0);
-						if (rsz >= 16384) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
+						if (rsz >= Heap.MIN_SPAN) Heap.pushFreeSpan(new GcSpan(runStart, end, slab, false));
 					}
 				}
 				slab.dirty = false;
@@ -1487,7 +1489,7 @@ class Gc {
 						var rsz = (end.toI64() - runStart.toI64()).toInt();
 						Mem.setI32(runStart, 0, rsz);
 						Mem.setI32(runStart, 4, 0); // GC_FREE
-						if (rsz >= 16384) {
+						if (rsz >= Heap.MIN_SPAN) {
 							sweepSpanStarts.push(runStart);
 							sweepSpanEnds.push(end);
 						} else if (!minor && rsz >= 56 && sweepSpanStarts.length == 0) {
@@ -1512,14 +1514,14 @@ class Gc {
 					Heap.pushFreeSpan(new GcSpan(sweepSpanStarts[k], sweepSpanEnds[k], slab, false));
 				}
 				var tailRem = reachedUsed ? (slab.base.add(slab.cap).toI64() - slab.used.toI64()).toInt() : 0;
-				if (!minor && sweepSpanStarts.length == 0 && tailRem < 16384 && sweepSmallStarts.length > 0) {
-					// Fragmented old slab with no >=16KB spans: recycle all 48..16383B holes via intrusive free-lists!
+				if (!minor && sweepSpanStarts.length == 0 && tailRem < Heap.MIN_SPAN && sweepSmallStarts.length > 0) {
+					// Fragmented old slab with no spans of MIN_SPAN or more: recycle all smaller holes via intrusive free-lists!
 					for (k in 0...sweepSmallStarts.length) {
 						Heap.pushSmallFree(sweepSmallStarts[k], sweepSmallSizes[k]);
 					}
 					slab.bmValid = false;
 				}
-				if (reachedUsed && tailRem >= 16384) {
+				if (reachedUsed && tailRem >= Heap.MIN_SPAN) {
 					Heap.pushFreeSpan(new GcSpan(slab.used, slab.base.add(slab.cap), slab, true));
 				}
 			}
@@ -1652,7 +1654,7 @@ class Gc {
 		internMs += (t2 - t1) * 1000.0;
 		sweepMs += (t3 - t2) * 1000.0;
 		// Install a fresh bump span so JIT inline allocation resumes at full speed
-		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0) {
+		if (Heap.freeSlabs.length > 0 || Heap.freeSpans.length > 0 || Heap.medSpans.length > 0 || Heap.smallSpans.length > 0) {
 			Heap.installBestSpan(4096);
 		}
 		Heap.youngShapeStart = Heap.allShapes.length;

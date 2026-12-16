@@ -485,6 +485,8 @@ class Heap {
 	public static var freeSlabs:Array<GcSlab> = [];
 	public static var freeSpans:Array<GcSpan> = [];   // >= 64 KB
 	public static var medSpans:Array<GcSpan> = [];    // 16 KB .. 64 KB
+	public static var smallSpans:Array<GcSpan> = [];  // MIN_SPAN .. 16 KB
+	public static inline var MIN_SPAN:Int = 4096; // the smallest free run kept as a span to allocate in
 	// Off-heap intrusive size-classed free-lists for fragmented old slabs (rebuilt on major GC, O(1) pop)
 	static var fl56:Ptr = Ptr.nil();   // blocks 56..71 B   (serves <= 56 B, exact Obj2!)
 	static var fl72:Ptr = Ptr.nil();   // blocks 72..103 B  (serves <= 72 B, exact Obj4/Fn!)
@@ -914,6 +916,7 @@ class Heap {
 		var sz = (sp.limit.toI64() - sp.base.toI64()).toInt();
 		if (sz >= 65536) freeSpans.push(sp);
 		else if (sz >= 16384) medSpans.push(sp);
+		else if (sz >= MIN_SPAN) smallSpans.push(sp);
 	}
 
 	public static function installBestSpan(minBytes:Int) {
@@ -930,6 +933,10 @@ class Heap {
 		}
 		if (minBytes <= 16384 && medSpans.length > 0) {
 			installSpan(medSpans.pop());
+			return;
+		}
+		if (minBytes <= MIN_SPAN && smallSpans.length > 0) {
+			installSpan(smallSpans.pop());
 			return;
 		}
 		// Rare: minBytes > 64 KB -> scan freeSpans for a large enough span
