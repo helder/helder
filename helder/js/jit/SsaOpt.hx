@@ -1736,10 +1736,10 @@ class SsaOpt {
 			return null;
 		}
 
-		// The field a LOAD_SLOT of `v` reads, from objects in the shapes its holder's guard names: the owners
-		// (Heap.fieldOwner) and their common type when it is objects in a stable shape (else 0)
 		var loadSids:Map<Int, Array<Int>> = new Map();
-		function loadedFieldOwners(v:Int):Array<Int> {
+		// The field a LOAD_SLOT `v` reads, from objects in the shapes its holder's guard names (narrowed: loadSids):
+		// the owners (Heap.fieldOwner); loadedFieldShape: their common type when it is objects in a stable shape
+		function slotOwners(v:Int):Array<Int> {
 			var ld = fn.insts[v];
 			if (ld.op != SsaOp.LOAD_SLOT || ld.a < 0) return null;
 			var g = fn.insts[resolve(ld.a)];
@@ -1753,6 +1753,30 @@ class SsaOpt {
 				owners.push(o);
 			}
 			return owners;
+		}
+		// The fields a value was loaded from: a LOAD_SLOT's, or those of every input of a PHI or SELECT of such
+		// values (each input was loaded while this code ran, so the shapes epoch checked after covers it too)
+		function loadedFieldOwners(v:Int):Array<Int> {
+			var acc:Array<Int> = [];
+			var seen:Array<Int> = [];
+			function walk(x:Int, depth:Int):Bool {
+				x = resolve(x);
+				if (seen.indexOf(x) >= 0) return true;
+				seen.push(x);
+				var xi = fn.insts[x];
+				if (xi.op == SsaOp.PHI || xi.op == SsaOp.SELECT) {
+					if (depth >= 3) return false;
+					var ins2 = xi.op == SsaOp.PHI ? xi.args : [xi.b, xi.c];
+					if (ins2 == null || ins2.length == 0) return false;
+					for (y in ins2) if (y < 0 || !walk(y, depth + 1)) return false;
+					return true;
+				}
+				var os = slotOwners(x);
+				if (os == null) return false;
+				for (o in os) acc.push(o);
+				return true;
+			}
+			return walk(v, 0) && acc.length > 0 ? acc : null;
 		}
 		function loadedFieldShape(v:Int):Int {
 			var owners = loadedFieldOwners(v);

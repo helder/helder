@@ -187,4 +187,17 @@ out.push(useCfg2(30000));
 Cfg.unit = new Other(5, 6); Cfg.count = 0.5;
 out.push(useCfg2(30000));
 
+// 13. a value chosen from two fields (a conditional, an if/else, a loop-carried value), then one field
+// given another shape
+function Bin(a, b) { this.a = a; this.b = b; this.dir = 1; }
+Bin.prototype.out = function () { return this.dir === 1 ? this.b : this.a; };
+Bin.prototype.pick = function (i) { var v; if (i & 1) v = this.a; else v = this.b; return v.x + v.y; };
+function chain(bs2, n) { var cur = bs2[0].a, s = 0; for (var i = 0; i < n; i++) { var bb = bs2[i % bs2.length]; s += cur.x; cur = (i & 2) ? bb.a : bb.b; s += bb.out().y + bb.pick(i); } return s + cur.y; }
+var bins = []; for (var i = 0; i < 16; i++) bins.push(new Bin(new Vec(i, 1), new Vec(2, i)));
+out.push(chain(bins, 40000));
+bins[3].b = new Other(4, 5);
+out.push(chain(bins, 40000));
+bins[6].a = new Vec(1.5, 2); bins[7].dir = 0; bins[8].a = { y: 3, x: 4 };
+out.push(chain(bins, 40000));
+
 console.log(out.join(" "));
