@@ -2157,7 +2157,10 @@ class Rt {
 		if (Val.isArr(obj) && Val.isInt(key)) {
 			var a = Val.asPtr(obj);
 			var idx = Val.asInt(key);
-			if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << Mem.getI32(a, Val.ARR_KIND)));
+			if (!eic.isNull()) {
+				Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << Mem.getI32(a, Val.ARR_KIND)));
+				if (idx == Mem.getI32(a, Val.ARR_LEN)) Mem.setI32(eic, Val.EIC_FLAGS, Mem.getI32(eic, Val.EIC_FLAGS) | Val.EIC_F_APPEND);
+			}
 			Heap.arrSet(a, idx, val);
 			return val;
 		}

@@ -1938,7 +1938,9 @@ class SsaBuilder {
 						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
 						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
 						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
-						var appendOk = (mono == Val.ELEM_INT || mono == Val.ELEM_VAL) && p.hasDeoptedPc1(pc) && !p.hasDeoptedPc(pc);
+						// appending (a store at the length): seen before this compile, or a deopt here once
+						var sawAppend = (Mem.getI32(eic, Val.EIC_FLAGS) & Val.EIC_F_APPEND) != 0;
+						var appendOk = (mono == Val.ELEM_INT || mono == Val.ELEM_VAL) && (sawAppend || p.hasDeoptedPc1(pc)) && !p.hasDeoptedPc(pc);
 						if ((mono >= 0 && (!p.hasDeoptedPc1(pc) || appendOk)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
