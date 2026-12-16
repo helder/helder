@@ -2598,6 +2598,17 @@ class SsaA64 {
 				var d = dstGpr(ins.id, 0);
 				var cc = ins.imm == 1 ? Asm.EQ : Asm.NE;
 				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+				// Fast 0: both in the object family (FN/ARR/OBJ): identity. This op is chosen once the int
+				// speculation deopted, so objects come first.
+				if (!isBoxedInt(ins.a) && !isBoxedInt(ins.b)) {
+					var notObjPair = a.newLabel();
+					a.asrI(true, 16, 0, 48); a.addSubI(0, true, 16, 16, 6);
+					a.cmpI(true, 16, 2); a.bcond(Asm.HI, notObjPair);
+					a.asrI(true, 17, 1, 48); a.addSubI(0, true, 17, 17, 6);
+					a.cmpI(true, 17, 2); a.bcond(Asm.HI, notObjPair);
+					a.cmpR(true, 0, 1); a.cset(false, d, cc); a.bLabel(done);
+					a.bind(notObjPair);
+				}
 				// Fast 1: both INT (>= TAG_INT)
 				// (a side known to hold an int is not tested)
 				a.movI(true, 17, 0, 0xFFFF0000);
