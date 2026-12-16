@@ -1171,6 +1171,78 @@ class SsaX64 {
 		loadHelpers(Asm.R11);
 		a.callM(JitX64.mem(Asm.R11, hid * 8));
 	}
+	// Frames: set up this code's frame (the frame pointer, the callee-saved registers it uses, its
+	// spill slots and fixed slots, the standard entry's arguments in them)
+	function enterFrame() {
+		var usedCallee = fn.usedCalleeGprs;
+		nPushed = usedCallee.length + (win ? 2 : 0);
+		slotBase = -(nPushed + 1) * 8;
+		a.push(Asm.RBP);
+		a.movRR(8, Asm.RBP, Asm.RSP);
+		for (r in usedCallee) a.push(r);
+		if (win) {
+			a.push(Asm.RSI);
+			a.push(Asm.RDI);
+		}
+		// Keep RSP 16-byte aligned: ret(8) + rbp(8) + nPushed*8 + subBytes == 0 (mod 16)
+		var spillBytes = ((fn.spillCount * 8) + 15) & ~15;
+		var baseLocals = (win ? 72 : 40) + spillBytes;
+		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
+		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
+		if (win) {
+			a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RCX);
+			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RDX);
+			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.R8);
+		} else {
+			if (!fastEntry) a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RDI);
+			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RSI);
+			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.RDX);
+		}
+	}
+	var nPushed = 0;
+	// tear it down and return (the stack pointer from the frame pointer: a deopt stub may have left its
+	// register file on the stack)
+	function exitFrame() {
+		a.lea(8, Asm.RSP, JitX64.mem(Asm.RBP, -nPushed * 8));
+		if (win) {
+			a.pop(Asm.RDI);
+			a.pop(Asm.RSI);
+		}
+		var usedCallee = fn.usedCalleeGprs;
+		var i = usedCallee.length - 1;
+		while (i >= 0) { a.pop(usedCallee[i]); i--; }
+		a.pop(Asm.RBP);
+		a.ret();
+	}
+	// where this code returns its value
+	static inline var returnReg = Asm.RAX;
+	// to l if the stack pointer is below (unsigned) the helper table's entry hid (through R11)
+	function branchStackBelow(hid:Int, l:Int) {
+		loadHelpers(Asm.R11);
+		a.aluRM(Asm.CMP, 8, Asm.RSP, JitX64.mem(Asm.R11, hid * 8));
+		a.jcc(CC.B, l);
+	}
+	// Spill slots (SsaRegAlloc locations < 0): d = the slot's 64 bits, the slot = s; the same for doubles;
+	// fd = fs; the FPR of an FPR location >= 0
+	inline function loadSpill(d:Int, slot:Int) a.load(8, d, JitX64.mem(Asm.RBP, spillOff(slot)));
+	inline function storeSpill(slot:Int, s:Int) a.store(8, JitX64.mem(Asm.RBP, spillOff(slot)), s);
+	inline function loadSpillF64(fd:Int, slot:Int) a.movsdRM(fd, JitX64.mem(Asm.RBP, spillOff(slot)));
+	inline function storeSpillF64(slot:Int, fs:Int) a.movsdMR(JitX64.mem(Asm.RBP, spillOff(slot)), fs);
+	inline function moveF64(fd:Int, fs:Int) a.movsdRR(fd, fs);
+	inline function fprOfLoc(l:Int):Int return Asm.XMM0 + l;
+	// to l if the doubles x and y compare c (SsaLower.fltCond)
+	function branchF64(c:Cond, x:Int, y:Int, l:Int) {
+		a.ucomisdRR(x, y);
+		if (fltTrueOnNaN(c)) {
+			a.jcc(CC.P, l);
+			a.jcc(fcc(c), l);
+		} else {
+			var skip = a.newLabel();
+			a.jcc(CC.P, skip);
+			a.jcc(fcc(c), l);
+			a.bind(skip);
+		}
+	}
 
 	function saveCallerRegs():Int {
 		var gprs = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
@@ -1246,133 +1318,6 @@ class SsaX64 {
 		}
 	}
 
-	function emitPhiCopies(fromBlk:Int, toBlk:Int) {
-		var tb = fn.blocks[toBlk];
-		if (tb.phis.length == 0) return;
-		var pi = tb.preds.indexOf(fromBlk);
-		if (pi < 0) return;
-
-		var gMoves:Array<{dst:Int, src:Int}> = [];
-		var fMoves:Array<{dst:Int, src:Int}> = [];
-		var rematMoves:Array<{dst:Int, valId:Int, isFpr:Bool}> = [];
-		for (phi in tb.phis) {
-			var srcId = phi.args[pi];
-			var dl = fn.loc[phi.id];
-			var sl = fn.loc[srcId];
-			if (dl == sl) continue;
-			if (sl == SsaRegAlloc.LOC_REMAT) {
-				rematMoves.push({dst: dl, valId: srcId, isFpr: phi.rep == SsaRep.F64});
-			} else if (phi.rep == SsaRep.F64) {
-				fMoves.push({dst: dl, src: sl});
-			} else {
-				gMoves.push({dst: dl, src: sl});
-			}
-		}
-
-		function runMoves(moves:Array<{dst:Int, src:Int}>, isFpr:Bool) {
-			function emitOne(d:Int, s:Int) {
-				if (isFpr) {
-					if (d >= 0 && s >= 0) a.movsdRR(Asm.XMM0 + d, Asm.XMM0 + s);
-					else if (d >= 0) a.movsdRM(Asm.XMM0 + d, JitX64.mem(Asm.RBP, spillOff(s)));
-					else if (s >= 0) a.movsdMR(JitX64.mem(Asm.RBP, spillOff(d)), Asm.XMM0 + s);
-					else { a.movsdRM(Asm.XMM0, JitX64.mem(Asm.RBP, spillOff(s))); a.movsdMR(JitX64.mem(Asm.RBP, spillOff(d)), Asm.XMM0); }
-				} else {
-					if (d >= 0 && s >= 0) a.movRR(8, d, s);
-					else if (d >= 0) a.load(8, d, JitX64.mem(Asm.RBP, spillOff(s)));
-					else if (s >= 0) a.store(8, JitX64.mem(Asm.RBP, spillOff(d)), s);
-					else { a.load(8, Asm.RAX, JitX64.mem(Asm.RBP, spillOff(s))); a.store(8, JitX64.mem(Asm.RBP, spillOff(d)), Asm.RAX); }
-				}
-			}
-			var tmpReg = isFpr ? 1 : Asm.R11; // XMM1 or R11 (never used for spill-to-spill!)
-			while (moves.length > 0) {
-				var ready = -1;
-				for (i in 0...moves.length) {
-					var d = moves[i].dst;
-					var blocked = false;
-					for (j in 0...moves.length) if (i != j && moves[j].src == d) { blocked = true; break; }
-					if (!blocked) { ready = i; break; }
-				}
-				if (ready >= 0) {
-					var m = moves.splice(ready, 1)[0];
-					emitOne(m.dst, m.src);
-				} else {
-					var s = moves[0].src;
-					emitOne(tmpReg, s);
-					for (m in moves) if (m.src == s) m.src = tmpReg;
-				}
-			}
-		}
-
-		runMoves(gMoves, false);
-		runMoves(fMoves, true);
-		for (rm in rematMoves) {
-			if (rm.isFpr) {
-				if (rm.dst >= 0) emitRematFpr(Asm.XMM0 + rm.dst, rm.valId);
-				else { emitRematFpr(Asm.XMM0, rm.valId); a.movsdMR(JitX64.mem(Asm.RBP, spillOff(rm.dst)), Asm.XMM0); }
-			} else {
-				if (rm.dst >= 0) emitRematGpr(rm.dst, rm.valId);
-				else { emitRematGpr(Asm.RAX, rm.valId); a.store(8, JitX64.mem(Asm.RBP, spillOff(rm.dst)), Asm.RAX); }
-			}
-		}
-	}
-
-	// The live PARAMs when this function can have a fast entry, else null. Their values arrive in
-	// registers and are moved before the entry block runs, which is only right when nothing ahead of
-	// a PARAM there holds a PARAM's register (the entry block is not a loop header).
-	function fastEntryParams():Array<SsaInst> {
-		var p = fn.p;
-		if (win || p.argCount > FAST_ARGS.length || p.virtualArgs || fn.osrPc >= 0) return null;
-		var b0 = fn.blocks[0];
-		if (b0.preds.length != 0 || b0.phis.length != 0) return null;
-		var params:Array<SsaInst> = [];
-		var paramLocs:Array<Int> = [];
-		for (ins in b0.insts) if (!ins.dead && ins.op == SsaOp.PARAM) {
-			if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return null;
-			params.push(ins);
-			paramLocs.push(fn.loc[ins.id]);
-		}
-		for (bid in fn.rpo) if (bid != 0) for (ins in fn.blocks[bid].insts) if (!ins.dead && ins.op == SsaOp.PARAM) return null;
-		var seen = 0;
-		for (ins in b0.insts) {
-			if (seen == params.length) break;
-			if (ins.dead) continue;
-			if (ins.op == SsaOp.PARAM) { seen++; continue; }
-			switch ins.op {
-				case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.CONST_F64 | SsaOp.NOP:
-				case _: return null;
-			}
-			var l = fn.loc[ins.id];
-			if (ins.op != SsaOp.NOP && l != SsaRegAlloc.LOC_REMAT && (l < 0 || ins.rep != SsaRep.F64) && paramLocs.indexOf(l) >= 0) return null;
-		}
-		return params;
-	}
-
-	// Parallel GPR moves (registers >= 0, spill slots < 0; no slot-to-slot move), cycles broken with tmp
-	function runGprMoves(moves:Array<{dst:Int, src:Int}>, tmp:Int) {
-		function emitOne(d:Int, s:Int) {
-			if (d >= 0 && s >= 0) a.movRR(8, d, s);
-			else if (d >= 0) a.load(8, d, JitX64.mem(Asm.RBP, spillOff(s)));
-			else a.store(8, JitX64.mem(Asm.RBP, spillOff(d)), s);
-		}
-		while (moves.length > 0) {
-			var ready = -1;
-			for (i in 0...moves.length) {
-				var d = moves[i].dst;
-				var blocked = false;
-				for (j in 0...moves.length) if (i != j && moves[j].src == d) { blocked = true; break; }
-				if (!blocked) { ready = i; break; }
-			}
-			if (ready >= 0) {
-				var m = moves.splice(ready, 1)[0];
-				emitOne(m.dst, m.src);
-			} else {
-				var s = moves[0].src;
-				emitOne(tmp, s);
-				for (m in moves) if (m.src == s) m.src = tmp;
-			}
-		}
-	}
-
 	function emit():Ptr {
 		var p = fn.p;
 		var nb = fn.blocks.length;
@@ -1385,78 +1330,7 @@ class SsaX64 {
 		var excTramps:Array<SsaInst> = [];
 		var excTrampL:Array<Int> = [];
 
-		var params = fastEntryParams();
-		fastEntry = params != null;
-		fastEntryLabel = a.newLabel();
-
-		// Standard entry (FM_ENTRY, RDI = regs[]): the live parameters into their fast-entry registers
-		if (fastEntry) {
-			for (pi in params) if (pi.imm != p.thisReg) a.load(8, FAST_ARGS[pi.imm], JitX64.mem(Asm.RDI, pi.imm * 8));
-			for (pi in params) if (pi.imm == p.thisReg) a.load(8, FAST_THIS, JitX64.mem(Asm.RDI, pi.imm * 8));
-			a.bind(fastEntryLabel);
-		}
-
-		// ---- Prologue ----
-		// Save RBP plus ONLY actually-used callee GPRs (R12/R13/R14/R15/RBX)!
-		var usedCallee = fn.usedCalleeGprs;
-		var nPushed = usedCallee.length + (win ? 2 : 0);
-		this.slotBase = -(nPushed + 1) * 8;
-		a.push(Asm.RBP);
-		a.movRR(8, Asm.RBP, Asm.RSP);
-		for (r in usedCallee) a.push(r);
-		if (win) {
-			a.push(Asm.RSI);
-			a.push(Asm.RDI);
-		}
-		// Keep RSP 16-byte aligned: ret(8) + rbp(8) + nPushed*8 + subBytes == 0 (mod 16)
-		var spillBytes = ((fn.spillCount * 8) + 15) & ~15;
-		var baseLocals = (win ? 72 : 40) + spillBytes;
-		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
-		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
-
-		if (win) {
-			a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RCX);
-			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RDX);
-			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.R8);
-		} else {
-			if (!fastEntry) a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RDI);
-			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RSI);
-			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.RDX);
-		}
-
-		// Stack overflow guard (skip on leaf functions!)
-		var hasJsCall = false;
-		for (bid in fn.rpo) {
-			for (ins in fn.blocks[bid].insts) {
-				if (ins.dead) continue;
-				switch ins.op {
-					case SsaOp.CALL_IC | SsaOp.CALL_NEW_IC | SsaOp.GET_PROP_IC | SsaOp.SET_PROP_IC | SsaOp.GET_ELEM_IC | SsaOp.SET_ELEM_IC:
-						hasJsCall = true; break;
-					case _:
-				}
-			}
-			if (hasJsCall) break;
-		}
-		if (hasJsCall) {
-			var ovfL = a.newLabel();
-			loadHelpers(Asm.R11);
-			a.aluRM(Asm.CMP, 8, Asm.RSP, JitX64.mem(Asm.R11, JitA64.H_CONST_REG_LIMIT * 8));
-			a.jcc(CC.B, ovfL);
-			cold.push(() -> {
-				a.bind(ovfL);
-				callHelper(JitA64.H_STACK_OVF);
-				a.jmp(excLabel);
-			});
-		}
-		// Fast entry: the parameters from their registers to where the allocator put them
-		if (fastEntry) {
-			var moves:Array<{dst:Int, src:Int}> = [];
-			for (pi in params) {
-				var src = pi.imm == p.thisReg ? FAST_THIS : FAST_ARGS[pi.imm];
-				if (fn.loc[pi.id] != src) moves.push({dst: fn.loc[pi.id], src: src});
-			}
-			runGprMoves(moves, Asm.R11);
-		}
+		SsaLower.prologue(this);
 
 		noteColdExc();
 		var blkOffs:Array<Int> = SsaBuilder.printCode ? SsaArr.ints(fn.blocks.length, -1) : null;
@@ -1472,23 +1346,7 @@ class SsaX64 {
 			curInTry = b.inTry;
 			wbObj0 = -1; wbObj1 = -1;
 			if (!prevFallthrough || b.preds.length != 1 || b.preds[0] != prevBid) lastSelectCondId = -1;
-			var lastLive:SsaInst = null;
-			for (ins in b.insts) if (!ins.dead) lastLive = ins;
-			var fusedGsId = -1;
-			var shapeInScratch = false;
-			if (b.term == SsaTerm.BRANCH_OBJ_SHAPE && lastLive != null && lastLive.id == b.termA && lastLive.op == SsaOp.GUARD_OBJ_SHAPES && lastLive.sids != null) {
-				if (lastLive.sids.length == 2 && (lastLive.sids[0] == b.termCmp || lastLive.sids[1] == b.termCmp)) {
-					fusedGsId = lastLive.id;
-				} else if (lastLive.sids.length >= 3) {
-					shapeInScratch = true;
-				}
-			}
-			fusedBool = -1;
-			if (b.term == SsaTerm.BRANCH_BOOL && lastLive != null && lastLive.id == b.termA
-				&& (lastLive.op == SsaOp.IS_NULLISH || lastLive.op == SsaOp.IS_UNDEF || lastLive.op == SsaOp.IS_NULL || lastLive.op == SsaOp.INSTANCEOF_FAST)
-				&& soleUseIsTerm(lastLive.id)) {
-				fusedBool = lastLive.id;
-			}
+			SsaLower.fuseTerm(this, b);
 			// Two adjacent epoch guards (globals and shapes) with one deopt: one 64-bit compare of both counters
 			epochMates = null;
 			var epochSkip:Map<Int, Bool> = null;
@@ -1505,7 +1363,7 @@ class SsaX64 {
 			}
 			ctorProtoGuard = null;
 			for (ins in b.insts) {
-				if (ins.id == fusedGsId || ins.id == fusedBool) continue;
+				if (ins.id == fusedGs || ins.id == fusedBool) continue;
 				if (epochSkip != null && epochSkip.exists(ins.id)) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				var cpg = ctorProtoGuard;
@@ -1547,31 +1405,13 @@ class SsaX64 {
 				}
 			}
 			var isDirectFall = b.term == SsaTerm.JUMP && b.termT0 == nextBid && (nextBid < 0 || fn.blocks[nextBid].phis.length == 0);
-			emitTerm(b, nextBid, ri, fusedGsId, shapeInScratch);
+			SsaLower.term(this, b, nextBid, ri);
 			noteColdExc();
 			prevBid = bid;
 			prevFallthrough = isDirectFall;
 		}
 
-		// ---- Exception exit (cold: a return in the last block falls into the epilogue) ----
-		cold.push(() -> {
-			a.bind(excLabel);
-			movI64(Asm.RAX, Val.EXC());
-			a.jmp(epiLabel);
-		});
-
-		// ---- Epilogue ----
-		a.bind(epiLabel);
-		// (from RBP: a deopt stub may have left its register file on the stack)
-		a.lea(8, Asm.RSP, JitX64.mem(Asm.RBP, -nPushed * 8));
-		if (win) {
-			a.pop(Asm.RDI);
-			a.pop(Asm.RSI);
-		}
-		var ri2 = usedCallee.length - 1;
-		while (ri2 >= 0) { a.pop(usedCallee[ri2]); ri2--; }
-		a.pop(Asm.RBP);
-		a.ret();
+		SsaLower.epilogue(this);
 
 		// ---- Cold stubs ----
 		var ci = 0;
@@ -1928,13 +1768,6 @@ class SsaX64 {
 		var p = fn.p;
 		switch ins.op {
 			case SsaOp.NOP:
-
-			case SsaOp.PARAM:
-				if (fastEntry) return; // moved in the prologue
-				var d = gdst(ins.id);
-				a.load(8, Asm.R11, JitX64.mem(Asm.RBP, slotRegs()));
-				a.load(8, d, JitX64.mem(Asm.R11, ins.imm * 8));
-				putGpr(ins.id, d);
 
 			// ---- Memory ----
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
@@ -2616,8 +2449,6 @@ class SsaX64 {
 		}
 	}
 
-	inline function intCC(cmp:Int):CC return cc(SsaLower.intCond(cmp));
-	inline function fltCC(cmp:Int):CC return fcc(SsaLower.fltCond(cmp));
 
 	// lhs instanceof ctor (INSTANCEOF_FAST): jumps to retF when false, to retT or falls through when true
 	function emitInstanceof(ins:SsaInst, retT:Int, retF:Int) {
@@ -2680,287 +2511,9 @@ class SsaX64 {
 		});
 	}
 
-	// A bool the block's BRANCH_BOOL alone reads, emitted by the branch as flags (boolJcc), not as 0/1.
+	// What the block's end fuses with its last instruction (SsaLower.fuseTerm), uses counted for it
 	var fusedBool = -1;
+	var fusedGs = -1;
+	var shapeInScratch = false;
 	var boolUses:Array<Int>;
-
-	// True when v is read by nothing but one block terminator: no instruction, phi or deopt snapshot.
-	function soleUseIsTerm(v:Int):Bool {
-		if (boolUses == null) {
-			var n = fn.insts.length;
-			boolUses = SsaArr.ints(n, 0);
-			inline function use(x:Int) if (x >= 0 && x < n) boolUses[x]++;
-			for (ins in fn.insts) {
-				if (ins.dead) continue;
-				use(ins.a); use(ins.b); use(ins.c);
-				if (ins.args != null) for (x in ins.args) use(x);
-			}
-			for (bl in fn.blocks) { use(bl.termA); use(bl.termB); }
-			for (d in fn.deopts) {
-				for (x in d.vals) use(x);
-				use(d.fnValId); use(d.ctorThisValId);
-				if (d.virtObjs != null) for (vo in d.virtObjs) {
-					use(vo.ntValId);
-					for (fv in vo.fieldVals) use(fv);
-				}
-			}
-		}
-		return boolUses[v] == 1;
-	}
-
-	// Jump to target when bool v is true (ifTrue) or false. The fused null tests compare here:
-	// undefined | 1 == null, so `v | 1 == null` is exactly `v == undefined || v == null`.
-	function boolJcc(v:Int, ifTrue:Bool, target:Int) {
-		if (v == fusedBool) {
-			var ins = fn.insts[v];
-			if (ins.op == SsaOp.INSTANCEOF_FAST) {
-				var other = a.newLabel();
-				if (ifTrue) { emitInstanceof(ins, target, other); a.jmp(target); }
-				else emitInstanceof(ins, other, target);
-				a.bind(other);
-				return;
-			}
-			var r1 = getGpr(ins.a, Asm.RAX);
-			if (ins.op == SsaOp.IS_NULLISH) {
-				a.movRR(8, Asm.RCX, r1);
-				a.aluRI(Asm.OR, 8, Asm.RCX, 1);
-				aluRipConst(Asm.CMP, Asm.RCX, Val.NULL());
-			} else {
-				aluRipConst(Asm.CMP, r1, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
-			}
-			a.jcc(ifTrue ? CC.E : CC.NE, target);
-			return;
-		}
-		var r = getGpr(v, Asm.RAX);
-		a.testRR(4, r, r);
-		a.jcc(ifTrue ? CC.NE : CC.E, target);
-	}
-
-	function isFallthroughTo(ri:Int, targetBid:Int):Bool {
-		var idx = ri + 1;
-		while (idx < fn.rpo.length) {
-			var nb = fn.rpo[idx];
-			if (nb == targetBid) return true;
-			var fb = fn.blocks[nb];
-			if (fb.term == SsaTerm.JUMP && fb.phis.length == 0 && fn.blocks[fb.termT0].phis.length == 0) {
-				var anyLive = false;
-				for (fi in fb.insts) if (!fi.dead) { anyLive = true; break; }
-				if (!anyLive && idx + 1 < fn.rpo.length && fb.termT0 == fn.rpo[idx + 1]) {
-					idx++;
-					continue;
-				}
-			}
-			return false;
-		}
-		return false;
-	}
-
-	function emitTerm(b:SsaBlock, nextBid:Int, ri:Int, fusedGsId:Int = -1, shapeInScratch:Bool = false) {
-		switch b.term {
-			case SsaTerm.JUMP:
-				emitPhiCopies(b.id, b.termT0);
-				if (!isFallthroughTo(ri, b.termT0)) a.jmp(blkLabels[b.termT0]);
-
-			case SsaTerm.RET:
-				getGprIn(b.termA, Asm.RAX);
-				if (nextBid >= 0) a.jmp(epiLabel);
-
-			case SsaTerm.DEOPT:
-				a.jmp(deoptLabels[b.termDeopt]);
-
-			case SsaTerm.BRANCH_BOOL | SsaTerm.BRANCH_I32 | SsaTerm.BRANCH_F64 | SsaTerm.BRANCH_VAL_EQ | SsaTerm.BRANCH_FN_PID | SsaTerm.BRANCH_OBJ_SHAPE:
-				var t0 = b.termT0;
-				var t1 = b.termT1;
-				var needT0Copy = fn.blocks[t0].phis.length > 0;
-				var needT1Copy = fn.blocks[t1].phis.length > 0;
-
-				if (fusedGsId >= 0) {
-					var gs = fn.insts[fusedGsId];
-					var otherSid = gs.sids[0] == b.termCmp ? gs.sids[1] : gs.sids[0];
-					getGprIn(gs.a, Asm.RAX);
-					var deopt = deoptLabels[gs.deoptId];
-					untagChecked(Asm.RAX, Asm.RAX, 4, deopt);
-					putGpr(gs.id, Asm.RAX);
-					a.load(4, Asm.RCX, JitX64.mem(Asm.RAX, Val.OBJ_SHAPE_ID));
-					if (t0 == nextBid && !needT0Copy) {
-						var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
-						a.aluRI(Asm.CMP, 4, Asm.RCX, otherSid);
-						a.jcc(CC.E, falseTarget);
-						a.aluRI(Asm.CMP, 4, Asm.RCX, b.termCmp);
-						a.jcc(CC.NE, deopt);
-						if (needT1Copy) {
-							cold.push(() -> {
-								a.bind(falseTarget);
-								emitPhiCopies(b.id, t1);
-								a.jmp(blkLabels[t1]);
-							});
-						}
-						return;
-					}
-					var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
-					a.aluRI(Asm.CMP, 4, Asm.RCX, b.termCmp);
-					a.jcc(CC.E, trueTarget);
-					a.aluRI(Asm.CMP, 4, Asm.RCX, otherSid);
-					a.jcc(CC.NE, deopt);
-					if (needT1Copy) emitPhiCopies(b.id, t1);
-					if (t1 != nextBid) a.jmp(blkLabels[t1]);
-					if (needT0Copy) {
-						cold.push(() -> {
-							a.bind(trueTarget);
-							emitPhiCopies(b.id, t0);
-							a.jmp(blkLabels[t0]);
-						});
-					}
-					return;
-				}
-
-				var isShapePtr = b.term == SsaTerm.BRANCH_OBJ_SHAPE && fn.insts[b.termA].rep == SsaRep.PTR;
-				if (t0 == nextBid && !needT0Copy && (b.term == SsaTerm.BRANCH_BOOL || b.term == SsaTerm.BRANCH_I32 || isShapePtr)) {
-					var falseTarget = needT1Copy ? a.newLabel() : blkLabels[t1];
-					if (b.term == SsaTerm.BRANCH_BOOL) {
-						boolJcc(b.termA, false, falseTarget);
-					} else if (isShapePtr) {
-						var sReg = Asm.RDX;
-						if (shapeInScratch) sReg = Asm.RCX;
-						else {
-							var r = getGpr(b.termA, Asm.RAX);
-							a.load(4, Asm.RDX, JitX64.mem(r, Val.OBJ_SHAPE_ID));
-						}
-						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
-						a.jcc(CC.NE, falseTarget);
-					} else {
-						var r1 = getGpr(b.termA, Asm.RAX);
-						var bi = fn.insts[b.termB];
-						if (bi.op == SsaOp.CONST_I32) {
-							a.aluRI(Asm.CMP, 4, r1, bi.imm);
-						} else {
-							var r2 = getGpr(b.termB, Asm.RCX);
-							a.aluRR(Asm.CMP, 4, r1, r2);
-						}
-						a.jcc(intCC(SsaOpt.invertCmp(b.termCmp)), falseTarget);
-					}
-					if (needT1Copy) {
-						cold.push(() -> {
-							a.bind(falseTarget);
-							emitPhiCopies(b.id, t1);
-							a.jmp(blkLabels[t1]);
-						});
-					}
-					return;
-				}
-
-				var trueTarget = needT0Copy ? a.newLabel() : blkLabels[t0];
-
-				if (b.term == SsaTerm.BRANCH_BOOL) {
-					boolJcc(b.termA, true, trueTarget);
-				} else if (b.term == SsaTerm.BRANCH_FN_PID) {
-					var r = getGpr(b.termA, Asm.RAX);
-					var miss = a.newLabel();
-					untagChecked(Asm.RCX, r, 6, miss);
-					a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
-					a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
-					a.jcc(CC.E, trueTarget);
-					a.bind(miss);
-				} else if (b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
-					if (isShapePtr) {
-						var sReg = Asm.RDX;
-						if (shapeInScratch) sReg = Asm.RCX;
-						else {
-							var r = getGpr(b.termA, Asm.RAX);
-							a.load(4, Asm.RDX, JitX64.mem(r, Val.OBJ_SHAPE_ID));
-						}
-						a.aluRI(Asm.CMP, 4, sReg, b.termCmp);
-						a.jcc(CC.E, trueTarget);
-					} else {
-						var r = getGpr(b.termA, Asm.RAX);
-						var miss = a.newLabel();
-						untagChecked(Asm.RCX, r, 4, miss);
-						a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID));
-						a.aluRI(Asm.CMP, 4, Asm.RDX, b.termCmp);
-						a.jcc(CC.E, trueTarget);
-						a.bind(miss);
-					}
-				} else if (b.term == SsaTerm.BRANCH_I32) {
-					var r1 = getGpr(b.termA, Asm.RAX);
-					var bi = fn.insts[b.termB];
-					if (bi.op == SsaOp.CONST_I32) {
-						a.aluRI(Asm.CMP, 4, r1, bi.imm);
-					} else {
-						var r2 = getGpr(b.termB, Asm.RCX);
-						a.aluRR(Asm.CMP, 4, r1, r2);
-					}
-					a.jcc(intCC(b.termCmp), trueTarget);
-				} else if (b.term == SsaTerm.BRANCH_F64) {
-					var f1 = getFpr(b.termA, Asm.XMM0), f2 = getFpr(b.termB, Asm.XMM0 + 1);
-					var isNeg = b.termCmp >= SsaCmp.NLT || b.termCmp == SsaCmp.NEQ;
-					var fallL = a.newLabel();
-					a.ucomisdRR(f1, f2);
-					a.jcc(CC.P, isNeg ? trueTarget : fallL);
-					a.jcc(fltCC(b.termCmp), trueTarget);
-					a.bind(fallL);
-				} else if (identityConstOf(b.termA) || identityConstOf(b.termB)) {
-					var kb = identityConstOf(b.termB);
-					var r = getGpr(kb ? b.termA : b.termB, Asm.RAX);
-					aluRipConst(Asm.CMP, r, fn.insts[kb ? b.termB : b.termA].imm64);
-					a.jcc(b.termCmp == SsaCmp.EQ ? CC.E : CC.NE, trueTarget);
-				} else {
-					var r1 = getGpr(b.termA, Asm.RAX), r2 = getGpr(b.termB, Asm.RCX);
-					var slow = a.newLabel(), fallDone = a.newLabel();
-					var isEq = b.termCmp == SsaCmp.EQ;
-					movI64(Asm.R11, Val.TAG_MIN());
-					a.aluRR(Asm.CMP, 8, r1, Asm.R11); a.jcc(CC.B, slow);
-					a.aluRR(Asm.CMP, 8, r2, Asm.R11); a.jcc(CC.B, slow);
-					a.aluRR(Asm.CMP, 8, r1, r2);
-					var strs = a.newLabel();
-					if (isEq) {
-						a.jcc(CC.E, trueTarget);
-						checkTag(r1, 3); a.jcc(CC.NE, fallDone);
-						checkTag(r2, 3); a.jcc(CC.E, strs);
-					} else {
-						a.jcc(CC.E, fallDone);
-						checkTag(r1, 3); a.jcc(CC.NE, trueTarget);
-						checkTag(r2, 3); a.jcc(CC.E, strs);
-						a.jmp(trueTarget);
-					}
-					a.bind(fallDone);
-					cold.push(() -> {
-						a.bind(strs);
-						emitStrPairEq(r1, r2, isEq ? trueTarget : fallDone, isEq ? fallDone : trueTarget, slow);
-						a.bind(slow);
-						var cg = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
-						var cf = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
-						var saveBytes = (((cg.length + cf.length) * 8 + (win ? 32 : 0)) + 15) & ~15;
-						var baseOff = win ? 32 : 0;
-						a.aluRI(Asm.SUB, 8, Asm.RSP, saveBytes);
-						for (i in 0...cg.length) a.store(8, JitX64.mem(Asm.RSP, baseOff + i * 8), cg[i]);
-						for (i in 0...cf.length) a.movsdMR(JitX64.mem(Asm.RSP, baseOff + (cg.length + i) * 8), cf[i]);
-						if (r1 == Asm.RCX && r2 == Asm.RAX) { a.movRR(8, Asm.R11, Asm.RAX); a.movRR(8, Asm.RAX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.R11); }
-						else if (r2 == Asm.RAX) { a.movRR(8, Asm.RCX, Asm.RAX); if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); }
-						else { if (r1 != Asm.RAX) a.movRR(8, Asm.RAX, r1); if (r2 != Asm.RCX) a.movRR(8, Asm.RCX, r2); }
-						if (win) { a.movRR(8, Asm.RDX, Asm.RCX); a.movRR(8, Asm.RCX, Asm.RAX); }
-						else { a.movRR(8, Asm.RDI, Asm.RAX); a.movRR(8, Asm.RSI, Asm.RCX); }
-						callHelper(JitA64.H_STRICT_EQ);
-						for (i in 0...cf.length) a.movsdRM(cf[i], JitX64.mem(Asm.RSP, baseOff + (cg.length + i) * 8));
-						for (i in 0...cg.length) a.load(8, cg[i], JitX64.mem(Asm.RSP, baseOff + i * 8));
-						a.aluRI(Asm.ADD, 8, Asm.RSP, saveBytes);
-						a.testRR(4, Asm.RAX, Asm.RAX);
-						a.jcc(isEq ? CC.NE : CC.E, trueTarget);
-						a.jmp(fallDone);
-					});
-				}
-
-				emitPhiCopies(b.id, t1);
-				if (t1 != nextBid) a.jmp(blkLabels[t1]);
-
-				if (needT0Copy) {
-					cold.push(() -> {
-						a.bind(trueTarget);
-						emitPhiCopies(b.id, t0);
-						a.jmp(blkLabels[t0]);
-					});
-				}
-
-			case _:
-		}
-	}
 }
