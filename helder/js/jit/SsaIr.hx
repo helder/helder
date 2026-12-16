@@ -214,6 +214,14 @@ class SsaOp {
 		return al.imm64;
 	}
 
+	// The shape id of the root shape ALLOC_CTOR_OBJ `al` expects to give its object, else 0. With al.imm set to it,
+	// the allocation deopts unless its object gets that root shape.
+	@:hxmc.unsafe(gc)
+	public static function ctorRootSid(fn:SsaFunc, al:SsaInst):Int {
+		var rsh = ctorRootShape(ctorProtoHint(fn, al));
+		return rsh.isNull() ? 0 : Mem.getI32(rsh, Val.SH_ID);
+	}
+
 	public static function isInlineNewArr(fn:SsaFunc, ins:SsaInst):Bool {
 		var n = ins.args != null ? ins.args.length : 0;
 		if (n == 0 || n <= Val.ARR_INLINE_VAL_CAP) return true;

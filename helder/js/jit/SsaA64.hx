@@ -2761,6 +2761,7 @@ class SsaA64 {
 				ldr64(2, 16, Val.FN_CTOR_PROTO); // x2 = ctorProto Val
 				var hint = SsaOp.ctorProtoHint(fn, ins);
 				var rsh = SsaOp.ctorRootShape(hint);
+				if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
 				var sz = rsh.isNull() ? 0 : Mem.getI32(rsh, Val.SH_ALLOC_SZ);
 				if (!rsh.isNull() && sz < 4096) {
 					// The prototype seen when compiling, and its root shape: when both still hold, size, shape id and
@@ -2799,6 +2800,13 @@ class SsaA64 {
 					a.cbz(false, 3, deopt, true); // sid != 0 -> not yet marked -> deopt
 					ldr64(4, 16, Val.OBJ_OVERFLOW); // x4 = rootShape*
 					a.cbz(true, 4, deopt);
+					// imm: the root shape it promised (SsaOpt dropped a shape guard on that)
+					if (ins.imm != 0) {
+						a.ldst(true, 4, false, false, 3, 4, Val.SH_ID);
+						a.movI(false, 5, ins.imm, 0);
+						a.cmpR(false, 3, 5);
+						a.bcond(Asm.NE, deopt);
+					}
 					// Inline bump-pointer allocate Obj (x4 = rootShape*, size = [x4 + SH_ALLOC_SZ])
 					ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
 					a.pair(true, 0, 3, 16, 0, 0);

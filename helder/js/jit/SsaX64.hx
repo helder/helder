@@ -1043,7 +1043,9 @@ class SsaX64 {
 				var d = gdst(ins.id);
 				var src = getGpr(ins.a, d);
 				if (ins.imm2 == 1) {
-					untagPtr(d, src);
+					// a fresh object: its tag is T_OBJ
+					if (d != src) a.movRR(8, d, src);
+					aluRipConst(Asm.SUB, d, Val.TAG_OBJ());
 				} else {
 					var deopt = deoptLabels[ins.deoptId];
 					untagChecked(d, src, 4, deopt);
@@ -2844,6 +2846,7 @@ class SsaX64 {
 				a.load(8, Asm.RDX, new M(Asm.RCX, Val.FN_CTOR_PROTO)); // RDX = ctorProto Val
 				var hint = SsaOp.ctorProtoHint(fn, ins);
 				var rsh = SsaOp.ctorRootShape(hint);
+				if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
 				if (!rsh.isNull()) {
 					// The prototype seen when compiling, and its root shape: when both still hold, size, shape id and
 					// shape are constants. Checked here, so nothing is assumed of the code before. RDX stays ctorProto.
@@ -2878,6 +2881,8 @@ class SsaX64 {
 					a.aluMI(Asm.CMP, 4, new M(Asm.RCX, Val.OBJ_SHAPE_ID), 0); a.jcc(CC.NE, deopt);
 					a.load(8, Asm.RCX, new M(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
 					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+					// imm: the root shape it promised (SsaOpt dropped a shape guard on that)
+					if (ins.imm != 0) { a.aluMI(Asm.CMP, 4, new M(Asm.RCX, Val.SH_ID), ins.imm); a.jcc(CC.NE, deopt); }
 					// Inline bump-pointer allocate Obj (RCX = rootShape*, RDX = ctorProto Val, size = [RCX + SH_ALLOC_SZ])
 					movPtr(Asm.R11, Heap.ctl);
 					a.load(4, Asm.RAX, new M(Asm.RCX, Val.SH_ALLOC_SZ));
