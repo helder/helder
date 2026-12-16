@@ -2996,9 +2996,20 @@ class JitX64 {
 				if (slot < 0) continue;
 				var dstSh = Mem.getPtr(ic, off + 8);
 				if (!dstSh.isNull() && slot >= Val.OBJ_INLINE_N) continue;
+				// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+				var ft = (sid & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(sid, slot, dstSh) : Val.Heap.FT_GENERIC;
+				if (ft == Val.Heap.FT_NONE) continue;
+				sid &= ~Val.Heap.FT_WAY_BIT;
 				var nextWay = a.newLabel();
 				a.aluRI(Asm.CMP, 4, Asm.RDX, sid);
 				a.jcc(CC.NE, nextWay);
+				if (ft == Val.Heap.FT_INT) {
+					a.aluRR(Asm.CMP, 8, Asm.R9, R_TINT); a.jcc(CC.B, slow);
+				} else if (ft > 0) {
+					checkTag(Asm.R9, 4); a.jcc(CC.NE, slow);
+					untagPtr(Asm.R8, Asm.R9);
+					a.aluMI(Asm.CMP, 4, mem(Asm.R8, Val.OBJ_SHAPE_ID), ft); a.jcc(CC.NE, slow);
+				}
 				if (dstSh.isNull()) {
 					if (slot < Val.OBJ_INLINE_N) {
 						a.store(8, mem(Asm.RCX, Val.OBJ_INLINE + slot * 8), Asm.R9);

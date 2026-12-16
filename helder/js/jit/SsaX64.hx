@@ -1164,9 +1164,14 @@ class SsaX64 {
 			case SsaOp.UNBOX_I32:
 				var d = gdst(ins.id);
 				var rs = getGpr(ins.a, d);
-				var got = a.newLabel();
-				unboxI32(d, deoptLabels[ins.deoptId], got, rs, zext[ins.id]);
-				a.bind(got);
+				if (ins.imm2 == 1) {
+					// an int by its field's type (SsaOpt: Heap.fieldTypes)
+					if (rs != d || zext[ins.id]) a.movRR(4, d, rs);
+				} else {
+					var got = a.newLabel();
+					unboxI32(d, deoptLabels[ins.deoptId], got, rs, zext[ins.id]);
+					a.bind(got);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.UNBOX_F64:
@@ -2434,10 +2439,20 @@ class SsaX64 {
 						var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
 						if (sid <= 0 || sl < 0) continue;
 						if (!dstSh.isNull() && sl >= Val.OBJ_INLINE_N) continue;
+						// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+						var ft = (sid & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(sid, sl, dstSh) : Val.Heap.FT_GENERIC;
+						if (ft == Val.Heap.FT_NONE) continue;
+						sid &= ~Val.Heap.FT_WAY_BIT;
 						var nextW = a.newLabel();
 						a.aluRI(Asm.CMP, 4, Asm.RDX, sid);
 						a.jcc(CC.NE, nextW);
 						getGprIn(ins.b, Asm.RAX);
+						if (ft == Val.Heap.FT_INT) {
+							cmpTint(Asm.RAX); a.jcc(CC.B, slow);
+						} else if (ft > 0) {
+							untagChecked(Asm.R11, Asm.RAX, 4, slow);
+							a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.R11, Val.OBJ_SHAPE_ID), ft); a.jcc(CC.NE, slow);
+						}
 						if (sl < Val.OBJ_INLINE_N) {
 							a.store(8, JitX64.mem(Asm.RCX, Val.OBJ_INLINE + sl * 8), Asm.RAX);
 						} else {

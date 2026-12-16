@@ -120,6 +120,10 @@ class RegExpRt {
 		// Pre-built 2-slot shape for match array extra props (slot 0 = index, slot 1 = input)
 		matchPropsShape = Heap.shapeAdd(Heap.shapeAdd(Heap.rootShape2, sIndex), sInput);
 		matchPropsShapeId = Mem.getI32(matchPropsShape, Val.SH_ID);
+		// Their slots are written directly (lastIndex, match index and input): no tracked field types
+		Heap.setFieldType(Mem.getI32(rxShape, Val.SH_ID), Heap.FT_GENERIC);
+		Heap.setFieldType(Mem.getI32(Mem.getPtr(matchPropsShape, Val.SH_PARENT), Val.SH_ID), Heap.FT_GENERIC);
+		Heap.setFieldType(matchPropsShapeId, Heap.FT_GENERIC);
 		strCachePtrs = [for (_ in 0...STR_CACHE_SIZE) Ptr.nil()];
 		strCacheVals = [for (_ in 0...STR_CACHE_SIZE) null];
 
