@@ -138,7 +138,7 @@ class SsaOpt {
 		}
 
 		// 4b. Provably-safe interval/range narrowing (MUL/ADD/SUB_I32_OVF -> non-ovf, preserving JS -0)
-		runRangeNarrow(fn);
+		runRangeNarrow(fn, idom);
 
 		// 4c. Strip dead write-barrier arr* args on non-pointer STORE_ARR_VAL, run DCE so GVN-dead unboxes don't block sinking, then sink exit-only loop BOXes
 		for (bid in fn.rpo) {
@@ -157,6 +157,7 @@ class SsaOpt {
 
 		// 5. Elide redundant Val.HOLE() checks on LOAD_ARR_HOLEY when every use is UNBOX_F64/UNBOX_I32
 		elideRedundantHoleChecks(fn);
+		mergeHoleIntoUnbox(fn);
 
 		// 5b. LOAD_ARR_INT_HOLEY + the UNBOX_I32/TO_I32_TRUNC right after it -> LOAD_ARR_INT_HOLEY_I32
 		fuseIntHoleyUnbox(fn);
@@ -611,6 +612,43 @@ class SsaOpt {
 			if (safe[i]) {
 				fn.insts[i].op = SsaOp.LOAD_ARR_VAL;
 				fn.insts[i].deoptId = -1;
+			}
+		}
+	}
+
+	// LOAD_ARR_HOLEY whose only use is the UNBOX_I32 / UNBOX_F64 / TO_I32_TRUNC right after it: the convert
+	// already deopts on the hole (it is neither an int nor a double), so the load drops its own test and the
+	// convert deopts at the load's snapshot instead (before the load: the interpreter re-runs it and finds the
+	// hole). Snapshots holding the load are all taken after the convert succeeded, so they never see the hole.
+	static function mergeHoleIntoUnbox(fn:SsaFunc) {
+		var n = fn.insts.length;
+		var uses:Array<Int> = null;
+		for (bid in fn.rpo) {
+			var prev:SsaInst = null;
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead) continue;
+				if (prev != null && ins.a == prev.id && prev.deoptId >= 0
+					&& (ins.op == SsaOp.UNBOX_I32 || ins.op == SsaOp.UNBOX_F64 || ins.op == SsaOp.TO_I32_TRUNC)) {
+					if (uses == null) {
+						uses = [for (_ in 0...n) 0];
+						inline function use(id:Int) if (id >= 0 && id < n) uses[id]++;
+						for (b in fn.blocks) {
+							if (b.rpoIdx < 0) continue;
+							for (p in b.phis) if (!p.dead && p.args != null) for (x in p.args) use(x);
+							for (x in b.insts) if (!x.dead) {
+								use(x.a); use(x.b); use(x.c);
+								if (x.args != null) for (y in x.args) use(y);
+							}
+							use(b.termA); use(b.termB);
+						}
+					}
+					if (uses[prev.id] == 1) {
+						ins.deoptId = prev.deoptId;
+						prev.op = SsaOp.LOAD_ARR_VAL;
+						prev.deoptId = -1;
+					}
+				}
+				prev = ins.op == SsaOp.LOAD_ARR_HOLEY ? ins : null;
 			}
 		}
 	}
@@ -1091,8 +1129,25 @@ class SsaOpt {
 		}
 	}
 
-	static function runRangeNarrow(fn:SsaFunc) {
+	static function runRangeNarrow(fn:SsaFunc, idom:Array<Int>) {
 		var nv = fn.insts.length;
+		// A strict GUARD_BOUNDS(x, len) proves 0 <= x < len wherever it dominates: operands read there get that range
+		var bounded:Map<Int, Array<SsaInst>> = null;
+		var pos:Array<Int> = null;
+		for (bid in fn.rpo) {
+			for (ins in fn.blocks[bid].insts) {
+				if (ins.dead) continue;
+				if (ins.op == SsaOp.GUARD_BOUNDS && ins.imm == 0 && ins.a >= 0 && ins.b >= 0) {
+					if (bounded == null) { bounded = new Map(); pos = [for (_ in 0...nv) 0]; }
+					if (!bounded.exists(ins.a)) bounded.set(ins.a, []);
+					bounded.get(ins.a).push(ins);
+				}
+			}
+		}
+		if (bounded != null) for (bid in fn.rpo) {
+			var k = 0;
+			for (ins in fn.blocks[bid].insts) pos[ins.id] = k++;
+		}
 		// Computed only for a multiply whose range fits and that could still give -0
 		var negZeroObs:Array<Bool> = null;
 		function computeNegZeroObs() {
@@ -1167,6 +1222,19 @@ class SsaOpt {
 		var mayNegZero:Array<SsaInst> = [];
 		var minV = [for (_ in 0...nv) -2147483648.0];
 		var maxV = [for (_ in 0...nv) 2147483647.0];
+		var at:SsaInst = null;
+		function rlo(x:Int):Float {
+			var r = minV[x];
+			if (bounded != null && bounded.exists(x)) for (g in bounded.get(x))
+				if (g.blk == at.blk ? pos[g.id] < pos[at.id] : dominates(idom, g.blk, at.blk)) { if (r < 0.0) r = 0.0; break; }
+			return r;
+		}
+		function rhi(x:Int):Float {
+			var r = maxV[x];
+			if (bounded != null && bounded.exists(x)) for (g in bounded.get(x))
+				if (g.blk == at.blk ? pos[g.id] < pos[at.id] : dominates(idom, g.blk, at.blk)) r = Math.min(r, maxV[g.b] - 1.0);
+			return r;
+		}
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
 			for (ins in b.insts) {
@@ -1207,21 +1275,24 @@ class SsaOpt {
 							if (lo >= -2147483648.0 && hi <= 2147483647.0) { minV[id] = lo; maxV[id] = hi; }
 						}
 					case SsaOp.ADD_I32 | SsaOp.ADD_I32_OVF:
-						var lo = minV[ins.a] + minV[ins.b];
-						var hi = maxV[ins.a] + maxV[ins.b];
+						at = ins;
+						var lo = rlo(ins.a) + rlo(ins.b);
+						var hi = rhi(ins.a) + rhi(ins.b);
 						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
 							if (ins.op == SsaOp.ADD_I32_OVF) { ins.op = SsaOp.ADD_I32; ins.deoptId = -1; }
 							minV[id] = lo; maxV[id] = hi;
 						}
 					case SsaOp.SUB_I32 | SsaOp.SUB_I32_OVF:
-						var lo = minV[ins.a] - maxV[ins.b];
-						var hi = maxV[ins.a] - minV[ins.b];
+						at = ins;
+						var lo = rlo(ins.a) - rhi(ins.b);
+						var hi = rhi(ins.a) - rlo(ins.b);
 						if (lo >= -2147483648.0 && hi <= 2147483647.0) {
 							if (ins.op == SsaOp.SUB_I32_OVF) { ins.op = SsaOp.SUB_I32; ins.deoptId = -1; }
 							minV[id] = lo; maxV[id] = hi;
 						}
 					case SsaOp.MUL_I32 | SsaOp.MUL_I32_OVF:
-						var mnA = minV[ins.a], mxA = maxV[ins.a], mnB = minV[ins.b], mxB = maxV[ins.b];
+						at = ins;
+						var mnA = rlo(ins.a), mxA = rhi(ins.a), mnB = rlo(ins.b), mxB = rhi(ins.b);
 						var p0 = mnA * mnB, p1 = mnA * mxB, p2 = mxA * mnB, p3 = mxA * mxB;
 						var lo = Math.min(Math.min(p0, p1), Math.min(p2, p3));
 						var hi = Math.max(Math.max(p0, p1), Math.max(p2, p3));
@@ -2404,8 +2475,8 @@ class SsaOpt {
 										gr.deoptId = phDeoptId;
 										for (gi in g.guards) gi.dead = true;
 										for (sa in g.safeAdds) if (sa.op == SsaOp.ADD_I32_OVF) { sa.op = SsaOp.ADD_I32; sa.deoptId = -1; }
-										// If 0 <= baseIv + t and baseIv + t + 1 < len <= INT_MAX, step +1 cannot overflow!
-										if (g.minOff <= 0 && g.maxOff >= 1 && g.baseInit == ivInitMap.get(g.baseIv)) {
+										// baseIv + maxOff < len <= INT_MAX on every iteration, so with maxOff >= 1 the step +1 cannot overflow
+										if (g.maxOff >= 1 && g.baseInit == ivInitMap.get(g.baseIv)) {
 											var sst = ivStepMap.get(g.baseIv);
 											if (sst != null && sst.op == SsaOp.ADD_I32_OVF) {
 												sst.op = SsaOp.ADD_I32;
