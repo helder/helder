@@ -1552,7 +1552,7 @@ class Gc {
 		var allocInNurs = Heap.bytesSinceGC;
 		Heap.bytesSinceGC = (0 : I64);
 		var minNurs = (8 * 1024 * 1024 : I64);
-		var maxNurs = (32 * 1024 * 1024 : I64);
+		var maxNurs = (16 * 1024 * 1024 : I64);
 		var maxBypass = (224 * 1024 * 1024 : I64);
 		if (minor) {
 			oldBytes += promoted;
@@ -1564,10 +1564,9 @@ class Gc {
 			} else {
 				highSurvStreak = 0;
 			}
-			var adaptCap = Heap.currentSlabBytes >= (40 * 1024 * 1024 : I64) ? (32 * 1024 * 1024 : I64) : (24 * 1024 * 1024 : I64);
 			if (promoted <= (Heap.gcThreshold >>> 3)) {
 				lowSurvStreak++;
-				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < adaptCap) {
+				if (minorTotal >= 48 && lowSurvStreak >= 8 && adaptNurs < maxNurs) {
 					adaptNurs += (4 * 1024 * 1024 : I64);
 					lowSurvStreak = 0;
 				}
