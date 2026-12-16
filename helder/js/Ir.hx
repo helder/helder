@@ -1288,7 +1288,7 @@ class Ir {
 				case Op.for_of_start:
 					emit(IrOp.FOR_OF_START, S(sp - 1), S(sp), S(sp + 1));
 				case Op.for_of_next:
-					emit(IrOp.FOR_OF_NEXT, S(sp), S(sp + 1), S(sp - 3));
+					emit(IrOp.FOR_OF_NEXT, S(sp), S(sp + 1), S(sp - 3 - qcode[pc + 1]));
 				case Op.iterator_close:
 					emit(IrOp.ITER_CLOSE, S(sp - 3), 0, 0);
 				case Op.initial_yield:
