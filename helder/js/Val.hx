@@ -792,11 +792,35 @@ class Heap {
 			return recycled;
 		}
 		var sz = minBytes > SLAB_SIZE ? ((minBytes + 4095) & ~4095) : SLAB_SIZE;
-		var p = LibC.malloc((sz : I64));
+		var p = hxmc.rt.Os.reserve((sz : I64));
 		var s = new GcSlab(p, sz);
 		insertSlabSorted(s);
 		currentSlabBytes += (sz : I64);
 		return s;
+	}
+
+	// A slab with nothing live left: kept for the next allocations while fewer than maxFree are, else its
+	// memory goes back to the system (slabs are mapped, not malloc'ed, so that it does)
+	public static function retireSlab(slab:GcSlab, maxFree:Int) {
+		if (slab.cap == SLAB_SIZE && freeSlabs.length < maxFree) {
+			slab.used = slab.base;
+			slab.dirty = true;
+			slab.bmValid = false;
+			slab.hasOld = false;
+			slab.hasMarked = false;
+			slab.hasExt = false;
+			slab.dirtyLo = slab.base;
+			slab.dirtyHi = slab.base.add(slab.cap);
+			slab.dirtySpans.resize(0);
+			slab.youngExtObjs.resize(0);
+			slab.youngExtOverflow = false;
+			slab.dirtyBmValid = false;
+			freeSlabs.push(slab);
+		} else {
+			hxmc.rt.Os.release(slab.base, (slab.cap : I64));
+			LibC.free(slab.bitmap);
+			currentSlabBytes -= (slab.cap : I64);
+		}
 	}
 
 	public static function closeActiveSpan() {

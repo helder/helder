@@ -1331,24 +1331,7 @@ class Gc {
 				}
 				if (!slab.hasOld) {
 					reclaimed += (slab.used.toI64() - slab.base.toI64());
-					if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
-						slab.used = slab.base;
-						slab.dirty = true;
-						slab.bmValid = false;
-						slab.hasOld = false;
-						slab.hasMarked = false;
-						slab.hasExt = false;
-						slab.dirtyLo = slab.base;
-						slab.dirtyHi = slab.base.add(slab.cap);
-						slab.dirtySpans.resize(0);
-						slab.youngExtObjs.resize(0);
-						slab.youngExtOverflow = false;
-						Heap.freeSlabs.push(slab);
-					} else {
-						LibC.free(slab.base);
-						LibC.free(slab.bitmap);
-						Heap.currentSlabBytes -= (slab.cap : I64);
-					}
+					Heap.retireSlab(slab, maxFreeSlabs);
 					continue;
 				} else {
 					for (sp in slab.dirtySpans) {
@@ -1437,25 +1420,7 @@ class Gc {
 					}
 				}
 				reclaimed += (slab.used.toI64() - slab.base.toI64());
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
-					slab.used = slab.base;
-					slab.dirty = true;
-					slab.bmValid = false;
-					slab.hasOld = false;
-					slab.hasMarked = false;
-					slab.hasExt = false;
-					slab.dirtyLo = slab.base;
-					slab.dirtyHi = slab.base.add(slab.cap);
-					slab.dirtySpans.resize(0);
-					slab.youngExtObjs.resize(0);
-					slab.youngExtOverflow = false;
-					slab.dirtyBmValid = false;
-					Heap.freeSlabs.push(slab);
-				} else {
-					LibC.free(slab.base);
-					LibC.free(slab.bitmap);
-					Heap.currentSlabBytes -= (slab.cap : I64);
-				}
+				Heap.retireSlab(slab, maxFreeSlabs);
 				continue;
 			}
 			var walkStart = slab.base;
@@ -1512,25 +1477,7 @@ class Gc {
 
 			if (slabLive == 0) {
 				// Entire slab is dead! Reclaim immediately!
-				if (slab.cap == Heap.SLAB_SIZE && Heap.freeSlabs.length < maxFreeSlabs) {
-					slab.used = slab.base;
-					slab.dirty = true;
-					slab.bmValid = false;
-					slab.hasOld = false;
-					slab.hasMarked = false;
-					slab.hasExt = false;
-					slab.dirtyLo = slab.base;
-					slab.dirtyHi = slab.base.add(slab.cap);
-					slab.dirtySpans.resize(0);
-					slab.youngExtObjs.resize(0);
-					slab.youngExtOverflow = false;
-					slab.dirtyBmValid = false;
-					Heap.freeSlabs.push(slab);
-				} else {
-					LibC.free(slab.base);
-					LibC.free(slab.bitmap);
-					Heap.currentSlabBytes -= (slab.cap : I64);
-				}
+				Heap.retireSlab(slab, maxFreeSlabs);
 			} else {
 				var reachedUsed = end.toI64() == slab.used.toI64();
 				if (!runStart.isNull()) {
