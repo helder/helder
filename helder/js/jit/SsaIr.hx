@@ -2608,6 +2608,7 @@ class SsaBuilder {
 			var anySubst = false;
 
 			// 1) Local peepholes: UNBOX(BOX(x)) -> x, TRUTHY(BOX_BOOL(x)) -> x, trivial PHI(x, x) -> x
+			var pendBefore:Array<{blk:Int, ins:SsaInst, add:Array<SsaInst>}> = [];
 			for (bid in fn.rpo) {
 				var b = fn.blocks[bid];
 				for (phi in b.phis) {
@@ -2653,10 +2654,48 @@ class SsaBuilder {
 						if (src.op == SsaOp.BOX_BOOL) {
 							subst[ins.id] = src.a;
 							ins.dead = true; anySubst = true; changed = true;
+						} else if (src.rep == SsaRep.BOOL) {
+							subst[ins.id] = src.id;
+							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.CONST_VAL && constTruthy(src.imm64) >= 0) {
 							ins.op = SsaOp.CONST_I32;
 							ins.imm = constTruthy(src.imm64);
 							ins.a = -1;
+							ins.deoptId = -1;
+							changed = true;
+						} else if (src.op == SsaOp.GUARD_OBJ_SHAPE || src.op == SsaOp.GUARD_OBJ_SHAPES || src.op == SsaOp.GUARD_ARR
+							|| src.op == SsaOp.ALLOC_CTOR_OBJ || src.op == SsaOp.NEW_OBJ_H || src.op == SsaOp.NEW_ARR_H || src.op == SsaOp.CLOSURE_H) {
+							// an object
+							ins.op = SsaOp.CONST_I32;
+							ins.imm = 1;
+							ins.a = -1;
+							ins.deoptId = -1;
+							changed = true;
+						} else if (src.op == SsaOp.BOX_I32) {
+							// x != 0
+							var z = new SsaInst(fn.insts.length, SsaOp.CONST_I32, SsaRep.I32, bid);
+							fn.insts.push(z); subst.push(-1);
+							z.imm = 0;
+							pendBefore.push({blk: bid, ins: ins, add: [z]});
+							ins.op = SsaOp.CMP_I32;
+							ins.imm = SsaCmp.NEQ;
+							ins.a = src.a;
+							ins.b = z.id;
+							ins.deoptId = -1;
+							changed = true;
+						} else if (src.op == SsaOp.BOX_F64) {
+							// |x| > 0: false for +-0 and NaN
+							var z = new SsaInst(fn.insts.length, SsaOp.CONST_F64, SsaRep.F64, bid);
+							fn.insts.push(z); subst.push(-1);
+							z.imm64 = (0 : I64);
+							var ab = new SsaInst(fn.insts.length, SsaOp.ABS_F64, SsaRep.F64, bid);
+							fn.insts.push(ab); subst.push(-1);
+							ab.a = src.a;
+							pendBefore.push({blk: bid, ins: ins, add: [z, ab]});
+							ins.op = SsaOp.CMP_F64;
+							ins.imm = SsaCmp.GT;
+							ins.a = ab.id;
+							ins.b = z.id;
 							ins.deoptId = -1;
 							changed = true;
 						}
@@ -2665,6 +2704,11 @@ class SsaBuilder {
 						ins.dead = true; anySubst = true; changed = true;
 					}
 				}
+			}
+			for (pb in pendBefore) {
+				var blk = fn.blocks[pb.blk];
+				var at = blk.insts.indexOf(pb.ins);
+				for (k in 0...pb.add.length) blk.insts.insert(at + k, pb.add[k]);
 			}
 			if (anySubst) replaceAll(fn, subst);
 
