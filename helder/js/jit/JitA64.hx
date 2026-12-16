@@ -2492,11 +2492,29 @@ class JitA64 {
 		a.bLabel(epiLabel);
 
 		// ---- Exception exit ----
+		var epiTail = a.newLabel();
 		a.bind(excLabel);
 		movI64(0, Val.EXC());
+		a.bLabel(epiTail);
 
 		// ---- Epilogue ----
 		a.bind(epiLabel);
+		if (osrT2 && osrPc < 0 && p.loopHeaders.indexOf(true) >= 0) {
+			// Count this call and its loop-header passes (OSR_T2_ITERS once it asked hOsrT2, which leaves
+			// the count negative), for SsaInline's loop passes per call
+			a.ldst(true, 4, false, false, 16, 29, osrSlot);
+			a.movI(false, 17, OSR_T2_ITERS, 0);
+			a.addSubR(3, false, 16, 17, 16);
+			a.csel(false, 16, 17, 16, Asm.MI);
+			movPtr(17, p.meta);
+			ldr64(15, 17, Val.FM_LOOP_PASSES);
+			a.addSubR(0, true, 15, 15, 16);
+			str64(15, 17, Val.FM_LOOP_PASSES);
+			ldr64(15, 17, Val.FM_LOOP_CALLS);
+			a.addSubI(0, true, 15, 15, 1);
+			str64(15, 17, Val.FM_LOOP_CALLS);
+		}
+		a.bind(epiTail);
 		if (inlineBytes + localRegsBytes > 0) a.movSp(Asm.SP, 29);
 		for (d in 0...fprPinCount) ldrD(8 + d, Asm.SP, 80 + d * 8);
 		a.pair(true, 27, 28, Asm.SP, 64, 0);

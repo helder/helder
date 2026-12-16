@@ -265,7 +265,9 @@ class Val {
 	public static inline var FM_FLAGS      = 72; // bit 0: isClassCtor/hasCheckCtor/needsNewTarget, bit 1: isDerivedCtor
 	public static inline var FM_JIT_CALLS  = 76; // Tier-1 entries counted by its prologue (JitX64 tier-up)
 	public static inline var FM_FAST_ENTRY = 80; // Tier-2 register-arg direct entry (0 if Tier-1 or ineligible)
-	public static inline var FM_SIZE       = 88;
+	public static inline var FM_LOOP_PASSES = 88; // i64: loop-header passes in the FM_LOOP_CALLS calls (Tier-1 epilogue)
+	public static inline var FM_LOOP_CALLS = 96;  // i64: calls that returned from Tier-1 code (a function with loops)
+	public static inline var FM_SIZE       = 104;
 
 	// PropIC (112 bytes, 6-way polymorphic — covers 6-class ASTs like expr_parser!):
 	// [0]=name(Ptr Str*), [8]=count(i32, 0..6, 7=mega), [12]=epoch(i32)

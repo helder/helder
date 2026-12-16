@@ -24,6 +24,10 @@ class SsaInline {
 	static inline var MAX_POLY_SUM      = 220;
 	static inline var MAX_TOTAL_SSA     = 1500;
 	static inline var MAX_LOOP_LEAF_SSA = 2200;
+	// Loop-header passes per call (as Tier 1 counted them) from which a callee is called, not inlined:
+	// a call then costs little next to the callee's loops (crypto's am3, 38 passes per call, still wants
+	// inlining in its callers' loops; DeltaBlue's chainTest and projectionTest, 200 to 300, do not)
+	static inline var LONG_LOOP_PASSES  = 64;
 
 	static function liveInstCount(fn:SsaFunc):Int {
 		var c = 0;
@@ -183,6 +187,12 @@ class SsaInline {
 			return false;
 		}
 		if (cp.deoptCount >= 9) return false;
+		// A callee whose loops ran long per call in Tier 1 (FM_LOOP_PASSES per FM_LOOP_CALLS) is called, not
+		// inlined: the call costs little next to its loops, while inlined here its tree would share this
+		// function's budget and MAX_INLINE_DEPTH (its own Tier-2 code inlines its callees from depth 0).
+		// DeltaBlue's tests, inlined into the V8 harness's Measure loop, ran 40% slower: their hottest
+		// leaves were left as calls.
+		if (Mem.getI64(cp.meta, Val.FM_LOOP_PASSES) > Mem.getI64(cp.meta, Val.FM_LOOP_CALLS) * LONG_LOOP_PASSES) return false;
 		var lim = fn.p.insLen > 160 ? 55 : maxIns;
 		if (cp.insLen < 1 || cp.insLen > lim) return false;
 		var cap = (inLoop && cp.insLen <= 30) ? MAX_LOOP_LEAF_SSA : MAX_TOTAL_SSA;

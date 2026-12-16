@@ -814,6 +814,20 @@ class JitX64 {
 		// ---- Epilogue ----
 		a.bind(epiLabel);
 		if (osrPc >= 0) flushPin();
+		var epiTail = epiLabel;
+		if (osrT2 && osrPc < 0 && p.loopHeaders.indexOf(true) >= 0) {
+			// Count this call and its loop-header passes (OSR_T2_ITERS once it asked hOsrT2, which leaves
+			// the count negative), for SsaInline's loop passes per call
+			epiTail = a.newLabel();
+			a.movRI(4, Asm.RCX, JitA64.OSR_T2_ITERS);
+			a.movRR(4, Asm.RDX, Asm.RCX);
+			a.aluRM(Asm.SUB, 4, Asm.RDX, mem(Asm.RBP, slotOsrCnt()));
+			a.cmovRR(CC.S, 4, Asm.RDX, Asm.RCX);
+			movI64(Asm.R11, p.meta.toI64());
+			a.aluMR(Asm.ADD, 8, mem(Asm.R11, Val.FM_LOOP_PASSES), Asm.RDX);
+			a.aluMI(Asm.ADD, 8, mem(Asm.R11, Val.FM_LOOP_CALLS), 1);
+			a.bind(epiTail);
+		}
 		a.aluRI(Asm.ADD, 8, Asm.RSP, subBytes);
 		if (win) {
 			a.pop(Asm.RDI);
@@ -830,7 +844,7 @@ class JitX64 {
 		// ---- Exception exit ----
 		a.bind(excLabel);
 		movI64(Asm.RAX, Val.EXC());
-		a.jmp(epiLabel);
+		a.jmp(epiTail);
 
 		// ---- Cold paths ----
 		var ci = 0;
