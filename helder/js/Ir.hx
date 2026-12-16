@@ -343,12 +343,12 @@ class Ir {
 	// is GLOB_MANY. The other bits are in globalAttrs.
 	public static var globalSpecial(default, never):GlobalSpecial = new GlobalSpecial();
 	public static var globalAttrs:Array<Int> = []; // each global's GLOB_HIDDEN | GLOB_PERMANENT
-	public static inline var GLOB_ACCESSOR = 1;
-	public static inline var GLOB_READONLY = 2;
+	public static inline var GLOB_ACCESSOR = Val.A_ACCESSOR; // (the same bits as an object property's attributes)
+	public static inline var GLOB_READONLY = Val.A_READONLY;
 	// (not a binding's concern, the rest of a data property's attributes, kept here rather than in Rt's side
 	// tables: not enumerable; not configurable)
-	public static inline var GLOB_HIDDEN = 4;
-	public static inline var GLOB_PERMANENT = 8;
+	public static inline var GLOB_HIDDEN = Val.A_HIDDEN;
+	public static inline var GLOB_PERMANENT = Val.A_PERMANENT;
 	public static var globals:Ptr = Ptr.nil(); // Val[globalCap], preceded by one write-state byte per global
 	public static var globalCap:Int = 0;
 
