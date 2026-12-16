@@ -500,6 +500,44 @@ class SsaFunc {
 
 @:hxmc.unsafe(gc)
 class SsaBuilder {
+	// Whether pc is in a loop (a back edge to a header at or before it) that holds the loop header
+	// osrPc an OSR body enters at: code Tier 1 has most likely run, unlike code after those loops
+	static function inOsrLoop(p:Proto, osrPc:Int, pc:Int):Bool {
+		var n = p.insLen;
+		var lo = pc < osrPc ? pc : osrPc, hi = pc > osrPc ? pc : osrPc;
+		for (j in hi...n) {
+			var w0 = Mem.getI32(p.ins, j * 8);
+			if (IrOp.isJumpOp(w0 & 0xFF) && Mem.getI32(p.ins, j * 8 + 4) <= lo) return true;
+		}
+		return false;
+	}
+
+	// The method call of the GET_PROP at pc (receiver reg rb) with nargs arguments, if Tier 1 could run
+	// it fused and its call IC is empty (Tier 1 fills it when its fused call took the slow path)
+	static function fusedCallCicEmpty(p:Proto, pc:Int, rb:Int, nargs:Int):Bool {
+		var n = p.insLen;
+		var end = pc + 8 < n ? pc + 8 : n;
+		for (j in (pc + 1)...end) {
+			var w0 = Mem.getI32(p.ins, j * 8);
+			var op = w0 & 0xFF;
+			if (op == IrOp.CALL_METHOD) {
+				if (((w0 >>> 20) & 0xFFF) != rb) return false;
+				var c = Mem.getI32(p.ins, j * 8 + 4);
+				return (c & 0xFF) == nargs && Mem.getI32(p.callIcs, (c >>> 8) * Val.CIC_SIZE + Val.CIC_PID) == -1;
+			}
+			if (IrOp.isJumpOp(op) || op == IrOp.CALL || op == IrOp.CALL_NEW || op == IrOp.RET || op == IrOp.THROW) return false;
+		}
+		return false;
+	}
+
+	// Array.prototype.push / pop if it is still the builtin, else null
+	static function arrProtoBuiltin(name:Ptr):I64 {
+		var v = Rt.objGetOwn(Val.asPtr(Rt.arrProto), name);
+		if (!Val.isFn(v)) return Val.NULL();
+		var want = name == Rt.sPush ? Rt.B_ARR_PUSH : Rt.B_ARR_POP;
+		return Mem.getI32(Val.asPtr(v), Val.FN_PROTO_ID) == -(want + 1) ? v : Val.NULL();
+	}
+
 	public static var enabled:Bool = true;
 	public static var forceAll:Bool = false;
 	public static var trace:Bool = false;
@@ -1837,6 +1875,8 @@ class SsaBuilder {
 							cur[ra] = boxIfNeeded(al.id);
 						} else {
 						var objV = boxIfNeeded(rawObj);
+						var fusedBuiltinFn = cnt == 0 && ra == rb + 1 && (nameKey == Rt.sPush || nameKey == Rt.sPop) && !p.hasDeoptedPc(pc)
+							&& (osrPc >= 0 ? inOsrLoop(p, osrPc, pc) : p.deoptCount < 4) && fusedCallCicEmpty(p, pc, rb, nameKey == Rt.sPush ? 1 : 0) ? arrProtoBuiltin(nameKey) : Val.NULL();
 						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS);
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
@@ -1997,6 +2037,19 @@ class SsaBuilder {
 							var lp = fn.addInst(b, SsaOp.LOAD_FN_PROTO, SsaRep.VAL);
 							lp.a = objV; lp.deoptId = deoptAt(pc);
 							cur[ra] = lp.id;
+						} else if (Val.isFn(fusedBuiltinFn)) {
+							// Tier 1 runs arr.push(x) / arr.pop() without filling this IC or the call's (see
+							// JitX64's fused builtin calls): speculate on what Tier 1 does there, a plain array
+							// with the prototypes as they are now. (Otherwise: a generic IC in an OSR body, where
+							// most code has run in Tier 1 only, a deopt elsewhere, as for code never run.)
+							var g = fn.addInst(b, SsaOp.GUARD_ARR_PLAIN, SsaRep.VAL);
+							g.a = objV; g.deoptId = deoptAt(pc);
+							var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+							ge.imm = Heap.protoEpoch; ge.deoptId = deoptAt(pc);
+							Gc.jitPinnedVals.push(fusedBuiltinFn);
+							var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+							cv.imm64 = fusedBuiltinFn;
+							cur[ra] = cv.id;
 						} else if (cnt == 0 && !p.hasDeoptedPc(pc) && p.deoptCount < 4 && osrPc < 0) {
 							// (not in an OSR body: its feedback is from Tier 1, which leaves some ICs empty on
 							// code it ran, e.g. a fused builtin method call's GET_PROP; the generic IC there)
@@ -2361,6 +2414,14 @@ class SsaBuilder {
 						var argBase = isMeth ? rb + 2 : rb + 1;
 						var cic = p.callIcs.add(cicIdx * Val.CIC_SIZE);
 						var tpid = Mem.getI32(cic, Val.CIC_PID);
+						if (tpid == -1) {
+							// (empty: e.g. a builtin method Tier 1 called fused; see GET_PROP)
+							var ci = fn.insts[calleeV];
+							if (ci.op == SsaOp.CONST_VAL && Val.isFn(ci.imm64)) {
+								var cp = Mem.getI32(Val.asPtr(ci.imm64), Val.FN_PROTO_ID);
+								if (cp <= -3) tpid = cp;
+							}
+						}
 						var bid = tpid <= -3 ? -(tpid + 1) : -1;
 						if (bid == Rt.B_MATH_SQRT && nargs >= 1) {
 							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
