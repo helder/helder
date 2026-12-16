@@ -1,5 +1,6 @@
 package helder.js;
 
+import helder.js.jit.Deps;
 import helder.js.jit.JitA64;
 import hxmc.I64;
 import hxmc.unsafe.LibC;
@@ -578,7 +579,7 @@ class Heap {
 	// shape through shapeAdd's first transition from it or objToDict, so every faster path that moves an
 	// object (inline caches, compiled stores) follows one of those. Optimized code may keep a shape check
 	// across calls for a stable shape it assumed (assumeShapeStable): when an object leaves an assumed shape,
-	// the shapes epoch (Ir.SHAPE_EPOCH_OFF) is bumped and that code deopts at its epoch check.
+	// the code that assumed it is invalidated (Deps, JsDep.SHAPE) and deopts at its next check.
 	static var shapesLeft:Map<Int, Bool> = new Map();
 	static var shapesAssumed:Map<Int, Bool> = new Map();
 
@@ -596,15 +597,16 @@ class Heap {
 		return Mem.getPtr(sh, Val.SH_TKEY).isNull() && Mem.getPtr(sh, Val.SH_TMAP).isNull();
 	}
 
-	// Optimized code being compiled relies on no object leaving stable shape `sid` after the current shapes epoch.
+	// Optimized code being compiled relies on no object leaving stable shape `sid`.
 	public static function assumeShapeStable(sid:Int) {
 		shapesAssumed.set(sid, true);
+		Deps.depend(JsDep.SHAPE, sid);
 	}
 
 	static function noteShapeLeft(sid:Int) {
 		if (shapesAssumed.exists(sid)) {
 			shapesAssumed.remove(sid);
-			if (!Ir.globals.isNull()) Ir.bumpShapeEpoch();
+			Deps.invalidate(JsDep.SHAPE, sid);
 		}
 	}
 
@@ -616,7 +618,7 @@ class Heap {
 	// type here, or is a fast path that can only reach FT_GENERIC fields or checks the value against the type:
 	// a store IC way to a field not FT_GENERIC is installed tagged with FT_WAY_BIT (no fast path matches it),
 	// keyed element ICs get no way for such a field, and optimized STORE_SLOTs check the value they store.
-	// Optimized code that relies on a field's type (assumeFieldType) deopts at its shapes epoch check
+	// Optimized code that relies on a field's type (assumeFieldType) is invalidated (Deps, JsDep.FIELD)
 	// when the type widens.
 	public static inline var FT_GENERIC = 0;
 	public static inline var FT_INT = -1;
@@ -679,7 +681,7 @@ class Heap {
 		fieldTypes[owner] = nt;
 		if (fieldTypesAssumed.exists(owner)) {
 			fieldTypesAssumed.remove(owner);
-			if (!Ir.globals.isNull()) Ir.bumpShapeEpoch();
+			Deps.invalidate(JsDep.FIELD, owner);
 		}
 	}
 
@@ -689,9 +691,10 @@ class Heap {
 		return fieldStore(fieldOwner(Mem.getPtr(o, Val.OBJ_SHAPE), slot), v);
 	}
 
-	// Optimized code being compiled relies on field `owner` keeping its type after the current shapes epoch.
+	// Optimized code being compiled relies on field `owner` keeping its type.
 	public static function assumeFieldType(owner:Int) {
 		fieldTypesAssumed.set(owner, true);
+		Deps.depend(JsDep.FIELD, owner);
 	}
 	public static var nextSymId:Int = 1;
 	public static var protoEpoch:Int = 1;
@@ -700,7 +703,7 @@ class Heap {
 	public static inline function bumpEpoch() {
 		protoEpoch++;
 		if (!protoEpochPtr.isNull()) Mem.setI32(protoEpochPtr, 0, protoEpoch);
-		Ir.bumpGlobalEpoch();
+		Deps.invalidate(JsDep.PROTOS, 0);
 	}
 
 	public static function permAllocZero(bytes:Int):Ptr {
