@@ -116,7 +116,7 @@ class JitX64 {
 		return JitMem.emitRawBytes(a.b.b, a.b.len);
 	}
 
-	// JitA64.fastAdapter (SysV): entered like a Tier-2 fast entry (RSI = Fn*, RDX = globals, RCX = helpers,
+	// JitA64.fastAdapter (SysV): entered like a Tier-2 fast entry (RSI = Fn*, RDX = globals,
 	// RDI = this, R8, R9, R10, RAX = arguments 0..3, as many as the function takes), it builds the register
 	// file of the standard entry on its own frame (locals undefined, room for 4 arguments) and calls FM_ENTRY.
 	static function emitFastAdapter():Ptr {
@@ -148,6 +148,8 @@ class JitX64 {
 		a.load(4, Asm.RAX, mem(Asm.R11, Val.FM_THIS_REG));
 		a.store(8, mem(Asm.RSP, 0, Asm.RAX, 8), Asm.RDI);
 		a.movRR(8, Asm.RDI, Asm.RSP);
+		var h = JitA64.helpersTable.toI64();
+		a.movRI64(Asm.RCX, h.toInt(), (h >>> 32).toInt()); // RCX = helpers (not passed to a fast entry)
 		a.callM(mem(Asm.R11, Val.FM_ENTRY));
 		a.movRR(8, Asm.RSP, Asm.RBP);
 		a.pop(Asm.RBP);
