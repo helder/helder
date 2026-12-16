@@ -1738,12 +1738,14 @@ class SsaOpt {
 
 		// The field a LOAD_SLOT of `v` reads, from objects in the shapes its holder's guard names: the owners
 		// (Heap.fieldOwner) and their common type when it is objects in a stable shape (else 0)
+		var loadSids:Map<Int, Array<Int>> = new Map();
 		function loadedFieldOwners(v:Int):Array<Int> {
 			var ld = fn.insts[v];
 			if (ld.op != SsaOp.LOAD_SLOT || ld.a < 0) return null;
 			var g = fn.insts[resolve(ld.a)];
-			var sids = g.op == SsaOp.GUARD_OBJ_SHAPE ? [g.imm] : (g.op == SsaOp.GUARD_OBJ_SHAPES ? g.sids : null);
-			if (sids == null) return null;
+			var sids = g.op == SsaOp.GUARD_OBJ_SHAPE || g.op == SsaOp.GUARD_FN_PROPS_SHAPE ? [g.imm]
+				: (g.op == SsaOp.GUARD_OBJ_SHAPES ? (loadSids.exists(v) ? loadSids.get(v) : g.sids) : null);
+			if (sids == null || sids.length == 0) return null;
 			var owners = [];
 			for (sd in sids) {
 				var o = Val.Heap.fieldOwner(Val.Heap.shapeById(sd), ld.imm);
@@ -2007,6 +2009,16 @@ class SsaOpt {
 				}
 
 				var op = ins.op;
+
+				// A LOAD_SLOT from objects a GUARD_OBJ_SHAPES admits: the shapes they can be in here, narrowed by
+				// the facts on them (a branch on the shape before this load), for loadedFieldOwners
+				if (op == SsaOp.LOAD_SLOT && ins.a >= 0 && fn.insts[ins.a].op == SsaOp.GUARD_OBJ_SHAPES) {
+					var g = fn.insts[ins.a];
+					var ss = g.sids;
+					var facts = objGuards.get(shapeEp + ":" + resolve(g.a));
+					if (facts != null) for (f in facts) ss = [for (sd in ss) if (f.sids.indexOf(sd) >= 0) sd];
+					if (ss.length < g.sids.length) loadSids.set(ins.id, ss);
+				}
 
 				// The end of the bytecode op whose helper just started this epoch: anchor the epoch here. (Only that
 				// epoch: an anchor must dominate all code carrying its epoch, so it can only be where the epoch starts.)

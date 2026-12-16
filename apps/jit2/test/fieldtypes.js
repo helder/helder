@@ -165,4 +165,26 @@ os[1].h = -0; os[2].w = 1 / 3;
 q = 0; for (var r = 0; r < 4000; r++) q += readOpt(os);
 out.push(q, 1 / os[1].h);
 
+// 12. a field read after a branch on the holder's class (polymorphic holders of different sizes), and a
+// static (function property) field; then other types stored in each
+function S1(a) { this.a = a; this.k = 1; }
+S1.prototype.get = function () { return this.k; };
+function S2(a) { this.a = a; this.k = 2; this.p = new Vec(3, 4); this.q = new Vec(5, 6); }
+S2.prototype.get = function () { return this.p.x + this.q.y + this.k; };
+function S3(a) { this.a = a; this.k = 3; this.z = 0; this.y = 0; this.p = new Vec(7, 8); this.q = new Vec(9, 1); }
+S3.prototype.get = function () { return this.p.y + this.q.x + this.k; };
+var ss = []; for (var i = 0; i < 30; i++) ss.push(i % 3 === 0 ? new S1(i) : (i % 3 === 1 ? new S2(i) : new S3(i)));
+function sumS(n) { var s = 0; for (var r = 0; r < n; r++) for (var j = 0; j < ss.length; j++) s += ss[j].get(); return s; }
+out.push(sumS(1000));
+ss[4].q = new Other(1, 1);
+out.push(sumS(1000));
+ss[5].p = { x: 1, y: 2 };
+out.push(sumS(1000));
+function Cfg() { }
+Cfg.unit = new Vec(2, 3); Cfg.count = 4;
+function useCfg2(n) { var s = 0; for (var i = 0; i < n; i++) s += Cfg.unit.x * Cfg.count + Cfg.unit.y; return s; }
+out.push(useCfg2(30000));
+Cfg.unit = new Other(5, 6); Cfg.count = 0.5;
+out.push(useCfg2(30000));
+
 console.log(out.join(" "));
