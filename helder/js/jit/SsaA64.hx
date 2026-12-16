@@ -1803,7 +1803,7 @@ class SsaA64 {
 				JitA64.markGlobStored(a, ins.imm, () -> a.movR(true, 16, R_GLOB));
 
 			case SsaOp.GUARD_GLOB_EPOCH:
-				a.ldst(true, 4, false, false, 16, R_GLOB, Ir.GLOB_EPOCH_OFF);
+				a.ldst(true, 4, false, false, 16, R_GLOB, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF);
 				if (ins.imm < 4096) a.cmpI(false, 16, ins.imm);
 				else { a.movI(false, 17, ins.imm, 0); a.cmpR(false, 16, 17); }
 				a.bcond(Asm.NE, deoptLabels[ins.deoptId]);

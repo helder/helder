@@ -525,6 +525,41 @@ class Heap {
 	public static var rootShape8:Ptr = Ptr.nil();
 	public static var nullProtoShape:Ptr = Ptr.nil();
 	public static var nextShapeId:Int = 1;
+
+	// Shape stability. A shape is stable while no object has left it: it has no transition (shapeAdd
+	// made none from it) and no object in it went to dictionary mode (shapesLeft). Objects only leave a
+	// shape through shapeAdd's first transition from it or objToDict, so every faster path that moves an
+	// object (inline caches, compiled stores) follows one of those. Optimized code may keep a shape check
+	// across calls for a stable shape it assumed (assumeShapeStable): when an object leaves an assumed shape,
+	// the shapes epoch (Ir.SHAPE_EPOCH_OFF) is bumped and that code deopts at its epoch check.
+	static var shapesLeft:Map<Int, Bool> = new Map();
+	static var shapesAssumed:Map<Int, Bool> = new Map();
+
+	public static function shapeById(sid:Int):Ptr {
+		if (sid > 0 && sid <= allShapes.length) {
+			var sh = allShapes[sid - 1];
+			if (Mem.getI32(sh, Val.SH_ID) == sid) return sh;
+		}
+		return Ptr.nil();
+	}
+
+	public static function isShapeStable(sid:Int):Bool {
+		var sh = shapeById(sid);
+		if (sh.isNull() || shapesLeft.exists(sid)) return false;
+		return Mem.getPtr(sh, Val.SH_TKEY).isNull() && Mem.getPtr(sh, Val.SH_TMAP).isNull();
+	}
+
+	// Optimized code being compiled relies on no object leaving stable shape `sid` after the current shapes epoch.
+	public static function assumeShapeStable(sid:Int) {
+		shapesAssumed.set(sid, true);
+	}
+
+	static function noteShapeLeft(sid:Int) {
+		if (shapesAssumed.exists(sid)) {
+			shapesAssumed.remove(sid);
+			if (!Ir.globals.isNull()) Ir.bumpShapeEpoch();
+		}
+	}
 	public static var nextSymId:Int = 1;
 	public static var protoEpoch:Int = 1;
 	public static var protoEpochPtr:Ptr = Ptr.nil();
@@ -1418,6 +1453,7 @@ class Heap {
 				if (Mem.getPtr(tm, 8 + i * 16) == key) return Mem.getPtr(tm, 16 + i * 16);
 			}
 		}
+		noteShapeLeft(Mem.getI32(sh, Val.SH_ID)); // the first transition from sh
 		var nsh = permAllocZero(Val.SH_SIZE);
 		Mem.setI32(nsh, Val.SH_ID, nextShapeId++);
 		Mem.setI32(nsh, Val.SH_COUNT, Mem.getI32(sh, Val.SH_COUNT) + 1);
@@ -1740,6 +1776,9 @@ class Heap {
 
 	public static function objToDict(o:Ptr) {
 		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) == 0) return;
+		var leftSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+		shapesLeft.set(leftSid, true);
+		noteShapeLeft(leftSid);
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
 		var cnt = Mem.getI32(sh, Val.SH_COUNT);
 		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
