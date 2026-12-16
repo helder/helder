@@ -66,6 +66,13 @@ enum HelperArg {
 	StackAddr(off:Int);
 }
 
+// this or an argument of a call (SsaLower.setFastArgs, stdCall): a value, a register, or undefined
+enum CallArg {
+	Value(id:Int);
+	InReg(r:Int);
+	Undef;
+}
+
 // SSA ops lowered once for both processors, through the same-named operations of SsaGen (a
 // MacroAssembler: registers, untagging, compare-and-branch), which inline into each backend.
 // Each backend's emitInst offers an instruction here first; false leaves it to the backend.
@@ -183,6 +190,8 @@ class SsaLower {
 			case SsaOp.ALLOC_CTOR_OBJ: allocCtorObj(g, ins);
 			case SsaOp.CTOR_RET_SEL: ctorRetSel(g, ins);
 			case SsaOp.CLOSURE_H: closure(g, ins);
+			case SsaOp.CALL_IC: callIc(g, ins);
+			case SsaOp.CALL_NEW_IC: callNewIc(g, ins);
 			default: return false;
 		}
 		return true;
@@ -349,7 +358,11 @@ class SsaLower {
 
 	// A helper's arguments into its argument registers: those from registers as one parallel move (a
 	// cycle broken through argTmp), then the constants
-	public static function setArgs(g:SsaGen, args:Array<HelperArg>) {
+	public static function setArgs(g:SsaGen, args:Array<HelperArg>)
+		moveArgs(g, [for (i in 0...args.length) g.argReg(i)], args, SsaGen.argTmp);
+
+	// args into the registers dsts, in parallel (a cycle broken through tmp)
+	static function moveArgs(g:SsaGen, dsts:Array<Int>, args:Array<HelperArg>, tmp:Int) {
 		var src = [for (x in args) switch x { case Reg(r) | RegPlus32(r, _): r; default: -1; }];
 		var pending = 0;
 		for (s in src) if (s >= 0) pending++;
@@ -357,7 +370,7 @@ class SsaLower {
 			var moved = false;
 			for (i in 0...args.length) {
 				if (src[i] < 0) continue;
-				var dst = g.argReg(i);
+				var dst = dsts[i];
 				var blocked = false;
 				for (j in 0...args.length) if (j != i && src[j] == dst) blocked = true;
 				if (blocked) continue;
@@ -369,12 +382,12 @@ class SsaLower {
 			if (!moved) {
 				var s = -1;
 				for (x in src) if (x >= 0) { s = x; break; }
-				g.movePtr(SsaGen.argTmp, s);
-				for (j in 0...src.length) if (src[j] == s) src[j] = SsaGen.argTmp;
+				g.movePtr(tmp, s);
+				for (j in 0...src.length) if (src[j] == s) src[j] = tmp;
 			}
 		}
 		for (i in 0...args.length) switch args[i] {
-			case I32(_) | I64(_) | StackAddr(_): g.setArg(g.argReg(i), args[i], -1);
+			case I32(_) | I64(_) | StackAddr(_): g.setArg(dsts[i], args[i], -1);
 			default:
 		}
 	}
@@ -1778,20 +1791,7 @@ class SsaLower {
 		var imm = ins.imm;
 		var emitGeneric = () -> {
 			g.bind(generic);
-			g.untagChecked(sh, proto, 4, lazyProto);
-			g.branchTest32(NE, sh, Val.OBJ_SHAPE_ID, deopt);
-			g.loadPtr(sh, sh, Val.OBJ_OVERFLOW);
-			g.branchTestPtr(EQ, sh, deopt);
-			if (imm != 0) g.branch32(NE, sh, Val.SH_ID, imm, deopt);
-			heapCtl(g, ctl);
-			g.bumpAllocLoad(p, ctl, sh, Val.SH_ALLOC_SZ, slowAlloc);
-			g.addPtrConst(ctl, ctl, (Val.GC_OBJ : I64) << 32);
-			g.storePtr(p, 0, ctl);
-			g.load32(ctl, sh, Val.SH_ID);
-			g.storePtr(p, o + Val.OBJ_SHAPE_ID, ctl); // and OBJ_CAP 0
-			g.storePtrPair(p, o + Val.OBJ_SHAPE, sh, -1);
-			g.storePtr(p, o + Val.OBJ_PROTO, proto);
-			g.addPtrConst(d, p, Val.TAG_OBJ() + (o : I64));
+			objFromProto(g, d, p, proto, sh, ctl, imm, lazyProto, deopt, slowAlloc);
 		};
 		if (rsh.isNull()) {
 			emitGeneric();
@@ -1816,6 +1816,27 @@ class SsaLower {
 			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
 			g.jump(done);
 		});
+	}
+
+	// A new object of the root shape (OBJ_OVERFLOW) of the prototype proto, an object of shape id 0 (imm,
+	// if not 0: that root shape's id), bump-allocated from the young generation into p, tagged into d: to
+	// notObj if proto is no object, fail if it is no such prototype, full if the young generation is
+	static function objFromProto(g:SsaGen, d:Int, p:Int, proto:Int, sh:Int, ctl:Int, imm:Int, notObj:Int, fail:Int, full:Int) {
+		var o = Val.GC_HDR;
+		g.untagChecked(sh, proto, 4, notObj);
+		g.branchTest32(NE, sh, Val.OBJ_SHAPE_ID, fail);
+		g.loadPtr(sh, sh, Val.OBJ_OVERFLOW);
+		g.branchTestPtr(EQ, sh, fail);
+		if (imm != 0) g.branch32(NE, sh, Val.SH_ID, imm, fail);
+		heapCtl(g, ctl);
+		g.bumpAllocLoad(p, ctl, sh, Val.SH_ALLOC_SZ, full);
+		g.addPtrConst(ctl, ctl, (Val.GC_OBJ : I64) << 32);
+		g.storePtr(p, 0, ctl);
+		g.load32(ctl, sh, Val.SH_ID);
+		g.storePtr(p, o + Val.OBJ_SHAPE_ID, ctl); // and OBJ_CAP 0
+		g.storePtrPair(p, o + Val.OBJ_SHAPE, sh, -1);
+		g.storePtr(p, o + Val.OBJ_PROTO, proto);
+		g.addPtrConst(d, p, Val.TAG_OBJ() + (o : I64));
 	}
 
 	// What `new` gives: a, the value the constructor returned, if it is an object (a function, an array,
@@ -1887,6 +1908,335 @@ class SsaLower {
 			if (nup > 0) g.loadPtr(up, p, Val.FN_UPVALS);
 			g.add64Imm(p, p, -o);
 			g.jump(fill);
+		});
+	}
+
+	// The callee's fast entry (FM_FAST_ENTRY, JitA64.syncFastEntry) takes cp's this and arguments in
+	// registers
+	static inline function fastCallable(g:SsaGen, cp:Proto):Bool
+		return cp.argCount <= g.fastArgRegs() && !cp.virtualArgs && cp.funcKind == 0;
+
+	// this and cp's arguments (args, then undefined) into the fast entry's registers, in parallel
+	static function setFastArgs(g:SsaGen, cp:Proto, thisArg:CallArg, args:Array<Int>) {
+		var dsts = [], srcs:Array<HelperArg> = [], late:Array<{dst:Int, v:Int}> = []; // v -1: undefined
+		function arg(dst:Int, x:CallArg) {
+			switch x {
+				case InReg(r): dsts.push(dst); srcs.push(Reg(r));
+				case Value(v) if (g.fn.loc[v] >= 0): dsts.push(dst); srcs.push(Reg(g.fn.loc[v]));
+				case Value(v): late.push({dst: dst, v: v});
+				case Undef: late.push({dst: dst, v: -1});
+			}
+		}
+		arg(g.fastArgReg(0), thisArg);
+		for (i in 0...cp.argCount) arg(g.fastArgReg(i + 1), i < args.length ? Value(args[i]) : Undef);
+		moveArgs(g, dsts, srcs, SsaGen.scratchPtr);
+		var u = -1;
+		for (m in late) {
+			if (m.v >= 0) g.useRegIn(m.v, m.dst);
+			else if (u >= 0) g.movePtr(m.dst, u);
+			else { g.movePtrImm(m.dst, Val.UNDEF()); u = m.dst; }
+		}
+	}
+
+	// A call of cp's standard entry (in callTarget; the callee in callFn) with a register file on the
+	// stack: this, the arguments, undefined in the other locals; va: the arguments again for `arguments`
+	static function stdCall(g:SsaGen, cp:Proto, thisArg:CallArg, args:Array<Int>, va:Bool) {
+		var n = args.length, u = SsaGen.scratchOp0;
+		var off = g.pushValues(cp.numRegs, 4);
+		var thisOff = off + cp.thisReg * 8;
+		switch thisArg { case InReg(r): g.storeStack(thisOff, r); default: }
+		var copyN = n < cp.argCount ? n : cp.argCount;
+		for (i in 0...copyN) g.storeStack(off + i * 8, g.useReg(args[i], SsaGen.scratchOp0));
+		var thisUndef = thisArg.match(Undef);
+		if (thisUndef || copyN < cp.localCount) g.movePtrImm(u, Val.UNDEF());
+		switch thisArg {
+			case Value(v): g.storeStack(thisOff, g.useReg(v, SsaGen.scratchOp2));
+			case Undef: g.storeStack(thisOff, u);
+			default:
+		}
+		for (i in copyN...cp.localCount) g.storeStack(off + i * 8, u);
+		if (va) {
+			for (i in 0...n) g.storeStack(off + (cp.vaBaseReg + i) * 8, g.useReg(args[i], SsaGen.scratchOp0));
+			g.movePtrImm(SsaGen.scratchOp0, Val.ofInt(n));
+			g.storeStack(off + cp.vaLenReg * 8, SsaGen.scratchOp0);
+		}
+		g.callStd(SsaGen.callTarget, off);
+		g.popValues(cp.numRegs, 4);
+	}
+
+	// The call by H_CALL (H_CALL_METH: this in ins.a), the arguments on the stack
+	static function callByHelper(g:SsaGen, ins:SsaInst, cic:Ptr, isMeth:Bool) {
+		var args = ins.args != null ? ins.args : [], n = args.length;
+		var nh = isMeth ? 5 : 4;
+		var off = g.pushValues(n, nh);
+		storeValues(g, args, off);
+		var argp = n > 0 ? StackAddr(off) : I32(0);
+		var f = g.useReg(ins.b, SsaGen.scratchOp1);
+		if (isMeth) g.callHelperArgs(JitA64.H_CALL_METH, [Reg(g.useReg(ins.a, SsaGen.scratchOp0)), Reg(f), argp, I32(n), I64(cic.toI64())]);
+		else g.callHelperArgs(JitA64.H_CALL, [Reg(f), argp, I32(n), I64(cic.toI64())]);
+		g.popValues(n, nh);
+		g.checkExc();
+	}
+
+	// A call (imm: its call IC; imm2 1: this in ins.a, 2: fn.call(this, ...)) of the function ins.b: to
+	// the 1 to 4 functions the IC saw, by their protoId (no check for a constant callee), through the fast
+	// entry, or the standard one with a register file on the stack; a megamorphic site (or fn.call) to
+	// any compiled plain function, its register file sized at run time; else, and when that fails, by
+	// H_CALL or H_CALL_METH. The result in helperRet.
+	static function callIc(g:SsaGen, ins:SsaInst) {
+		var fn = g.fn;
+		var p = ins.icProto != null ? ins.icProto : fn.p;
+		var cic = p.callIcs.add(ins.imm * Val.CIC_SIZE);
+		var isMeth = ins.imm2 != 0;
+		var isFnCall = ins.imm2 == 2;
+		var args = ins.args != null ? ins.args : [], nargs = args.length;
+		var tpid = isFnCall ? (Mem.getI32(cic, Val.CIC_SHAPE) - 1) : Mem.getI32(cic, Val.CIC_PID);
+		var helperCic = isFnCall ? Ptr.nil() : cic;
+		var thisArg = isMeth ? Value(ins.a) : Undef;
+		var f = SsaGen.callFn, e = SsaGen.callTarget;
+		var slow = g.newLabel(), done = g.newLabel();
+
+		var targets:Array<Int> = [];
+		if (tpid >= 0 && tpid < Ir.protos.length) {
+			if (!Ir.protos[tpid].virtualArgs || nargs <= 8) targets.push(tpid);
+		} else if (!isFnCall && tpid == -2) {
+			var pn = Mem.getI32(cic, Val.CIC_POLY_N);
+			if (pn >= 2 && pn <= 4) {
+				for (i in 0...pn) {
+					var pid = Mem.getI32(cic, Val.CIC_POLY_PIDS + i * 4);
+					if (pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8)) targets.push(pid);
+				}
+			}
+		}
+		var isDirectFnCall = isMeth && !isFnCall && tpid == -(Rt.B_FN_CALL + 1) && nargs >= 1 && nargs <= 7;
+
+		if (targets.length > 0) {
+			// a constant callee: its code (protoId) is known here and never changes
+			var calleeConst = constFnOf(fn, ins.b);
+			var knownPid = calleeConst != (0 : I64) ? Mem.getI32(Val.asPtr(calleeConst), Val.FN_PROTO_ID) : -1;
+			var pidR = SsaGen.scratchPtr, fnConst = (0 : I64);
+			if (knownPid >= 0 && targets.indexOf(knownPid) >= 0) {
+				targets = [knownPid];
+				Gc.jitPinnedVals.push(calleeConst);
+				fnConst = Val.asPtr(calleeConst).toI64();
+			} else {
+				knownPid = -1;
+				g.untagChecked(f, g.useReg(ins.b, SsaGen.scratchOp0), 6, slow);
+				g.load32(pidR, f, Val.FN_PROTO_ID);
+			}
+			for (ti in 0...targets.length) {
+				var pid = targets[ti];
+				var cp = Ir.protos[pid];
+				var next = ti + 1 < targets.length ? g.newLabel() : slow;
+				if (knownPid < 0) g.branch32RI(NE, pidR, pid, next);
+				if (fastCallable(g, cp) && pid == fn.p.id && g.hasFastEntry()) {
+					// recursion: straight to this code's own fast entry
+					setFastArgs(g, cp, thisArg, args);
+					g.callFast(-1, fnConst);
+				} else if (fastCallable(g, cp)) {
+					// FM_FAST_ENTRY is set whenever FM_ENTRY is (Tier 1 code: JitA64.fastAdapter)
+					if (knownPid >= 0) {
+						g.movePtrConst(e, cp.meta.add(Val.FM_FAST_ENTRY).toI64());
+						g.loadPtr(e, e, 0);
+					} else {
+						g.loadPtr(e, f, Val.FN_META);
+						g.loadPtr(e, e, Val.FM_FAST_ENTRY);
+					}
+					g.branchTestPtr(EQ, e, slow);
+					setFastArgs(g, cp, thisArg, args);
+					g.callFast(e, fnConst);
+				} else {
+					if (knownPid >= 0) g.movePtrConst(f, fnConst);
+					g.loadPtr(e, f, Val.FN_META);
+					g.loadPtr(e, e, Val.FM_ENTRY);
+					g.branchTestPtr(EQ, e, slow);
+					stdCall(g, cp, thisArg, args, cp.virtualArgs);
+				}
+				g.checkExc();
+				if (ti + 1 < targets.length) {
+					g.jump(done);
+					g.bind(next);
+				}
+			}
+		} else if ((!isFnCall && tpid == -2 && nargs <= 6) || isDirectFnCall) {
+			// the callee's FnMeta, the frame size and then the arguments' count and this's index, its
+			// register file (and a temporary)
+			var m = SsaGen.scratchOp2, t = SsaGen.scratchOp0, regs = SsaGen.scratchOp3;
+			if (isDirectFnCall) {
+				// fn.call(this, ...): ins.b the builtin, ins.a the callee
+				g.untagChecked(f, g.useReg(ins.b, t), 6, slow);
+				g.branch32(NE, f, Val.FN_PROTO_ID, -(Rt.B_FN_CALL + 1), slow);
+			}
+			g.untagChecked(f, g.useReg(isDirectFnCall ? ins.a : ins.b, t), 6, slow);
+			g.load32(t, f, Val.FN_PROTO_ID);
+			g.branchNeg32(t, slow); // a builtin
+			g.loadPtr(m, f, Val.FN_META);
+			g.branchTest32(NE, m, Val.FM_FLAGS, slow); // a class constructor, or one that reads new.target
+			g.loadPtr(e, m, Val.FM_ENTRY);
+			g.branchTestPtr(EQ, e, slow); // not compiled yet
+			// [old stack pointer | Fn* | FnMeta* | (pad) | register file]
+			g.load32(t, m, Val.FM_FRAME_BYTES);
+			var off = g.pushFrame(t, 32), regsOff = off + 32;
+			g.storeStack(off + 8, f);
+			g.storeStack(off + 16, m);
+			var cnt = f, i = m, u = t;
+			g.stackAddr(regs, regsOff);
+			g.load32(cnt, m, Val.FM_LOCAL_CNT);
+			var fill = g.newLabel(), filled = g.newLabel();
+			g.branchTest32R(EQ, cnt, filled);
+			g.movePtrImm(u, Val.UNDEF());
+			g.move32Imm(i, 0);
+			g.bind(fill);
+			g.storePtrIndex(regs, i, u);
+			g.add32Imm(i, i, 1);
+			g.cmp32(i, cnt);
+			g.branchFlags(LO, fill);
+			g.bind(filled);
+			g.loadStack(m, off + 16);
+			var argOff = isDirectFnCall ? 1 : 0;
+			if (nargs > argOff) {
+				g.load32(cnt, m, Val.FM_ARG_COUNT);
+				for (k in 0...nargs - argOff) {
+					var skip = g.newLabel();
+					g.branch32RI(LS, cnt, k, skip);
+					g.storePtr(regs, k * 8, g.useReg(args[argOff + k], t));
+					g.bind(skip);
+				}
+			}
+			g.load32(cnt, m, Val.FM_THIS_REG);
+			var tv = isDirectFnCall ? args[0] : isMeth ? ins.a : -1;
+			if (tv >= 0) g.useRegIn(tv, t) else g.movePtrImm(t, Val.UNDEF());
+			g.storePtrIndex(regs, cnt, t);
+			g.loadStack(f, off + 8);
+			g.loadPtr(e, m, Val.FM_ENTRY);
+			g.callStd(e, regsOff);
+			g.popFrame(off);
+			g.checkExc();
+		} else {
+			callByHelper(g, ins, helperCic, isMeth);
+			g.putGpr(ins.id, SsaGen.helperRet);
+			return;
+		}
+		g.bind(done);
+		g.putGpr(ins.id, SsaGen.helperRet);
+		g.outOfLine(() -> {
+			g.bind(slow);
+			callByHelper(g, ins, helperCic, isMeth);
+			g.jump(done);
+		});
+	}
+
+	// The call by H_CALL_NEW: the function, new.target and the arguments on the stack
+	static function callNewByHelper(g:SsaGen, ins:SsaInst, cic:Ptr) {
+		var vals = [ins.a, ins.b].concat(ins.args != null ? ins.args : []), n = vals.length;
+		var off = g.pushValues(n, 3);
+		storeValues(g, vals, off);
+		g.callHelperArgs(JitA64.H_CALL_NEW, [StackAddr(off), I32(n - 2), I64(cic.toI64())]);
+		g.popValues(n, 3);
+		g.checkExc();
+	}
+
+	// `new ins.a(...)` with new.target ins.b (imm: its call IC): for the one plain constructor the IC saw
+	// (or, Class.create's, the initialize it forwards to while the prototypes are as they were), the
+	// object allocated from its root shape here, new.target set around a call of the fast or standard
+	// entry, and what it returns chosen (CTOR_RET_SEL's rule); else, and when that fails, by H_CALL_NEW.
+	// The result in helperRet.
+	static function callNewIc(g:SsaGen, ins:SsaInst) {
+		var fn = g.fn;
+		var p = ins.icProto != null ? ins.icProto : fn.p;
+		var cic = p.callIcs.add(ins.imm * Val.CIC_SIZE);
+		var args = ins.args != null ? ins.args : [];
+		var tpid = Mem.getI32(cic, Val.CIC_PID);
+		var cp = tpid >= 0 && tpid < Ir.protos.length ? Ir.protos[tpid] : null;
+		var fwdInitP:Proto = null, fwdProto = (0 : I64), fwdInitFn = (0 : I64), fwdEpoch = 0;
+		if (cp != null && !cp.forwardInitKey.isNull()) {
+			var sh = Mem.getI32(cic, Val.CIC_SHAPE);
+			var cproto = Mem.getI64(cic, Val.CIC_METHOD);
+			var ipid = sh - 1;
+			if (sh > 0 && cproto != (0 : I64) && ipid < Ir.protos.length) {
+				var ip0 = Ir.protos[ipid];
+				var ifn = Rt.getProp(cproto, cp.forwardInitKey);
+				if (Val.isFn(ifn) && Mem.getI32(Val.asPtr(ifn), Val.FN_PROTO_ID) == ipid && !ip0.isDerivedCtor) {
+					fwdInitP = ip0;
+					fwdProto = cproto;
+					fwdInitFn = ifn;
+					fwdEpoch = Heap.protoEpoch;
+				}
+			}
+		}
+		var callP = fwdInitP != null ? fwdInitP : cp;
+		if (cp == null || callP.isDerivedCtor || !(cp.forwardInitKey.isNull() || fwdInitP != null)) {
+			callNewByHelper(g, ins, cic);
+			g.putGpr(ins.id, SsaGen.helperRet);
+			return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		var f = SsaGen.callFn, e = SsaGen.callTarget, t = SsaGen.scratchOp0;
+		// the prototype, the root shape, the object, the control block
+		var proto = SsaGen.scratchOp2, sh = SsaGen.scratchOp1, inst = SsaGen.scratchOp0, ctl = SsaGen.scratchOp3;
+		g.untagChecked(f, g.useReg(ins.a, t), 6, slow);
+		g.branch32(NE, f, Val.FN_PROTO_ID, tpid, slow);
+		g.untagChecked(proto, g.useReg(ins.b, t), 6, slow);
+		g.loadPtr(proto, proto, Val.FN_CTOR_PROTO);
+		if (fwdInitP != null) {
+			Gc.jitPinnedVals.push(fwdProto);
+			Gc.jitPinnedVals.push(fwdInitFn);
+			g.branchPtrConst(NE, proto, fwdProto, slow);
+			g.loadHelperSlot(t, JitA64.H_CONST_EPOCH_PTR);
+			g.branch32(NE, t, 0, fwdEpoch, slow);
+			g.movePtrConst(f, Val.asPtr(fwdInitFn).toI64());
+		}
+		g.loadPtr(e, f, Val.FN_META);
+		g.loadPtr(e, e, Val.FM_ENTRY);
+		g.branchTestPtr(EQ, e, slow);
+		objFromProto(g, inst, inst, proto, sh, ctl, 0, slow, slow, slow);
+		// new.target (its previous value kept with the object), the callee again
+		var nt = SsaGen.scratchOp3, prev = SsaGen.scratchOp1;
+		g.loadHelperSlot(nt, JitA64.H_CONST_NEWTARGET_PTR);
+		g.loadPtr(prev, nt, 0);
+		g.storePtr(nt, 0, g.useReg(ins.b, SsaGen.scratchOp2));
+		g.pushPair(inst, prev);
+		if (fwdInitP != null) g.movePtrConst(f, Val.asPtr(fwdInitFn).toI64());
+		else g.untagKnown(f, g.useReg(ins.a, f), 6);
+		if (fastCallable(g, callP)) {
+			var std = g.newLabel(), called = g.newLabel();
+			g.loadPtr(e, f, Val.FN_META);
+			g.loadPtr(e, e, Val.FM_FAST_ENTRY);
+			g.branchTestPtr(EQ, e, std);
+			setFastArgs(g, callP, InReg(inst), args);
+			g.callFast(e, 0);
+			g.bind(called);
+			g.outOfLine(() -> {
+				g.bind(std);
+				g.loadPtr(e, f, Val.FN_META);
+				g.loadPtr(e, e, Val.FM_ENTRY);
+				stdCall(g, callP, InReg(inst), args, false);
+				g.jump(called);
+			});
+		} else {
+			g.loadPtr(e, f, Val.FN_META);
+			g.loadPtr(e, e, Val.FM_ENTRY);
+			stdCall(g, callP, InReg(inst), args, false);
+		}
+		var obj = SsaGen.scratchOp2;
+		g.popPair(obj, prev);
+		g.loadHelperSlot(nt, JitA64.H_CONST_NEWTARGET_PTR);
+		g.storePtr(nt, 0, prev);
+		g.checkExc();
+		var r = SsaGen.helperRet;
+		if (fwdInitP != null) {
+			// the forwarding constructor returns undefined
+			g.movePtr(r, obj);
+		} else {
+			g.cmpTagOffset(r, 0x10000 - Val.T_FN, Val.T_OBJ - Val.T_FN);
+			g.select(LS, true, r, r, obj);
+		}
+		g.bind(done);
+		g.putGpr(ins.id, r);
+		g.outOfLine(() -> {
+			g.bind(slow);
+			callNewByHelper(g, ins, cic);
+			g.jump(done);
 		});
 	}
 }

@@ -1042,6 +1042,48 @@ class SsaA64 {
 	inline function popValues(n:Int, nArgs:Int) addSp((n * 8 + 15) & ~15);
 	// the 64 bits at [stack pointer + off] = r
 	inline function storeStack(off:Int, r:Int) str64(r, Asm.SP, off);
+	// d = the 64 bits at [stack pointer + off]; d = stack pointer + off (off < 4096)
+	inline function loadStack(d:Int, off:Int) ldr64(d, Asm.SP, off);
+	inline function stackAddr(d:Int, off:Int) a.addSubI(0, true, d, Asm.SP, off);
+	// 16 bytes of stack hold r1 and r2; popPair reads them back into its r1 and r2
+	inline function pushPair(r1:Int, r2:Int) a.pair(false, r1, r2, Asm.SP, -16, 1);
+	inline function popPair(r1:Int, r2:Int) a.pair(true, r1, r2, Asm.SP, 16, 2);
+	// The stack pointer moves down by the bytes in size (a multiple of 16; clobbered, not x16) and hdr
+	// more (one too, < 4096): the offset of the hdr bytes, whose first 8 hold the old stack pointer
+	// (popFrame takes it back)
+	function pushFrame(size:Int, hdr:Int):Int {
+		a.addSubI(0, true, size, size, hdr);
+		a.movSp(16, Asm.SP);
+		a.addSubR(2, true, size, 16, size);
+		a.movSp(Asm.SP, size);
+		str64(16, Asm.SP, 0);
+		return 0;
+	}
+	function popFrame(off:Int) {
+		ldr64(16, Asm.SP, off);
+		a.movSp(Asm.SP, 16);
+	}
+	// A call's registers: the callee's closure (Fn*), the entry called
+	static inline var callFn = 1;
+	static inline var callTarget = 17;
+	// The fast entry's registers: operand 0 (x2), then up to fastArgRegs() more (x3..x6)
+	inline function fastArgRegs():Int return 4;
+	inline function fastArgReg(i:Int):Int return 2 + i;
+	// this code has a fast entry (callFast(-1, ...))
+	inline function hasFastEntry():Bool return fastEntry;
+	// Calls the fast entry at target (or, -1, this code's own), its operands in fastArgReg, the callee's
+	// closure in callFn or, non-zero, the constant fnConst (x0 = 0: no register file)
+	function callFast(target:Int, fnConst:I64) {
+		if (fnConst != (0 : I64)) ldrConst(callFn, fnConst);
+		a.movI(true, 0, 0, 0);
+		if (target >= 0) a.blr(target) else a.bl(fastEntryLabel);
+	}
+	// Calls the standard entry at target with the register file at [stack pointer + off] (x0) and the
+	// callee's closure in callFn; the globals and helpers stay in their registers
+	function callStd(target:Int, off:Int) {
+		a.addSubI(0, true, 0, Asm.SP, off);
+		a.blr(target);
+	}
 	// Calls the stub hid, which takes r's value in x16 and leaves its result there, keeping every other
 	// register but x17 and x30: the result into r
 	function callStub(hid:Int, r:Int) {
@@ -2342,441 +2384,8 @@ class SsaA64 {
 					a.bLabel(done);
 				});
 
-			case SsaOp.CALL_NEW_IC:
-				emitCallNew(ins);
-
-			case SsaOp.CALL_IC:
-				emitCall(ins);
-
 			case _:
 		}
-	}
-
-	function emitCallNew(ins:SsaInst) {
-		var p = ins.icProto != null ? ins.icProto : fn.p;
-		var cic = p.callIcs.add(ins.imm * Val.CIC_SIZE);
-		var nargs = ins.args != null ? ins.args.length : 0;
-		var tpid = Mem.getI32(cic, Val.CIC_PID);
-
-		if (tpid >= 0 && tpid < Ir.protos.length) {
-			var cp = Ir.protos[tpid];
-			var fwdInitP:Proto = null;
-			var fwdProto:I64 = (0 : I64);
-			var fwdInitFn:I64 = (0 : I64);
-			var fwdEpoch = 0;
-			if (!cp.forwardInitKey.isNull()) {
-				var sh = Mem.getI32(cic, Val.CIC_SHAPE);
-				var cproto = Mem.getI64(cic, Val.CIC_METHOD);
-				if (sh > 0 && cproto != (0 : I64)) {
-					var ipid = sh - 1;
-					if (ipid >= 0 && ipid < Ir.protos.length) {
-						var ip0 = Ir.protos[ipid];
-						var ifn = Rt.getProp(cproto, cp.forwardInitKey);
-						if (Val.isFn(ifn) && Mem.getI32(Val.asPtr(ifn), Val.FN_PROTO_ID) == ipid && !ip0.isDerivedCtor) {
-							fwdInitP = ip0;
-							fwdProto = cproto;
-							fwdInitFn = ifn;
-							fwdEpoch = Heap.protoEpoch;
-						}
-					}
-				}
-			}
-			var callP = fwdInitP != null ? fwdInitP : cp;
-			if (!callP.isDerivedCtor && (cp.forwardInitKey.isNull() || fwdInitP != null)) {
-				var slow = a.newLabel(), done = a.newLabel();
-				// Guard callee (ins.a) is T_FN with FN_PROTO_ID == tpid -> x1 = Fn*
-				getGprIn(ins.a, 1);
-				checkTag(1, 6); a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 1, 1, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-				if (tpid < 4096) a.cmpI(false, 16, tpid);
-				else { a.movI(false, 17, tpid, 0); a.cmpR(false, 16, 17); }
-				a.bcond(Asm.NE, slow);
-				// Guard newTarget (ins.b) is T_FN -> x5 = ntVal, x3 = ntFn*
-				getGprIn(ins.b, 5);
-				checkTag(5, 6); a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 3, 5, -1, 0xFFFF);
-				if (fwdInitP != null) {
-					// Forward ctor (Class.create): guard ntFn->FN_CTOR_PROTO == fwdProto & protoEpoch == fwdEpoch, call fwdInitFn!
-					Gc.jitPinnedVals.push(fwdProto);
-					Gc.jitPinnedVals.push(fwdInitFn);
-					ldr64(2, 3, Val.FN_CTOR_PROTO);
-					movI64(16, fwdProto);
-					a.cmpR(true, 2, 16);
-					a.bcond(Asm.NE, slow);
-					ldr64(16, R_HELP, JitA64.H_CONST_EPOCH_PTR * 8);
-					a.ldst(true, 4, false, false, 17, 16, 0);
-					if (fwdEpoch < 4096) a.cmpI(false, 17, fwdEpoch);
-					else { a.movI(false, 16, fwdEpoch, 0); a.cmpR(false, 17, 16); }
-					a.bcond(Asm.NE, slow);
-					movPtr(1, Val.asPtr(fwdInitFn)); // x1 = initFn*
-				} else {
-					ldr64(2, 3, Val.FN_CTOR_PROTO);
-				}
-				// Check ctor/init entry != null
-				ldr64(16, 1, Val.FN_META);
-				ldr64(17, 16, Val.FM_ENTRY);
-				a.cbz(true, 17, slow);
-				// Check ctorProto (x2) is marked prototype Obj with rootShape in OBJ_OVERFLOW -> x4 = rootShape*
-				checkTag(2, 4); a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 16, 2, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
-				a.cbz(false, 17, slow, true); // sid != 0 -> slow
-				ldr64(4, 16, Val.OBJ_OVERFLOW);
-				a.cbz(true, 4, slow);
-				// Inline bump-pointer allocate Obj -> x0 = Val.ofObj(inst) (x4 = rootShape*, never clobbering x6/x7!)
-				ldr64(16, R_HELP, JitA64.H_CONST_HEAP_CTL * 8);
-				ldr64(0, 16, Val.HCTL_BUMP);
-				a.ldst(true, 4, false, false, 3, 4, Val.SH_ALLOC_SZ);
-				a.addSubR(0, true, 17, 0, 3);
-				ldr64(3, 16, Val.HCTL_LIMIT);
-				a.cmpR(true, 17, 3);
-				a.bcond(Asm.HI, slow);
-				str64(17, 16, Val.HCTL_BUMP);
-				a.ldst(true, 4, false, false, 3, 4, Val.SH_ALLOC_SZ);
-				a.ldst(false, 4, false, false, 3, 0, 0);
-				a.movI(false, 17, Val.GC_OBJ, 0);
-				a.ldst(false, 4, false, false, 17, 0, 4);
-				a.addSubI(0, true, 0, 0, Val.GC_HDR);
-				a.ldst(true, 4, false, false, 17, 4, Val.SH_ID);
-				str64(17, 0, Val.OBJ_SHAPE_ID); // OBJ_SHAPE_ID=sid, OBJ_CAP=0
-				a.pair(false, 4, Asm.ZR, 0, Val.OBJ_SHAPE, 0); // OBJ_SHAPE=rootShape, OBJ_OVERFLOW=0
-				str64(2, 0, Val.OBJ_PROTO);
-				movI64(16, Val.TAG_OBJ());
-				a.logicR(1, true, 0, 0, 16); // x0 = inst Val
-
-				// Save prevNt = *curNewTargetPtr into x3, set *curNewTargetPtr = ntVal (x5)
-				ldr64(16, R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8);
-				ldr64(3, 16, 0);
-				str64(5, 16, 0);
-
-				a.pair(false, 0, 3, Asm.SP, -16, 1); // save (inst, prevNt)
-				var copyN = nargs < callP.argCount ? nargs : callP.argCount;
-				if (callP.argCount <= 4 && !callP.virtualArgs) {
-					var useStdN = a.newLabel(), doneN = a.newLabel();
-					ldr64(16, 1, Val.FN_META);
-					ldr64(17, 16, Val.FM_FAST_ENTRY);
-					a.cbz(true, 17, useStdN);
-					a.movR(true, 2, 0); // x2 = inst (this)
-					for (i in 0...copyN) getGprIn(ins.args[i], 3 + i);
-					if (copyN < callP.argCount) {
-						movI64(16, Val.UNDEF());
-						for (i in copyN...callP.argCount) a.movR(true, 3 + i, 16);
-					}
-					a.movI(true, 0, 0, 0);
-					a.blr(17);
-					a.bind(doneN);
-					cold.push(() -> {
-						a.bind(useStdN);
-						ldr64(16, 1, Val.FN_META);
-						ldr64(17, 16, Val.FM_ENTRY);
-						var fbytes = (callP.numRegs * 8 + 15) & ~15;
-						subSp(fbytes);
-						a.movSp(3, Asm.SP);
-						str64(0, 3, callP.thisReg * 8);
-						for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
-						if (copyN < callP.localCount) {
-							movI64(4, Val.UNDEF());
-							for (i in copyN...callP.localCount) str64(4, 3, i * 8);
-						}
-						a.movR(true, 0, 3);
-						a.blr(17);
-						addSp(fbytes);
-						a.bLabel(doneN);
-					});
-				} else {
-					var fbytes = (callP.numRegs * 8 + 15) & ~15;
-					subSp(fbytes);
-					a.movSp(3, Asm.SP);
-					str64(0, 3, callP.thisReg * 8);
-					for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
-					if (copyN < callP.localCount) {
-						movI64(4, Val.UNDEF());
-						for (i in copyN...callP.localCount) str64(4, 3, i * 8);
-					}
-					a.movR(true, 0, 3);
-					ldr64(16, 1, Val.FN_META);
-					ldr64(17, 16, Val.FM_ENTRY);
-					// x1 = Fn* already, x17 = FM_ENTRY; R_GLOB/R_HELP pinned by jitEntryTramp!
-					a.blr(17);
-					addSp(fbytes);
-				}
-				a.pair(true, 2, 3, Asm.SP, 16, 2); // x2 = inst, x3 = prevNt
-				ldr64(16, R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8);
-				str64(3, 16, 0);
-				checkExc();
-				if (fwdInitP != null) {
-					// Forwarding `this.initialize.apply(this, arguments)` returns undefined -> always return inst (x2)!
-					a.movR(true, 0, 2);
-				} else {
-					// If ctor returned Obj/Arr/Fn keep x0, else return inst (x2)
-					a.asrI(true, 16, 0, 48);
-					a.addSubI(0, true, 16, 16, 6);
-					a.cmpI(true, 16, 2);
-					a.bcond(Asm.LS, done);
-					a.movR(true, 0, 2);
-				}
-				a.bind(done);
-				putGpr(ins.id, 0);
-
-				cold.push(() -> {
-					a.bind(slow);
-					emitCallNewHelper(ins, cic, nargs);
-					a.bLabel(done);
-				});
-				return;
-			}
-		}
-		emitCallNewHelper(ins, cic, nargs);
-		putGpr(ins.id, 0);
-	}
-
-	function emitCallNewHelper(ins:SsaInst, cic:Ptr, nargs:Int) {
-		var ab = ((nargs + 2) * 8 + 15) & ~15;
-		subSp(ab);
-		getGprIn(ins.a, 4); str64(4, Asm.SP, 0);
-		getGprIn(ins.b, 4); str64(4, Asm.SP, 8);
-		for (i in 0...nargs) {
-			getGprIn(ins.args[i], 4);
-			str64(4, Asm.SP, (2 + i) * 8);
-		}
-		a.movSp(0, Asm.SP);
-		a.movI(false, 1, nargs, 0);
-		movPtr(2, cic);
-		callHelper(JitA64.H_CALL_NEW);
-		addSp(ab);
-		checkExc();
-	}
-
-	function emitCall(ins:SsaInst) {
-		var p = ins.icProto != null ? ins.icProto : fn.p;
-		var cic = p.callIcs.add(ins.imm * Val.CIC_SIZE);
-		var isMeth = ins.imm2 != 0;
-		var isFnCall = ins.imm2 == 2;
-		var nargs = ins.args != null ? ins.args.length : 0;
-		var tpid = isFnCall ? (Mem.getI32(cic, Val.CIC_SHAPE) - 1) : Mem.getI32(cic, Val.CIC_PID);
-		var helperCic = isFnCall ? Ptr.nil() : cic;
-
-		// Collect 1..4 monomorphic/polymorphic JS call targets for direct JIT-to-JIT dispatch!
-		var targets:Array<Int> = [];
-		if (tpid >= 0 && tpid < Ir.protos.length) {
-			if (!Ir.protos[tpid].virtualArgs || nargs <= 8) targets.push(tpid);
-		} else if (!isFnCall && tpid == -2) {
-			var pn = Mem.getI32(cic, Val.CIC_POLY_N);
-			if (pn >= 2 && pn <= 4) {
-				for (i in 0...pn) {
-					var pid = Mem.getI32(cic, Val.CIC_POLY_PIDS + i * 4);
-					if (pid >= 0 && pid < Ir.protos.length && (!Ir.protos[pid].virtualArgs || nargs <= 8)) targets.push(pid);
-				}
-			}
-		}
-
-		if (targets.length > 0) {
-			var slow = a.newLabel(), done = a.newLabel();
-			// A constant callee: its code (protoId) is known here and never changes
-			var calleeConst = constFnOf(ins.b);
-			var knownPid = calleeConst != (0 : I64) ? Mem.getI32(Val.asPtr(calleeConst), Val.FN_PROTO_ID) : -1;
-			if (knownPid >= 0 && targets.indexOf(knownPid) >= 0) {
-				targets = [knownPid];
-				Gc.jitPinnedVals.push(calleeConst);
-				ldrConst(1, Val.asPtr(calleeConst).toI64()); // x1 = Fn*
-			} else {
-				knownPid = -1;
-				getGprIn(ins.b, 1);
-				checkTag(1, 6); // T_FN (-6)
-				a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
-				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-			}
-
-			for (ti in 0...targets.length) {
-				var pid = targets[ti];
-				var cp = Ir.protos[pid];
-				var nextL = ti + 1 < targets.length ? a.newLabel() : slow;
-				if (knownPid < 0) {
-					if (pid < 4096) a.cmpI(false, 16, pid);
-					else { a.movI(false, 17, pid, 0); a.cmpR(false, 16, 17); }
-					a.bcond(Asm.NE, nextL);
-				}
-				if (pid == fn.p.id && fastEntry) {
-					// Direct PC-relative self-recursive call to own FAST_ENTRY (zero meta/entry loads, zero indirect branch!)
-					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
-					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-					for (i in 0...copyN) getGprIn(ins.args[i], 3 + i);
-					if (copyN < cp.argCount) {
-						movI64(16, Val.UNDEF());
-						for (i in copyN...cp.argCount) a.movR(true, 3 + i, 16);
-					}
-					a.movI(true, 0, 0, 0);
-					a.bl(fastEntryLabel);
-					checkExc();
-				} else if (cp.argCount <= 4 && !cp.virtualArgs) {
-					// FM_FAST_ENTRY is set whenever FM_ENTRY is (Tier 1 code: JitA64.fastAdapter)
-					ldr64(16, 1, Val.FN_META);
-					ldr64(17, 16, Val.FM_FAST_ENTRY);
-					a.cbz(true, 17, slow);
-					// Register-arg JIT-to-JIT fast call: x0=0 (lazy regs[]), x1=Fn*, x2=this, x3..x6=arg0..arg3!
-					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
-					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-					for (i in 0...copyN) getGprIn(ins.args[i], 3 + i);
-					if (copyN < cp.argCount) {
-						movI64(16, Val.UNDEF());
-						for (i in copyN...cp.argCount) a.movR(true, 3 + i, 16);
-					}
-					a.movI(true, 0, 0, 0);
-					a.blr(17);
-					checkExc();
-				} else {
-					ldr64(16, 1, Val.FN_META);
-					ldr64(17, 16, Val.FM_ENTRY);
-					a.cbz(true, 17, slow);
-
-					var fbytes = (cp.numRegs * 8 + 15) & ~15;
-					subSp(fbytes);
-					a.movSp(3, Asm.SP);
-					if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
-					str64(4, 3, cp.thisReg * 8);
-					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-					for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
-					if (copyN < cp.localCount) {
-						movI64(4, Val.UNDEF());
-						for (i in copyN...cp.localCount) str64(4, 3, i * 8);
-					}
-					if (cp.virtualArgs) {
-						for (i in 0...nargs) {
-							getGprIn(ins.args[i], 4);
-							str64(4, 3, (cp.vaBaseReg + i) * 8);
-						}
-						movI64(4, Val.ofInt(nargs));
-						str64(4, 3, cp.vaLenReg * 8);
-					}
-					a.movR(true, 0, 3);
-					// x1 = Fn* already; R_GLOB/R_HELP pinned by jitEntryTramp!
-					a.blr(17);
-					addSp(fbytes);
-					checkExc();
-				}
-				if (ti + 1 < targets.length) {
-					a.bLabel(done);
-					a.bind(nextL);
-				}
-			}
-			a.bind(done);
-			putGpr(ins.id, 0);
-
-			cold.push(() -> {
-				a.bind(slow);
-				emitCallHelper(ins, helperCic, isMeth, nargs);
-				a.bLabel(done);
-			});
-			return;
-		}
-
-		// Megamorphic JS call site (tpid == -2) OR Function.prototype.call (tpid == -(B_FN_CALL+1)): direct FnMeta JIT-to-JIT dispatch!
-		var isDirectFnCall = isMeth && !isFnCall && tpid == -(Rt.B_FN_CALL + 1) && nargs >= 1 && nargs <= 7;
-		if ((!isFnCall && tpid == -2 && nargs <= 6) || isDirectFnCall) {
-			var slow = a.newLabel(), done = a.newLabel();
-			if (isDirectFnCall) {
-				getGprIn(ins.b, 1);
-				checkTag(1, 6); a.bcond(Asm.NE, slow); // fn must be T_FN
-				a.logicI(0, true, 1, 1, -1, 0xFFFF);
-				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-				a.cmnI(false, 16, Rt.B_FN_CALL + 1); // pid == -(B_FN_CALL + 1)
-				a.bcond(Asm.NE, slow);
-				getGprIn(ins.a, 1); // target JS fn = self!
-			} else {
-				getGprIn(ins.b, 1);
-			}
-			checkTag(1, 6); a.bcond(Asm.NE, slow); // T_FN (-6)
-			a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
-			a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-			a.tbz(16, 31, slow, true); // builtin -> slow
-			ldr64(4, 1, Val.FN_META); // x4 = FnMeta*
-			a.ldst(true, 4, false, false, 16, 4, Val.FM_FLAGS);
-			a.cbz(false, 16, slow, true); // class ctor / needsNewTarget -> slow
-			ldr64(17, 4, Val.FM_ENTRY);
-			a.cbz(true, 17, slow); // not yet JIT-compiled -> slow
-			// Allocate [old_sp (16B), calleeRegs (frameBytes)] dynamically on stack (never clobbering allocatable x6..x15!)
-			a.ldst(true, 4, false, false, 5, 4, Val.FM_FRAME_BYTES);
-			a.addSubI(0, true, 5, 5, 16);
-			a.movSp(16, Asm.SP);
-			a.addSubR(2, true, 5, 16, 5);
-			a.movSp(Asm.SP, 5);
-			str64(16, Asm.SP, 0);
-			a.addSubI(0, true, 0, 5, 16); // x0 = calleeRegs
-			// Fill 0..localCount-1 with UNDEF (using scratch x2, x3, x5 — never clobbering allocatable x6..x15!)
-			a.ldst(true, 4, false, false, 5, 4, Val.FM_LOCAL_CNT);
-			var fillEnd = a.newLabel(), fillLoop = a.newLabel();
-			a.cbz(false, 5, fillEnd);
-			movI64(2, Val.UNDEF());
-			a.movI(true, 3, 0, 0);
-			a.bind(fillLoop);
-			a.ldstR(false, 8, false, true, 2, 0, 3, true, 3);
-			a.addSubI(0, false, 3, 3, 1);
-			a.cmpR(false, 3, 5);
-			a.bcond(Asm.LO, fillLoop);
-			a.bind(fillEnd);
-			var effNargs = isDirectFnCall ? (nargs - 1) : nargs;
-			var argOff = isDirectFnCall ? 1 : 0;
-			if (effNargs > 0) {
-				a.ldst(true, 4, false, false, 5, 4, Val.FM_ARG_COUNT);
-				for (i in 0...effNargs) {
-					var skipA = a.newLabel();
-					a.cmpI(false, 5, i);
-					a.bcond(Asm.LS, skipA);
-					getGprIn(ins.args[argOff + i], 2);
-					str64(2, 0, i * 8);
-					a.bind(skipA);
-				}
-			}
-			a.ldst(true, 4, false, false, 5, 4, Val.FM_THIS_REG);
-			if (isDirectFnCall) getGprIn(ins.args[0], 2)
-			else if (isMeth) getGprIn(ins.a, 2)
-			else movI64(2, Val.UNDEF());
-			a.ldstR(false, 8, false, true, 2, 0, 5, true, 3);
-			a.blr(17);
-			ldr64(16, Asm.SP, 0);
-			a.movSp(Asm.SP, 16);
-			checkExc();
-			a.bind(done);
-			putGpr(ins.id, 0);
-			cold.push(() -> {
-				a.bind(slow);
-				emitCallHelper(ins, helperCic, isMeth, nargs);
-				a.bLabel(done);
-			});
-			return;
-		}
-
-		emitCallHelper(ins, helperCic, isMeth, nargs);
-		putGpr(ins.id, 0);
-	}
-
-	function emitCallHelper(ins:SsaInst, cic:Ptr, isMeth:Bool, nargs:Int) {
-		var argBytes = nargs > 0 ? ((nargs * 8 + 15) & ~15) : 0;
-		if (argBytes > 0) {
-			subSp(argBytes);
-			for (i in 0...nargs) {
-				getGprIn(ins.args[i], 4);
-				str64(4, Asm.SP, i * 8);
-			}
-		}
-		if (isMeth) {
-			getGprIn(ins.a, 0);
-			getGprIn(ins.b, 1);
-			if (argBytes > 0) a.movSp(2, Asm.SP) else a.movI(true, 2, 0, 0);
-			a.movI(false, 3, nargs, 0);
-			movPtr(4, cic);
-			callHelper(JitA64.H_CALL_METH);
-		} else {
-			getGprIn(ins.b, 0);
-			if (argBytes > 0) a.movSp(1, Asm.SP) else a.movI(true, 1, 0, 0);
-			a.movI(false, 2, nargs, 0);
-			movPtr(3, cic);
-			callHelper(JitA64.H_CALL);
-		}
-		if (argBytes > 0) addSp(argBytes);
-		checkExc();
 	}
 
 	function intCond(cmp:Int):Int {
