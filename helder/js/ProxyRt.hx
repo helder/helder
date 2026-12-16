@@ -304,6 +304,21 @@ class ProxyRt {
 		return r == Val.EXC() ? Val.EXC() : Val.ofBool(Rt.truthy(r));
 	}
 
+	public static function trapGetOwnPropDesc(proxy:I64, key:Ptr):I64 {
+		var st = getState(proxy);
+		if (checkRevoked(st)) return Val.EXC();
+		var target = Heap.arrGet(st, 0);
+		var handler = Heap.arrGet(st, 1);
+		var trap = Rt.getProp(handler, sGetDesc);
+		if (Rt.hasExc) return Val.EXC();
+		if (trap == Val.UNDEF() || trap == Val.NULL()) return Rt.getOwnDescObj(target, key);
+		if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'getOwnPropertyDescriptor' on proxy: trap is not a function");
+		var a2 = Mem.stack(16);
+		Mem.setI64(a2, 0, target);
+		Mem.setI64(a2, 8, keyToVal(key));
+		return Rt.callJsFn(trap, handler, a2, 2);
+	}
+
 	public static function trapOwnKeys(proxy:I64):Ptr {
 		var st = getState(proxy);
 		if (checkRevoked(st)) return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
