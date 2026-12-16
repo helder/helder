@@ -76,6 +76,7 @@ class Vm {
 		Rt.evalJsCode = src -> evalCode(src);
 		PromiseRt.onAsyncResume = onAsyncResume;
 		PromiseRt.onGenResume = onGenResume;
+		PromiseRt.onAsyncGenEnqueue = asyncGenEnqueue;
 	}
 
 	public static function makeClosure(protoId:Int, parentProto:Proto, parentRegs:Ptr, parentUpvals:Ptr):I64 {
@@ -129,6 +130,7 @@ class Vm {
 		if (!Val.isFn(fnVal)) {
 			return Rt.throwError("TypeError", "Constructor is not a function");
 		}
+		if (!Rt.isConstructor(fnVal)) return Rt.throwError("TypeError", Rt.describeFn(fnVal) + " is not a constructor");
 		var fn = Val.asPtr(fnVal);
 		var pid = Mem.getI32(fn, Val.FN_PROTO_ID);
 		if (pid < 0) {
@@ -319,11 +321,13 @@ class Vm {
 			onAsyncResume(Val.ofArr(st), Val.UNDEF(), 0);
 			return outP;
 		}
-		// Generator: run parameter init up to INITIAL_YIELD, then return Generator object
-		Heap.arrSet(st, 9, Val.UNDEF());
+		// Generator: run parameter init up to INITIAL_YIELD, then return Generator object (an async
+		// generator's with its queue of requests in [9])
+		Heap.arrSet(st, 9, p.funcKind == 3 ? Val.ofArr(Heap.newArr(0, 6, Val.ELEM_VAL, Rt.arrProto)) : Val.UNDEF());
 		var stVal = Val.ofArr(st);
-		runResumable(st, Val.UNDEF(), 0, true);
-		return PromiseRt.makeGenObj(stVal);
+		var r0 = runResumable(st, Val.UNDEF(), 0, true);
+		if (r0 == Val.EXC() || Rt.hasExc) return Val.EXC();
+		return p.funcKind == 3 ? PromiseRt.makeAsyncGenObj(stVal, Val.ofFn(fn)) : PromiseRt.makeGenObj(stVal, Val.ofFn(fn));
 	}
 
 	static function saveSuspendState(st:Ptr, status:Int, pc:Int, regs:Ptr, nregs:Int, catchPcs:Array<Int>, catchRegs:Array<Int>, catchTop:Int, regA:Int, regB:Int, yieldedVal:I64):Void {
@@ -437,8 +441,134 @@ class Vm {
 		return makeIterResult(res, true);
 	}
 
+	// ---- Async generators (ECMA-262 27.6.3): requests queue in [9] as (mode, value, promise) triples; the
+	// body runs while the generator is not executing or awaiting. Status 6: awaiting a return's value once the
+	// generator is done (AsyncGeneratorAwaitReturn).
+
+	// GetIterator(obj, async) for for await and yield*: its @@asyncIterator, else an async-from-sync iterator
+	static function forAwaitStart(regs:Ptr, a:Int, b:Int, c:Int):Bool {
+		var obj = Mem.getI64(regs, a * 8);
+		var m = Rt.getProp(obj, Rt.symAsyncIterator);
+		if (Rt.hasExc) return false;
+		var iter:I64;
+		if (m == Val.UNDEF() || m == Val.NULL()) {
+			var sm = Rt.getProp(obj, Rt.symIterator);
+			if (Rt.hasExc) return false;
+			if (!Val.isFn(sm)) { Rt.throwError("TypeError", "object is not async iterable"); return false; }
+			var syncIter = callValue(sm, obj, Ptr.nil(), 0);
+			if (syncIter == Val.EXC() || Rt.hasExc) return false;
+			if (!Val.isObj(syncIter) && !Val.isArr(syncIter) && !Val.isFn(syncIter)) { Rt.throwError("TypeError", "Result of the Symbol.iterator method is not an object"); return false; }
+			var syncNext = Rt.getProp(syncIter, Rt.sNext);
+			if (Rt.hasExc) return false;
+			iter = PromiseRt.makeAsyncFromSyncIterator(syncIter, syncNext);
+		} else {
+			if (!Val.isFn(m)) { Rt.throwError("TypeError", "Symbol.asyncIterator is not a function"); return false; }
+			iter = callValue(m, obj, Ptr.nil(), 0);
+			if (iter == Val.EXC() || Rt.hasExc) return false;
+			if (!Val.isObj(iter) && !Val.isArr(iter) && !Val.isFn(iter)) { Rt.throwError("TypeError", "Result of the Symbol.asyncIterator method is not an object"); return false; }
+		}
+		var next = Rt.getProp(iter, Rt.sNext);
+		if (Rt.hasExc) return false;
+		Mem.setI64(regs, a * 8, iter);
+		Mem.setI64(regs, b * 8, next);
+		Mem.setI64(regs, c * 8, Val.UNDEF());
+		return true;
+	}
+
+	// AsyncGeneratorEnqueue: the request's promise; the generator resumed where it is not running
+	public static function asyncGenEnqueue(stVal:I64, mode:Int, val:I64):I64 {
+		var st = Val.asPtr(stVal);
+		var prom = PromiseRt.makePromise();
+		var q = Val.asPtr(Heap.arrGet(st, 9));
+		Heap.arrPush(q, Val.ofInt(mode));
+		Heap.arrPush(q, val);
+		Heap.arrPush(q, prom);
+		asyncGenDrain(stVal);
+		return prom;
+	}
+
+	static inline function asyncGenBusy(status:Int):Bool return status == 2 || status == 5 || status == 6;
+
+	// the head request settled (AsyncGeneratorCompleteStep), and removed
+	static function asyncGenSettle(st:Ptr, isReject:Bool, v:I64) {
+		var q = Val.asPtr(Heap.arrGet(st, 9));
+		var prom = Heap.arrGet(q, 2);
+		var n = Mem.getI32(q, Val.ARR_LEN);
+		var d = Mem.getPtr(q, Val.ARR_DATA);
+		for (i in 3...n) Mem.setI64(d, (i - 3) * 8, Mem.getI64(d, i * 8));
+		Mem.setI32(q, Val.ARR_LEN, n - 3);
+		if (isReject) PromiseRt.rejectPromise(prom, v);
+		else PromiseRt.resolvePromise(prom, v);
+	}
+
+	// AsyncGeneratorResumeNext / AsyncGeneratorDrainQueue: requests served until the queue is empty or the
+	// generator runs or awaits
+	static function asyncGenDrain(stVal:I64) {
+		var st = Val.asPtr(stVal);
+		while (true) {
+			var q = Val.asPtr(Heap.arrGet(st, 9));
+			if (Mem.getI32(q, Val.ARR_LEN) == 0) return;
+			var status = Val.asInt(Heap.arrGet(st, 0));
+			if (asyncGenBusy(status)) return;
+			var mode = Val.asInt(Heap.arrGet(q, 0));
+			var val = Heap.arrGet(q, 1);
+			if (mode != 0 && status == 0) {
+				// (return or throw before it started: it is done)
+				Heap.arrSet(st, 0, Val.ofInt(3));
+				status = 3;
+			}
+			if (status == 3) {
+				if (mode == 0) asyncGenSettle(st, false, makeIterResult(Val.UNDEF(), true));
+				else if (mode == 2) asyncGenSettle(st, true, val);
+				else {
+					Heap.arrSet(st, 0, Val.ofInt(6));
+					PromiseRt.attachAsyncResume(val, stVal);
+					if (Rt.hasExc) {
+						// (PromiseResolve threw: the request is rejected with it)
+						var e = Rt.excVal;
+						Rt.hasExc = false;
+						Heap.arrSet(st, 0, Val.ofInt(3));
+						asyncGenSettle(st, true, e);
+						continue;
+					}
+					return;
+				}
+				continue;
+			}
+			asyncGenStep(stVal, runResumable(st, val, mode, false));
+		}
+	}
+
+	// what the body did when it stopped: awaited (resumed by onAsyncResume), yielded, returned or threw
+	static function asyncGenStep(stVal:I64, res:I64) {
+		var st = Val.asPtr(stVal);
+		if (res == Val.HOLE()) {
+			if (Val.asInt(Heap.arrGet(st, 0)) == 5) {
+				PromiseRt.attachAsyncResume(Heap.arrGet(st, 10), stVal);
+				return;
+			}
+			asyncGenSettle(st, false, makeIterResult(Heap.arrGet(st, 10), false));
+			return;
+		}
+		Heap.arrSet(st, 0, Val.ofInt(3));
+		if (res == Val.EXC() || Rt.hasExc) {
+			var err = Rt.excVal;
+			Rt.hasExc = false;
+			asyncGenSettle(st, true, err);
+		} else asyncGenSettle(st, false, makeIterResult(res, true));
+	}
+
 	public static function onAsyncResume(stVal:I64, val:I64, mode:Int):Void {
 		var st = Val.asPtr(stVal);
+		if (Ir.protos[Val.asInt(Heap.arrGet(st, 2))].funcKind == 3) {
+			if (Val.asInt(Heap.arrGet(st, 0)) == 6) {
+				// (a done generator's return: the awaited value, or its rejection)
+				Heap.arrSet(st, 0, Val.ofInt(3));
+				asyncGenSettle(st, mode == 2, mode == 2 ? val : makeIterResult(val, true));
+			} else asyncGenStep(stVal, runResumable(st, val, mode, false));
+			asyncGenDrain(stVal);
+			return;
+		}
 		var outP = Heap.arrGet(st, 9);
 		var res = runResumable(st, val, mode, mode == 0);
 		if (res == Val.HOLE()) {
@@ -1013,7 +1143,8 @@ class Vm {
 					if (Val.isFn(callee)) {
 						var cf = Val.asPtr(callee);
 						var cpid = Mem.getI32(cf, Val.FN_PROTO_ID);
-						Val.recordCic(cic, cf, cpid);
+						// (what is not a constructor throws: the JIT is not to call it as one)
+						if (Rt.isConstructor(callee)) Val.recordCic(cic, cf, cpid);
 						if (cpid >= 0 && !Ir.protos[cpid].forwardInitKey.isNull()) {
 							var cproto = Rt.fnGetCtorProto(cf);
 							var initFn = Rt.getProp(cproto, Ir.protos[cpid].forwardInitKey);
@@ -1139,9 +1270,16 @@ class Vm {
 						if (superVal == Val.NULL()) {
 							parentProto = Val.NULL();
 							ctorParent = Rt.fnProto;
-						} else if (Val.isFn(superVal)) {
-							parentProto = Rt.fnGetCtorProto(Val.asPtr(superVal));
+						} else if (Rt.isConstructor(superVal)) {
+							// (ClassDefinitionEvaluation: its prototype property, an object or null)
+							parentProto = Rt.getProp(superVal, Rt.sPrototype);
 							ctorParent = superVal;
+							if (!Rt.hasExc && !Val.isObj(parentProto) && !Val.isArr(parentProto) && !Val.isFn(parentProto) && parentProto != Val.NULL())
+								Rt.throwError("TypeError", "Class extends value does not have valid prototype property");
+							if (Rt.hasExc) {
+								if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+								return Val.EXC();
+							}
 						} else {
 							Rt.throwError("TypeError", "Class extends value is not a constructor or null");
 							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
@@ -1158,6 +1296,7 @@ class Vm {
 					if (Val.isFn(ctorVal)) {
 						var cf = Val.asPtr(ctorVal);
 						Mem.setI64(cf, Val.FN_CTOR_PROTO, pv);
+						Rt.setFnProtoReadOnly(cf);
 						Mem.setI64(cf, Val.FN_PROTO, ctorParent);
 						Heap.writeBarrier(cf);
 					}
@@ -1402,6 +1541,28 @@ class Vm {
 						return Val.HOLE();
 					}
 
+				case IrOp.ASYNC_YIELD_STAR:
+					// (an async generator's yield*: the inner result's value as it is, not awaited again)
+					if (suspendState != null && !suspendState.isNull()) {
+						saveSuspendState(suspendState, 4, pc, regs, p.numRegs, catchPcs, catchRegs, catchTop, a, b, Mem.getI64(regs, a * 8));
+						return Val.HOLE();
+					}
+
+				case IrOp.FOR_AWAIT_START:
+					if (!forAwaitStart(regs, a, b, c)) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+
+				case IrOp.FOR_AWAIT_NEXT:
+					var nf = Mem.getI64(regs, c * 8);
+					var nr = Val.isFn(nf) ? callValue(nf, Mem.getI64(regs, b * 8), Ptr.nil(), 0) : Rt.throwError("TypeError", "Iterator .next is not a function");
+					if (nr == Val.EXC() || Rt.hasExc) {
+						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+						return Val.EXC();
+					}
+					Mem.setI64(regs, a * 8, nr);
+
 				case IrOp.AWAIT:
 					if (suspendState != null && !suspendState.isNull()) {
 						saveSuspendState(suspendState, 5, pc, regs, p.numRegs, catchPcs, catchRegs, catchTop, a, 0, Mem.getI64(regs, a * 8));
@@ -1547,23 +1708,24 @@ class Vm {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
 					}
-					var o = Val.isObj(ov) ? Val.asPtr(ov) : (Val.isFn(ov) ? Mem.getPtr(Val.asPtr(ov), Val.FN_PROPS) : Mem.getPtr(Val.asPtr(ov), Val.ARR_PROPS));
-					var has = !o.isNull() && Val.isSym(kv) && Rt.objGetOwn(o, Val.asPtr(kv)) != Val.HOLE();
+					// (a private method's name holds the method: what it has is its class's brand)
+					var o = Rt.privHolder(ov);
+					var ks = Val.isSym(kv) ? Val.asPtr(kv) : Val.isFn(kv) ? Rt.brandSymFor(Mem.getI64(Val.asPtr(kv), Val.FN_HOME), false) : Ptr.nil();
+					var has = !o.isNull() && !ks.isNull() && Rt.objGetOwn(o, ks) != Val.HOLE();
 					Mem.setI64(regs, a * 8, Val.ofBool(has));
 
 				case IrOp.ADD_BRAND:
 					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
-					if (Val.isObj(ov)) {
-						var sym = Val.isSym(bv) ? Val.asPtr(bv) : Rt.brandSymFor(bv, true);
-						if (!sym.isNull()) Rt.objSetOwn(Val.asPtr(ov), sym, Val.TRUE());
-					}
+					var sym = Val.isSym(bv) ? Val.asPtr(bv) : Rt.brandSymFor(bv, true);
+					if (!sym.isNull() && (Val.isObj(ov) || Val.isFn(ov) || Val.isArr(ov))) Rt.objSetOwn(Rt.objBackingPtr(ov), sym, Val.TRUE());
 
 				case IrOp.CHECK_BRAND:
 					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
 					var sym = if (Val.isSym(bv)) Val.asPtr(bv)
 						else if (Val.isFn(bv)) Rt.brandSymFor(Mem.getI64(Val.asPtr(bv), Val.FN_HOME), false)
 						else Rt.brandSymFor(bv, false);
-					if (!Val.isObj(ov) || sym.isNull() || Rt.objGetOwn(Val.asPtr(ov), sym) == Val.HOLE()) {
+					var holder = Rt.privHolder(ov);
+					if (holder.isNull() || sym.isNull() || Rt.objGetOwn(holder, sym) == Val.HOLE()) {
 						Rt.throwError("TypeError", "Receiver must be an instance of the class that declares the private member");
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();

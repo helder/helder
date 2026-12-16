@@ -486,6 +486,8 @@ class Heap {
 	public static var freeSlabs:Array<GcSlab> = [];
 	public static var freeSpans:Array<GcSpan> = [];   // >= 64 KB
 	public static var medSpans:Array<GcSpan> = [];    // 16 KB .. 64 KB
+	public static var smallSpans:Array<GcSpan> = [];  // MIN_SPAN .. 16 KB
+	public static inline var MIN_SPAN:Int = 4096; // the smallest free run kept as a span to allocate in
 	// Off-heap intrusive size-classed free-lists for fragmented old slabs (rebuilt on major GC, O(1) pop)
 	static var fl56:Ptr = Ptr.nil();   // blocks 56..71 B   (serves <= 56 B, exact Obj2!)
 	static var fl72:Ptr = Ptr.nil();   // blocks 72..103 B  (serves <= 72 B, exact Obj4/Fn!)
@@ -742,6 +744,7 @@ class Heap {
 		rootShape2 = newRootShape(2);
 		rootShape8 = newRootShape(8);
 		nullProtoShape = newRootShape(4);
+		slackOn = true;
 	}
 
 	public static function insertSlabSorted(s:GcSlab) {
@@ -795,11 +798,35 @@ class Heap {
 			return recycled;
 		}
 		var sz = minBytes > SLAB_SIZE ? ((minBytes + 4095) & ~4095) : SLAB_SIZE;
-		var p = LibC.malloc((sz : I64));
+		var p = hxmc.rt.Os.reserve((sz : I64));
 		var s = new GcSlab(p, sz);
 		insertSlabSorted(s);
 		currentSlabBytes += (sz : I64);
 		return s;
+	}
+
+	// A slab with nothing live left: kept for the next allocations while fewer than maxFree are, else its
+	// memory goes back to the system (slabs are mapped, not malloc'ed, so that it does)
+	public static function retireSlab(slab:GcSlab, maxFree:Int) {
+		if (slab.cap == SLAB_SIZE && freeSlabs.length < maxFree) {
+			slab.used = slab.base;
+			slab.dirty = true;
+			slab.bmValid = false;
+			slab.hasOld = false;
+			slab.hasMarked = false;
+			slab.hasExt = false;
+			slab.dirtyLo = slab.base;
+			slab.dirtyHi = slab.base.add(slab.cap);
+			slab.dirtySpans.resize(0);
+			slab.youngExtObjs.resize(0);
+			slab.youngExtOverflow = false;
+			slab.dirtyBmValid = false;
+			freeSlabs.push(slab);
+		} else {
+			hxmc.rt.Os.release(slab.base, (slab.cap : I64));
+			LibC.free(slab.bitmap);
+			currentSlabBytes -= (slab.cap : I64);
+		}
 	}
 
 	public static function closeActiveSpan() {
@@ -893,6 +920,7 @@ class Heap {
 		var sz = (sp.limit.toI64() - sp.base.toI64()).toInt();
 		if (sz >= 65536) freeSpans.push(sp);
 		else if (sz >= 16384) medSpans.push(sp);
+		else if (sz >= MIN_SPAN) smallSpans.push(sp);
 	}
 
 	public static function installBestSpan(minBytes:Int) {
@@ -909,6 +937,10 @@ class Heap {
 		}
 		if (minBytes <= 16384 && medSpans.length > 0) {
 			installSpan(medSpans.pop());
+			return;
+		}
+		if (minBytes <= MIN_SPAN && smallSpans.length > 0) {
+			installSpan(smallSpans.pop());
 			return;
 		}
 		// Rare: minBytes > 64 KB -> scan freeSpans for a large enough span
@@ -2103,7 +2135,81 @@ class Heap {
 		Mem.setI32(sh, Val.SH_INLINE_N, inlineN);
 		Mem.setI32(sh, Val.SH_ALLOC_SZ, Val.objAllocSize(inlineN));
 		allShapes.push(sh);
+		if (inlineN > 2 && slackOn) {
+			slackRoots.push(sh);
+			slackSince.push(gcCount);
+		}
 		return sh;
+	}
+
+	// Slack tracking. The inline slots a prototype's root shape gives its objects (Ir's ctorInlineN: 2, 4 or 8)
+	// are a guess made before the constructor ran. Once objects have been made from a root shape for a whole
+	// collection cycle, settleSlack gives the root and every shape descending from it the fewest inline slots
+	// (2 or 4) that hold the most properties any of them has, when that is fewer, so the next objects are
+	// smaller. Encoded slots stay as they were: every existing shape has no more properties than the new count,
+	// and Val.encodeSlot(idx, n) == idx for idx < n. Objects already made keep their size and their unused
+	// slots (the collector reads the size from the object's header); properties added to any of them later,
+	// past the new count, go to the overflow storage, as they do for any object with all inline slots taken.
+	static var slackOn = false;
+	static var slackRoots:Array<Ptr> = [];
+	static var slackSince:Array<Int> = [];
+
+	// The root shapes made at least a collection cycle ago (or root `only`) settled
+	public static function settleSlack(only:Ptr) {
+		var due:Map<Int, Int> = null; // root shape id -> the most properties of a shape from it
+		var from = allShapes.length;
+		var i = 0;
+		while (i < slackRoots.length) {
+			if (only.isNull() ? gcCount < slackSince[i] + 2 : slackRoots[i] != only) {
+				i++;
+				continue;
+			}
+			var rid = Mem.getI32(slackRoots[i], Val.SH_ID);
+			if (due == null) due = new Map();
+			due.set(rid, 0);
+			if (rid - 1 < from) from = rid - 1;
+			var last = slackRoots.length - 1;
+			slackRoots[i] = slackRoots[last];
+			slackSince[i] = slackSince[last];
+			slackRoots.pop();
+			slackSince.pop();
+		}
+		if (due == null) return;
+		// (ids are allShapes' indexes + 1, and a shape's descendants come after it)
+		var tops:Array<Int> = [];
+		for (k in from...allShapes.length) {
+			var top = allShapes[k];
+			var par = Mem.getPtr(top, Val.SH_PARENT);
+			while (!par.isNull()) { top = par; par = Mem.getPtr(top, Val.SH_PARENT); }
+			var tid = Mem.getI32(top, Val.SH_ID);
+			tops.push(tid);
+			var m = due.get(tid);
+			if (m != null) {
+				var c = Mem.getI32(allShapes[k], Val.SH_COUNT);
+				if (c > m) due.set(tid, c);
+			}
+		}
+		for (k in from...allShapes.length) {
+			var tid = tops[k - from];
+			var m = due.get(tid);
+			if (m == null || m == 0) continue; // (no object has a property yet: nothing to go by)
+			var fit = m <= 2 ? 2 : (m <= 4 ? 4 : 8);
+			var sh = allShapes[k];
+			if (fit < Mem.getU8(sh, Val.SH_INLINE_N)) {
+				Mem.setI8(sh, Val.SH_INLINE_N, fit);
+				Mem.setI32(sh, Val.SH_ALLOC_SZ, Val.objAllocSize(fit));
+			}
+		}
+	}
+
+	// The size of the objects root shape `rsh` makes, for compiled code that makes them: settled first, as the
+	// code runs once the constructor is hot (the size is a constant in it)
+	public static function ctorAllocSize(rsh:Ptr):Int {
+		for (r in slackRoots) if (r == rsh) {
+			settleSlack(rsh);
+			break;
+		}
+		return Mem.getI32(rsh, Val.SH_ALLOC_SZ);
 	}
 
 	public static inline function objHasElems(o:Ptr):Bool {

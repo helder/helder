@@ -111,7 +111,16 @@ neither side sees the other's later writes.
   nothing to arrays and functions, and `isFrozen` etc. answer wrongly for
   them; `setPrototypeOf(array)` ignores extensibility and resets
   `ARR_FLAGS`; no wrapper objects (`new String("x")` is a primitive); the
-  native `new` path drops `newTarget`; Boolean has no prototype.
+  native `new` path drops `newTarget`; ~~Boolean has no prototype~~
+  (Dec 16: `Boolean.prototype` with `toString`/`valueOf`; wrapper objects
+  still to come). ~~Built-ins' static methods and `Math`'s members are
+  enumerable~~ (Dec 16: `defBuiltin`, `defBuiltinConst`, `defToStringTag`). No
+  `%GeneratorFunction%`/`%AsyncGeneratorFunction%` prototypes (Dec 16:
+  `%AsyncGeneratorPrototype%`, `%AsyncIteratorPrototype%` and
+  `%AsyncFromSyncIteratorPrototype%` are there).
+- ~~Every function was a constructor with a `prototype`~~ (fixed Dec 16:
+  `Rt.isConstructor`, `Proto.isCtor`/`protoKind`; the prototype property
+  not configurable, read-only for classes and built-ins).
 - **Missing methods**, among others: `Object.is/fromEntries/groupBy`,
   `Object.prototype.isPrototypeOf/propertyIsEnumerable/toLocaleString`,
   `Array.of`, `Array.prototype.at/copyWithin/findLast*/flatMap/toReversed/toSorted/toSpliced/with`,
@@ -134,6 +143,14 @@ neither side sees the other's later writes.
 | engine, after step 2's first fixes | 16765 | 40.0% |
 | engine, with e76156a merged (Speedometer fixes) | 18021 | 43.0% |
 | engine, with the global object | 18372 | 43.9% |
+| engine, with attributes in the object model | 18377 | 43.9% |
+| engine, with `%TypedArray%` | 19945 | 47.6% |
+| engine, with the error model | 23180 | 55.4% |
+| engine, with functions' name and length | 24511 | 58.5% |
+| engine, with `for_of_next`'s stack offset | 25287 | 60.4% |
+| engine, with [[Construct]], `prototype`, static private methods | 26548 | 63.4% |
+| engine, with built-ins' properties not enumerable | 26699 | 63.8% |
+| engine, with async generators, `for await`, async `yield*` | 30329 | 72.4% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -184,7 +201,9 @@ The design (V8's: attributes are the object's own):
 - Shaped objects carry not-enumerable and not-configurable (class
   statics, errors' `name`/`message`, functions' properties keep their
   shapes and the JIT's guards); read-only and accessor properties make the
-  object a dictionary, as today.
+  object a dictionary, as today. (Since Dec 16 a new read-only data
+  property stays in the shape: the object is flagged, so `setProp` checks
+  attributes and `setPropICSlow` caches none of its writes.)
 - An accessor's value is its getter/setter pair.
 - Extensibility (`preventExtensions`, sealed, frozen) is a word of the
   dictionary's header (spare at `[36]`); those objects are dictionaries.
@@ -355,6 +374,36 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: async generators (a queue of requests; `next`/`return`/`throw`
+  return promises; the body runs on the async functions' machinery, an
+  await suspending it, a yield settling the head request), `for await`
+  (GetIterator with the async hint, CreateAsyncFromSyncIterator), an
+  async generator's `yield*`; their prototypes. The IR had no
+  `for_await_of_start` (1984 tests) (72.4%).
+- Dec 16: built-ins' properties as ECMA-262 18 has them: statics and
+  `Math`/`JSON`/`Reflect` members not enumerable; `Math`'s and `Number`'s
+  constants and the well-known symbols not writable or configurable;
+  `@@toStringTag` on `Math` and `JSON`. A new read-only data property now
+  stays in its object's shape (flagging the object, whose writes are
+  then not cached) instead of turning it into a dictionary (63.8%).
+- Dec 16: `for_of_next`'s stack offset (array-pattern rest and member
+  targets crashed: 60.4%). [[Construct]]: only plain functions, classes,
+  the built-in constructors, and bound functions and proxies of them;
+  the `prototype` property by function kind (none on arrows, methods,
+  async functions; generators' inherit `%GeneratorPrototype%` and their
+  objects inherit it), not configurable, read-only for classes and
+  built-ins; `class extends` reads it. Static private methods (the brand
+  on the class), `#m in o` for methods; a class's brand is kept on its
+  home object, not in a table keyed by address (63.4%). Host functions
+  stay constructible until the DOM moves.
+- Dec 16: functions' name and length as own properties (virtual until
+  redefined), inferred names at compile time; methods defined, not
+  assigned (58.5%).
+- Dec 16: the errors (Error, the native errors, EvalError, URIError,
+  AggregateError; prototypes, newTarget, cause, Error.prototype.toString),
+  moved out of the Bridge (55.4%).
+- Dec 16: `%TypedArray%`, its prototype's accessors, a prototype per
+  kind (47.6%); typed arrays from the DOM get their kind's prototype.
 - Dec 16: attributes in the object model (stages 1-2): the side tables
   and `hasAnyAccessor` deleted; SetIntegrityLevel/TestIntegrityLevel per
   property. Startup -8.9% instructions, automata RSS -21%.

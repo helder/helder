@@ -1732,16 +1732,7 @@ class SsaOpt {
 		var anySubst = false;
 		var anyDead = false;
 
-		function resolve(id:Int):Int {
-			if (id < 0) return -1;
-			var cur = id;
-			var g = 0;
-			while (cur < subst.length && subst[cur] >= 0 && subst[cur] != cur && g < 16) {
-				cur = subst[cur];
-				g++;
-			}
-			return cur;
-		}
+		inline function resolve(id:Int):Int return SsaBuilder.resolveSubst(subst, id);
 
 		// value numbers by key (a tag and five ints, GvnTable), scoped to the dominator tree walk
 		var vmap = new GvnTable();

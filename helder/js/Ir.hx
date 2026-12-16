@@ -178,6 +178,9 @@ class IrOp {
 	public static inline var PRIV_IN        = 155; // r[a] = priv(r[c]) in obj(r[b])
 	public static inline var ADD_BRAND      = 156; // addBrand(obj=r[a], brand=r[b])
 	public static inline var CHECK_BRAND    = 157; // checkBrand(obj=r[a], brand=r[b])
+	public static inline var FOR_AWAIT_START = 158; // r[a] = GetIterator(r[a], async), r[b] = its next, r[c] = undefined
+	public static inline var FOR_AWAIT_NEXT = 159;  // r[a] = call next=r[c] on iterator r[b] (the result, to await)
+	public static inline var ASYNC_YIELD_STAR = 160; // an async generator's yield* of the inner value r[a]; resumed: r[a] value, r[b] mode
 
 	public static function isJumpOp(op:Int):Bool {
 		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
@@ -226,6 +229,10 @@ class Proto {
 	public var hasCheckCtor:Bool = false;
 	public var isDerivedCtor:Bool = false;
 	public var funcKind:Int = 0; // 0=normal, 1=generator, 2=async, 3=async_generator
+	// its closures' [[Construct]] (ECMA-262 10.2.5 MakeConstructor: plain functions and classes), and the
+	// prototype property they are made with (made when first used: Rt.fnGetCtorProto)
+	public var isCtor:Bool = false;
+	public var protoKind:Int = 0; // Ir.PROTO_*
 	public var hasPriv:Bool = false;
 	public var ctorInlineN:Int = 4;
 	public var ctorRoots:Int = 0; // prototypes this code has had as a constructor (a root shape each): see Heap.rootOwner
@@ -344,6 +351,13 @@ class Ir {
 	// is GLOB_MANY. The other bits are in globalAttrs.
 	public static var globalSpecial(default, never):GlobalSpecial = new GlobalSpecial();
 	public static var globalAttrs:Array<Int> = []; // each global's GLOB_HIDDEN | GLOB_PERMANENT
+	// a function's prototype property as its code makes it (Proto.protoKind)
+	public static inline var PROTO_NONE = 0;            // none: arrows, methods, accessors, async functions
+	public static inline var PROTO_ORDINARY = 1;        // a new object whose constructor is the function
+	public static inline var PROTO_GENERATOR = 2;       // a new object inheriting %GeneratorPrototype%
+	public static inline var PROTO_ASYNC_GENERATOR = 3; // a new object inheriting %AsyncGeneratorPrototype%
+	public static inline var PROTO_CLASS = 4;           // the class's, made by its definition (DEF_CLASS)
+
 	public static inline var GLOB_ACCESSOR = Val.A_ACCESSOR; // (the same bits as an object property's attributes)
 	public static inline var GLOB_READONLY = Val.A_READONLY;
 	// (not a binding's concern, the rest of a data property's attributes, kept here rather than in Rt's side
@@ -452,6 +466,17 @@ class Ir {
 	public static inline function bOf(w0:Int):Int return (w0 >>> 20) & 0xFFF;
 
 	// Compile a helder.js.eval.Code (and all nested child functions) into Proto IR
+	// the closure just made, which a set_name or a define_method that follows names (its proto id, -1: none)
+	static var namedClosure = -1;
+
+	// a function's code given the name SetFunctionName gives it (prefix "get "/"set " for accessors), where its
+	// own is empty: the name its functions report (Rt.fnVirtualName)
+	static function nameClosure(pid:Int, name:String, prefix:String) {
+		if (pid < 0 || pid >= protos.length) return;
+		var p = protos[pid];
+		if (p.name == "<anon>" || p.name == "" || prefix != "" && p.name == name) p.name = prefix + name;
+	}
+
 	public static function compile(c:Code, isScript:Bool = false):Proto {
 		Resolve.ensureCompiled(c);
 		var pid = protos.length;
@@ -464,6 +489,9 @@ class Ir {
 		p.funcKind = c.funcKind;
 		p.isClassCtor = c.isClassConstructor;
 		p.isArrow = c.isArrow;
+		p.isCtor = c.isConstructor || c.isClassConstructor;
+		p.protoKind = c.isClassConstructor ? PROTO_CLASS : c.funcKind == 1 ? PROTO_GENERATOR : c.funcKind == 3 ? PROTO_ASYNC_GENERATOR
+			: c.hasPrototype ? PROTO_ORDINARY : PROTO_NONE;
 		p.isScript = isScript;
 		p.closureVars = c.closureVars != null ? c.closureVars : [];
 
@@ -844,6 +872,8 @@ class Ir {
 			var op = qcode[pc];
 			var sz = Op.SIZE[op];
 			var next = pc + 1 + sz;
+			// (the function a set_name or define_method next names: only through these)
+			if (op != Op.set_name && op != Op.set_home_object && op != Op.define_method && op != Op.line_num && op != Op.nop) namedClosure = -1;
 
 			switch op {
 				case Op.nop | Op.line_num | Op.enter_scope | Op.leave_scope | Op.label:
@@ -889,6 +919,7 @@ class Ir {
 				case Op.fclosure:
 					var cid = childProtoIds.get(qcode[pc + 1]);
 					emit(IrOp.CLOSURE, S(sp), 0, cid != null ? cid : 0);
+					namedClosure = cid != null ? cid : -1;
 
 				case Op.array_from:
 					var n = qcode[pc + 1];
@@ -1089,7 +1120,9 @@ class Ir {
 				case Op.set_proto:
 					emit(IrOp.SET_PROTO, S(sp - 2), S(sp - 1), 0);
 				case Op.set_name | Op.set_name_computed:
-					// no-op for perf (optional name)
+					// (SetFunctionName where the name is known when compiled: the function's code is named, so its
+					// `name` costs nothing when the closure is made; a computed one stays anonymous)
+					if (op == Op.set_name) nameClosure(namedClosure, constName(qcode[pc + 1]), "");
 				case Op.delete_:
 					emit(IrOp.DEL_ELEM, S(sp - 2), S(sp - 2), S(sp - 1));
 
@@ -1247,7 +1280,7 @@ class Ir {
 				case Op.for_of_start:
 					emit(IrOp.FOR_OF_START, S(sp - 1), S(sp), S(sp + 1));
 				case Op.for_of_next:
-					emit(IrOp.FOR_OF_NEXT, S(sp), S(sp + 1), S(sp - 3));
+					emit(IrOp.FOR_OF_NEXT, S(sp), S(sp + 1), S(sp - 3 - qcode[pc + 1]));
 				case Op.iterator_close:
 					emit(IrOp.ITER_CLOSE, S(sp - 3), 0, 0);
 				case Op.initial_yield:
@@ -1258,6 +1291,12 @@ class Ir {
 					emit(IrOp.YIELD_STAR, S(sp - 1), S(sp), 0);
 				case Op.await_:
 					emit(IrOp.AWAIT, S(sp - 1), 0, 0);
+				case Op.for_await_of_start:
+					emit(IrOp.FOR_AWAIT_START, S(sp - 1), S(sp), S(sp + 1));
+				case Op.for_await_of_next:
+					emit(IrOp.FOR_AWAIT_NEXT, S(sp), S(sp - 3), S(sp - 2));
+				case Op.async_yield_star:
+					emit(IrOp.ASYNC_YIELD_STAR, S(sp - 1), S(sp), 0);
 				case Op.iterator_next:
 					emit(IrOp.ITER_NEXT, S(sp - 1), S(sp - 4), S(sp - 3));
 				case Op.iterator_check_object:
@@ -1305,6 +1344,7 @@ class Ir {
 				case Op.define_method:
 					var mname = constName(qcode[pc + 1]);
 					var flags = qcode[pc + 2];
+					nameClosure(namedClosure, mname, (flags & 3) == 1 ? "get " : (flags & 3) == 2 ? "set " : "");
 					var ki = addConst(Val.ofStr(Heap.internHx(mname)));
 					emit(IrOp.DEF_METHOD, S(sp - 2), S(sp - 1), (ki & 0xFFFF) | (flags << 16));
 				case Op.define_method_computed:

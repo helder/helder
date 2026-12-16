@@ -53,7 +53,8 @@ class Bridge {
 		"JSON" => true, "RegExp" => true, "Date" => true, "Map" => true, "Set" => true,
 		"WeakMap" => true, "WeakSet" => true, "Promise" => true, "Proxy" => true,
 		"Reflect" => true, "Error" => true, "TypeError" => true, "RangeError" => true,
-		"ReferenceError" => true, "SyntaxError" => true, "ArrayBuffer" => true,
+		"ReferenceError" => true, "SyntaxError" => true, "EvalError" => true, "URIError" => true,
+		"AggregateError" => true, "ArrayBuffer" => true,
 		"DataView" => true, "Int8Array" => true, "Uint8Array" => true,
 		"Uint8ClampedArray" => true, "Int16Array" => true, "Uint16Array" => true,
 		"Int32Array" => true, "Uint32Array" => true, "Float32Array" => true,
@@ -364,7 +365,8 @@ class Bridge {
 			var jta:JsTypedArray = v;
 			var vk = hxTaKindToVm(jta.kind);
 			var len = jta.length();
-			var a = Heap.newArr(len, len, vk, Rt.arrProto);
+			// (its kind's prototype: a Uint8Array from the DOM is a Uint8Array, as on main's runtime)
+			var a = Heap.newArr(len, len, vk, Rt.typedProtoFor(vk));
 			var byteLen = len * Heap.elemSize(vk);
 			if (byteLen > 0 && jta.buffer != null && jta.buffer.data != null) {
 				var dst = Mem.getPtr(a, Val.ARR_DATA);
