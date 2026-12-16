@@ -15,7 +15,7 @@ import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
 #if helder_jit3
-@:hxmc.c @:hxmc.fast extern class GcStubCall {
+@:hxmc.c @:hxmc.fast(gc) extern class GcStubCall {
 #else
 @:hxmc.c extern class GcStubCall {
 #end
@@ -63,7 +63,7 @@ class Gc {
 	// Any JS Val embedded directly in JIT machine code (tiny list)
 	public static var jitPinnedVals:Array<I64> = [];
 
-	@:hxmc.callback @:hxmc.fast
+	@:hxmc.callback
 	static function hGrowRemBuf():Void {
 		var oldCap = Mem.getI32(remCtl, 12);
 		var oldTop = Mem.getI32(remCtl, 8);
@@ -1653,7 +1653,7 @@ class Gc {
 		}
 	}
 
-	@:hxmc.callback @:hxmc.fast
+	@:hxmc.callback
 	static function collectFromSp(curSp:Ptr):Void {
 		Heap.gcInProgress = true;
 		RegExpRt.clearStrCache();

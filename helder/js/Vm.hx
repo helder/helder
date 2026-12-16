@@ -13,7 +13,7 @@ import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
 #if helder_jit3
-@:hxmc.c @:hxmc.fast extern class JitCallNative {
+@:hxmc.c @:hxmc.fast(gc) extern class JitCallNative {
 #else
 @:hxmc.c extern class JitCallNative {
 #end
@@ -55,8 +55,9 @@ class Vm {
 	// on from there with regs (not a value JS code produces)
 	public static inline function REENTER():I64 return Val.TAG_SPEC() | (0x52454E : I64);
 
-	// Dedicated non-inlined trampoline with zero Haxe GC locals so callers save shadow-stack roots
-	// while entering JIT code in Haxe RUNNING state (zero rt_blocking_enter/leave overhead!).
+	// The JIT entry. JitCallNative is @:hxmc.fast(gc): the thread stays RUNNING (no safe region to
+	// enter and leave), and the call is a GC point of its callers, so their references are in their
+	// shadow-stack slots while the helpers it calls back (@:hxmc.callback, wrapped) allocate.
 	@:noInline
 	public static function enterJit(entry:Ptr, regs:Ptr, fn:Ptr, globals:Ptr, helpers:Ptr):I64 {
 		if (!jitEntryTramp.isNull()) return JitCallNative.runTramp(jitEntryTramp, entry, regs, fn, globals, helpers);

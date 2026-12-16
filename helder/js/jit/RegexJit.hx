@@ -1,7 +1,6 @@
 package helder.js.jit;
 
 import helder.js.Val;
-import helder.js.Vm.JitCallNative;
 import haxe.ds.Vector;
 import helder.js.RegexMatcher;
 import helder.js.jit.JitMem;
@@ -17,6 +16,12 @@ import hxmc.unsafe.Ptr;
 // Compiles RegexMatcher's 15 core opcodes directly to machine code with zero
 // bytecode dispatch overhead, zero bounds checks, and 256-byte Latin-1 LUTs.
 // Signature: rxMatch(strBytes:Ptr, len:Int, startK:Int, caps:Ptr) -> I64 (1=match, 0=fail, -1=bailout)
+// The compiled matcher calls nothing back (no helpers): a plain @:hxmc.fast call, no GC point of
+// its callers (JitCallNative, the JS JIT's entry, is @:hxmc.fast(gc): its helpers allocate).
+@:hxmc.c @:hxmc.fast extern class RegexJitCall {
+	@:hxmc.indirect static function run(entry:Ptr, data:Ptr, len:Ptr, startK:Ptr, caps:Ptr):I64;
+}
+
 @:hxmc.unsafe(gc)
 @:access(helder.js.RegexMatcher)
 class RegexJit {
@@ -40,7 +45,7 @@ class RegexJit {
 
 	public static inline function run(entry:Ptr, data:Ptr, len:Int, startK:Int, sticky:Bool = false):Int {
 		var sk = sticky ? -(startK + 1) : startK;
-		return JitCallNative.run(entry, data, Ptr.ofI64((len : I64)), Ptr.ofI64((sk : I64)), capsBuf).toInt();
+		return RegexJitCall.run(entry, data, Ptr.ofI64((len : I64)), Ptr.ofI64((sk : I64)), capsBuf).toInt();
 	}
 
 	public static inline function capAt(i:Int):Int {
