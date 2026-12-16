@@ -2,9 +2,12 @@ package helder.js.jit;
 
 import helder.js.Gc;
 import helder.js.Ir;
+import helder.js.Rt;
 import helder.js.Val;
 import helder.js.jit.SsaIr;
 import hxmc.I64;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
 
 // The code generator of this build's processor, named by hxmc.arch. Builds for no processor or one
 // without a JIT (wasm32) type both backends but run neither; SsaA64 lowers on its own there.
@@ -53,18 +56,20 @@ enum abstract FpOp(Int) {
 	var FDIV = 3;
 }
 
-// An argument of a helper call (SsaGen.callHelperSaving): a register, a constant, or a register's low 32
-// bits plus k (zero-extended)
+// An argument of a helper call (SsaGen.callHelperSaving): a register, a constant, a register's low 32
+// bits plus k (zero-extended), or the address of the stack area at off (SsaGen.pushValues)
 enum HelperArg {
 	Reg(r:Int);
 	RegPlus32(r:Int, k:Int);
 	I32(v:Int);
 	I64(v:I64);
+	StackAddr(off:Int);
 }
 
 // SSA ops lowered once for both processors, through the same-named operations of SsaGen (a
 // MacroAssembler: registers, untagging, compare-and-branch), which inline into each backend.
 // Each backend's emitInst offers an instruction here first; false leaves it to the backend.
+@:hxmc.unsafe(gc)
 class SsaLower {
 	public static function emit(g:SsaGen, ins:SsaInst):Bool {
 		switch ins.op {
@@ -173,6 +178,11 @@ class SsaLower {
 			case SsaOp.VIRTUAL_ARGS: virtualArgs(g, ins);
 			case SsaOp.ARGS_LEN: argsLen(g, ins);
 			case SsaOp.ARGS_GET: argsGet(g, ins);
+			case SsaOp.NEW_OBJ_H: newObj(g, ins);
+			case SsaOp.NEW_ARR_H: newArr(g, ins);
+			case SsaOp.ALLOC_CTOR_OBJ: allocCtorObj(g, ins);
+			case SsaOp.CTOR_RET_SEL: ctorRetSel(g, ins);
+			case SsaOp.CLOSURE_H: closure(g, ins);
 			default: return false;
 		}
 		return true;
@@ -364,7 +374,7 @@ class SsaLower {
 			}
 		}
 		for (i in 0...args.length) switch args[i] {
-			case I32(_) | I64(_): g.setArg(g.argReg(i), args[i], -1);
+			case I32(_) | I64(_) | StackAddr(_): g.setArg(g.argReg(i), args[i], -1);
 			default:
 		}
 	}
@@ -1540,5 +1550,343 @@ class SsaLower {
 		g.movePtrImm(d, Val.UNDEF());
 		g.bind(done);
 		g.putGpr(ins.id, d);
+	}
+
+	// The function a CONST_VAL holds, else 0
+	public static function constFnOf(fn:SsaFunc, id:Int):I64 {
+		if (id < 0) return 0;
+		var c = fn.insts[id];
+		return c.op == SsaOp.CONST_VAL && Val.isFn(c.imm64) ? c.imm64 : (0 : I64);
+	}
+
+	// The young generation's control block (H_CONST_HEAP_CTL's: its bump pointer at HCTL_BUMP == 0, its
+	// limit at HCTL_LIMIT == 8), a constant, into d
+	static inline function heapCtl(g:SsaGen, d:Int) g.movePtrConst(d, Heap.ctl.toI64());
+
+	// A GC header: the allocation's size and its kind
+	static inline function gcHeader(size:Int, kind:Int):I64 return (size : I64) | ((kind : I64) << 32);
+
+	// The values vals into the stack area at off (SsaGen.pushValues), an I32 one boxed
+	static function storeValues(g:SsaGen, vals:Array<Int>, off:Int) {
+		for (i in 0...vals.length) {
+			var v = vals[i];
+			var r = g.useReg(v, SsaGen.scratchOp0);
+			if (g.fn.insts[v].rep == SsaRep.I32) {
+				g.boxInt32(SsaGen.scratchOp0, r, v);
+				r = SsaGen.scratchOp0;
+			}
+			g.storeStack(off + i * 8, r);
+		}
+	}
+
+	// A new object with imm inline slots (2, 8, else 4) of their root shape: bump-allocated from the young
+	// generation (p is the allocation, its header at 0), else by H_NEW_OBJ_N (the caller-saved registers
+	// kept)
+	static inline function newObj(g:SsaGen, ins:SsaInst) {
+		var inlN = ins.imm == 2 || ins.imm == 8 ? ins.imm : 4;
+		var size = Val.objAllocSize(inlN);
+		var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
+		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, t = SsaGen.scratchOp1;
+		var o = Val.GC_HDR;
+		var slow = g.newLabel(), done = g.newLabel();
+		heapCtl(g, ctl);
+		g.bumpAlloc(p, ctl, size, t, slow);
+		g.movePtrImm(t, gcHeader(size, Val.GC_OBJ));
+		g.storePtr(p, 0, t);
+		g.store64Imm(p, o + Val.OBJ_SHAPE_ID, Mem.getI32(rsh, Val.SH_ID)); // and OBJ_CAP 0
+		g.movePtrConst(t, rsh.toI64());
+		g.storePtrPair(p, o + Val.OBJ_SHAPE, t, -1); // and OBJ_OVERFLOW null
+		g.loadHelperSlot(t, JitA64.H_CONST_OBJ_PROTO);
+		g.storePtr(p, o + Val.OBJ_PROTO, t);
+		var d = g.defReg(ins.id);
+		g.addPtrConst(d, p, Val.TAG_OBJ() + (o : I64));
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperSaving(JitA64.H_NEW_OBJ_N, [I64(Rt.objProto), I32(inlN)]);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// A new array of the values args. Up to ARR_INLINE_VAL_CAP values (ARR_INLINE_INT_CAP ints) are
+	// bump-allocated in its inline storage: ints as ELEM_INT (constant pairs as one store), doubles as
+	// ELEM_DBL, one value by its kind, else ELEM_VAL; H_NEW_ARR out of line (the caller-saved registers
+	// kept). More: H_NEW_ARR (a call the register allocator saw).
+	static inline function newArr(g:SsaGen, ins:SsaInst) {
+		var fn = g.fn;
+		var n = ins.args != null ? ins.args.length : 0;
+		var args = n > 0 ? ins.args : [];
+		var allInt = n > 0 && n <= Val.ARR_INLINE_INT_CAP;
+		var allDbl = n > 0 && n <= Val.ARR_INLINE_VAL_CAP;
+		if (allInt || allDbl) {
+			for (i in 0...n) {
+				var ai = fn.insts[args[i]];
+				if (allInt && !(ai.rep == SsaRep.I32 || ai.op == SsaOp.BOX_I32 || (ai.op == SsaOp.CONST_VAL && Val.isInt(ai.imm64)))) allInt = false;
+				if (allDbl && !(ai.op == SsaOp.BOX_F64 || (ai.op == SsaOp.CONST_VAL && Val.isDbl(ai.imm64)))) allDbl = false;
+			}
+		}
+		if (!(allInt || n <= Val.ARR_INLINE_VAL_CAP)) {
+			var off = g.pushValues(n, 2);
+			storeValues(g, args, off);
+			g.callHelperArgs(JitA64.H_NEW_ARR, [StackAddr(off), I32(n)]);
+			g.popValues(n, 2);
+			g.putGpr(ins.id, SsaGen.helperRet);
+			return;
+		}
+		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, t = SsaGen.scratchOp1, t2 = SsaGen.scratchOp2;
+		var o = Val.GC_HDR, e = Val.GC_HDR + Val.ARR_INLINE;
+		var slow = g.newLabel(), done = g.newLabel();
+		heapCtl(g, ctl);
+		g.bumpAlloc(p, ctl, Val.GC_ARR_ALLOC, t, slow);
+		g.movePtrImm(t, gcHeader(Val.GC_ARR_ALLOC, Val.GC_ARR));
+		g.storePtr(p, 0, t);
+		g.add64Imm(t, p, e);
+		g.loadHelperSlot(t2, JitA64.H_CONST_ARR_PROTO);
+		g.storePtrPair(p, o + Val.ARR_DATA, t, t2); // ARR_DATA, ARR_PROTO
+		g.store64Imm(p, o + Val.ARR_PROPS, 0);
+		// ARR_LEN and ARR_CAP, ARR_KIND and ARR_FLAGS (0), built in r
+		inline function header(len:Int, cap:Int, kind:Int, r:Int) {
+			g.movePtrImm(r, (len : I64) | ((cap : I64) << 32));
+			if (kind == 0) {
+				g.storePtrPair(p, o + Val.ARR_LEN, r, -1);
+			} else {
+				g.storePtr(p, o + Val.ARR_LEN, r);
+				g.store64Imm(p, o + Val.ARR_KIND, kind);
+			}
+		}
+		if (n == 0) {
+			header(0, Val.ARR_INLINE_INT_CAP, Val.ELEM_INT, t);
+		} else if (allInt) {
+			header(n, Val.ARR_INLINE_INT_CAP, Val.ELEM_INT, t);
+			inline function isConstI(vid:Int):Bool {
+				var vi = fn.insts[vid];
+				return vi.op == SsaOp.CONST_I32 || (vi.op == SsaOp.BOX_I32 && fn.insts[vi.a].op == SsaOp.CONST_I32)
+					|| (vi.op == SsaOp.CONST_VAL && Val.isInt(vi.imm64));
+			}
+			inline function constI(vid:Int):I64 {
+				var vi = fn.insts[vid];
+				var k = vi.op == SsaOp.CONST_I32 ? vi.imm : (vi.op == SsaOp.BOX_I32 ? fn.insts[vi.a].imm : Val.asInt(vi.imm64));
+				return ((k : I64) << 32) >>> 32;
+			}
+			// constants two to a 64-bit store, four to a pair
+			inline function constPair(i:Int):I64 return constI(args[i]) | (constI(args[i + 1]) << 32);
+			var i = 0;
+			while (i < n) {
+				if (i + 3 < n && isConstI(args[i]) && isConstI(args[i + 1]) && isConstI(args[i + 2]) && isConstI(args[i + 3])) {
+					g.movePtrImm(t, constPair(i));
+					g.movePtrImm(t2, constPair(i + 2));
+					g.storePtrPair(p, e + i * 4, t, t2);
+					i += 4;
+				} else if (i + 1 < n && isConstI(args[i]) && isConstI(args[i + 1])) {
+					g.store64Imm(p, e + i * 4, constPair(i));
+					i += 2;
+				} else {
+					g.store32(p, e + i * 4, g.useReg(args[i], t));
+					i++;
+				}
+			}
+		} else if (allDbl) {
+			header(n, Val.ARR_INLINE_VAL_CAP, Val.ELEM_DBL, t);
+			for (i in 0...n) g.storePtr(p, e + i * 8, g.useReg(args[i], t));
+		} else if (n == 1) {
+			var r = g.useReg(args[0], t);
+			var notInt = g.newLabel(), isVal = g.newLabel(), elemDone = g.newLabel();
+			g.branchInt(false, r, notInt);
+			header(1, Val.ARR_INLINE_INT_CAP, Val.ELEM_INT, t2);
+			g.store32(p, e, r);
+			g.jump(elemDone);
+			g.bind(notInt);
+			g.movePtrImm(t2, (1 : I64) | ((Val.ARR_INLINE_VAL_CAP : I64) << 32));
+			g.storePtr(p, o + Val.ARR_LEN, t2);
+			g.storePtr(p, e, r);
+			g.branchDouble(false, r, isVal);
+			g.store64Imm(p, o + Val.ARR_KIND, Val.ELEM_DBL);
+			g.jump(elemDone);
+			g.bind(isVal);
+			g.store64Imm(p, o + Val.ARR_KIND, Val.ELEM_VAL);
+			g.bind(elemDone);
+		} else {
+			header(n, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, t);
+			for (i in 0...n) g.storePtr(p, e + i * 8, g.useReg(args[i], t));
+		}
+		var d = g.defReg(ins.id);
+		g.addPtrConst(d, p, Val.TAG_ARR() + (o : I64));
+		g.bind(done);
+		g.putGpr(ins.id, d);
+		g.outOfLine(() -> {
+			g.bind(slow);
+			var off = g.pushValues(n, 2);
+			storeValues(g, args, off);
+			g.callHelperSaving(JitA64.H_NEW_ARR, [n > 0 ? StackAddr(off) : I32(0), I32(n)]);
+			g.popValues(n, 2);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// `new` of the function a's object: imm64 its prototype checked by the GUARD_CTOR_PROTO just before
+	// (SsaGen.knownCtorProto), else a function (deopt) whose FN_CTOR_PROTO is read; a prototype object
+	// with no own shape (sid 0, else deopt) and a root shape (imm != 0: of id imm, else deopt) gives the
+	// new object's shape and size. The prototype and root shape seen when compiling are constants, with
+	// that path checked first (the other then out of line). Bump-allocated, else H_NEW_OBJ; a prototype
+	// not made yet (not an object) H_NEW_CTOR_OBJ makes, unless a root shape was promised (deopt).
+	static inline function allocCtorObj(g:SsaGen, ins:SsaInst) {
+		var deopt = g.deoptLabel(ins);
+		var slowAlloc = g.newLabel(), done = g.newLabel(), generic = g.newLabel();
+		var ntConst = constFnOf(g.fn, ins.a);
+		var known = g.knownCtorProto != (0 : I64);
+		// the prototype (kept for H_NEW_OBJ), the root shape, the allocation, the control block
+		var proto = SsaGen.scratchOp2, sh = SsaGen.scratchOp1, p = SsaGen.scratchOp0, ctl = SsaGen.scratchOp3;
+		var o = Val.GC_HDR;
+		if (known) {
+			g.movePtrConst(proto, g.knownCtorProto);
+		} else {
+			var nt = SsaGen.scratchOp1;
+			if (ntConst != (0 : I64)) {
+				Gc.jitPinnedVals.push(ntConst);
+				g.movePtrConst(nt, Val.asPtr(ntConst).toI64());
+			} else {
+				g.untagChecked(nt, g.useReg(ins.a, SsaGen.scratchOp0), 6, deopt);
+			}
+			g.loadPtr(proto, nt, Val.FN_CTOR_PROTO);
+		}
+		var hint = known ? g.knownCtorProto : SsaOp.ctorProtoHint(g.fn, ins);
+		var rsh = SsaOp.ctorRootShape(hint);
+		if (!rsh.isNull() && ins.imm != 0 && Mem.getI32(rsh, Val.SH_ID) != ins.imm) rsh = Ptr.nil();
+		var d = g.defReg(ins.id);
+		if (!rsh.isNull()) {
+			var size = Mem.getI32(rsh, Val.SH_ALLOC_SZ);
+			if (!known) g.branchPtrConst(NE, proto, hint, generic);
+			g.movePtrConst(ctl, Val.asPtr(hint).toI64());
+			g.loadPtr(ctl, ctl, Val.OBJ_OVERFLOW);
+			g.branchPtrConst(NE, ctl, rsh.toI64(), generic);
+			heapCtl(g, ctl);
+			g.bumpAlloc(p, ctl, size, sh, slowAlloc);
+			g.movePtrImm(sh, gcHeader(size, Val.GC_OBJ));
+			g.storePtr(p, 0, sh);
+			g.store64Imm(p, o + Val.OBJ_SHAPE_ID, Mem.getI32(rsh, Val.SH_ID)); // and OBJ_CAP 0
+			g.movePtrConst(sh, rsh.toI64());
+			g.storePtrPair(p, o + Val.OBJ_SHAPE, sh, -1); // and OBJ_OVERFLOW null
+			g.storePtr(p, o + Val.OBJ_PROTO, proto);
+			g.addPtrConst(d, p, Val.TAG_OBJ() + (o : I64));
+			g.bind(done);
+			g.putGpr(ins.id, d);
+		}
+		var lazyProto = known || ins.imm != 0 ? deopt : g.newLabel();
+		var imm = ins.imm;
+		var emitGeneric = () -> {
+			g.bind(generic);
+			g.untagChecked(sh, proto, 4, lazyProto);
+			g.branchTest32(NE, sh, Val.OBJ_SHAPE_ID, deopt);
+			g.loadPtr(sh, sh, Val.OBJ_OVERFLOW);
+			g.branchTestPtr(EQ, sh, deopt);
+			if (imm != 0) g.branch32(NE, sh, Val.SH_ID, imm, deopt);
+			heapCtl(g, ctl);
+			g.bumpAllocLoad(p, ctl, sh, Val.SH_ALLOC_SZ, slowAlloc);
+			g.addPtrConst(ctl, ctl, (Val.GC_OBJ : I64) << 32);
+			g.storePtr(p, 0, ctl);
+			g.load32(ctl, sh, Val.SH_ID);
+			g.storePtr(p, o + Val.OBJ_SHAPE_ID, ctl); // and OBJ_CAP 0
+			g.storePtrPair(p, o + Val.OBJ_SHAPE, sh, -1);
+			g.storePtr(p, o + Val.OBJ_PROTO, proto);
+			g.addPtrConst(d, p, Val.TAG_OBJ() + (o : I64));
+		};
+		if (rsh.isNull()) {
+			emitGeneric();
+			g.bind(done);
+			g.putGpr(ins.id, d);
+		} else {
+			g.outOfLine(() -> {
+				emitGeneric();
+				g.jump(done);
+			});
+		}
+		g.outOfLine(() -> {
+			g.bind(slowAlloc);
+			g.callHelperSaving(JitA64.H_NEW_OBJ, [Reg(proto)]);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+		var aId = ins.a;
+		if (lazyProto != deopt) g.outOfLine(() -> {
+			g.bind(lazyProto);
+			g.callHelperSaving(JitA64.H_NEW_CTOR_OBJ, [ntConst != (0 : I64) ? I64(ntConst) : Reg(g.useReg(aId, SsaGen.scratchOp0))]);
+			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// What `new` gives: a, the value the constructor returned, if it is an object (a function, an array,
+	// an object), else b, the object it made
+	static inline function ctorRetSel(g:SsaGen, ins:SsaInst) {
+		var r = g.useReg(ins.a, SsaGen.scratchOp0), inst = g.useReg(ins.b, SsaGen.scratchOp1);
+		var d = g.defReg(ins.id);
+		g.cmpTagOffset(r, 0x10000 - Val.T_FN, Val.T_OBJ - Val.T_FN);
+		g.select(LS, true, d, r, inst);
+		g.putGpr(ins.id, d);
+	}
+
+	// A new closure of the function proto imm (Vm.makeClosure): its Fn and upvalue array in one bump
+	// allocation (p, its header at 0), else by H_NEW_CLOSURE (the caller-saved registers kept); then the
+	// upvalues: the captured cells (args, each a proven cell) and this function's own upvalues
+	static inline function closure(g:SsaGen, ins:SsaInst) {
+		var childP = Ir.protos[ins.imm];
+		var nup = childP.closureVars.length;
+		var upvAlloc = nup > 0 ? Val.GC_HDR + nup * 8 : 0;
+		var size = Val.GC_FN_ALLOC + upvAlloc;
+		// the control block, the allocation, its upvalue array, a temporary (x64: the control block's
+		// register), the parent's upvalues
+		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, up = SsaGen.scratchOp1, t = SsaGen.scratchOp2;
+		var parent = SsaGen.scratchOp3;
+		var o = Val.GC_HDR;
+		var slow = g.newLabel(), fill = g.newLabel();
+		heapCtl(g, ctl);
+		g.bumpAlloc(p, ctl, size, up, slow);
+		g.movePtrImm(t, gcHeader(Val.GC_FN_ALLOC, Val.GC_FN));
+		g.storePtr(p, 0, t);
+		g.store64Imm(p, o + Val.FN_PROTO_ID, (ins.imm : I64) | ((childP.argCount : I64) << 32)); // and FN_ARITY
+		g.movePtrConst(t, childP.meta.toI64());
+		g.storePtr(p, o + Val.FN_META, t);
+		g.movePtrImm(t, Val.NULL());
+		g.storePtrPair(p, o + Val.FN_PROPS, -1, t); // FN_PROPS 0, FN_CTOR_PROTO null
+		g.storePtrPair(p, o + Val.FN_CTOR_SHAPE, -1, t); // FN_CTOR_SHAPE 0, FN_PROTO null
+		g.storePtr(p, o + Val.FN_HOME, t);
+		if (nup > 0) {
+			g.movePtrImm(t, gcHeader(upvAlloc, Val.GC_UPVALS));
+			g.storePtr(p, o + Val.FN_SIZE, t);
+			g.add64Imm(up, p, o + Val.FN_SIZE + o);
+			g.storePtr(p, o + Val.FN_UPVALS, up);
+		} else {
+			g.store64Imm(p, o + Val.FN_UPVALS, 0);
+		}
+		g.bind(fill);
+		var k = 0, parentLoaded = false;
+		for (i in 0...nup) {
+			var cv = childP.closureVars[i];
+			if (cv.isLocal) {
+				g.untagKnown(t, g.useReg(ins.args[k++], t), 7);
+			} else {
+				if (!parentLoaded) {
+					g.loadPtr(parent, g.frameFnReg(parent), Val.FN_UPVALS);
+					parentLoaded = true;
+				}
+				g.loadPtr(t, parent, cv.varIdx * 8);
+			}
+			g.storePtr(up, i * 8, t);
+		}
+		var d = g.defReg(ins.id);
+		g.addPtrConst(d, p, Val.TAG_FN() + (o : I64));
+		g.putGpr(ins.id, d);
+		var pid = ins.imm;
+		g.outOfLine(() -> {
+			g.bind(slow);
+			g.callHelperSaving(JitA64.H_NEW_CLOSURE, [I32(pid)]);
+			g.untagKnown(p, SsaGen.helperRet, 6);
+			if (nup > 0) g.loadPtr(up, p, Val.FN_UPVALS);
+			g.add64Imm(p, p, -o);
+			g.jump(fill);
+		});
 	}
 }
