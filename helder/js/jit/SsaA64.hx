@@ -94,48 +94,9 @@ class SsaA64 {
 	var usedCallerFprs:Array<Int>;
 
 	function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1) {
-		if (objId >= 0 && (objId == wbObj0 || objId == wbObj1)) return;
-		var isFreshYoung = false;
-		if (valId >= 0) {
-			if (SsaOp.isNonPtrVal(fn, valId)) return;
-			var vi = fn.insts[valId];
-			if (vi.op == SsaOp.NEW_OBJ_H || vi.op == SsaOp.NEW_ARR_H || vi.op == SsaOp.ALLOC_CTOR_OBJ
-				|| vi.op == SsaOp.STR_ADD3) isFreshYoung = true;
-		}
-		var wbL = a.newLabel(), wbDone = a.newLabel();
-		if (valReg >= 0 && !isFreshYoung && valReg != 16 && valReg != 17 && objReg != 16 && objReg != 17) {
-			// Hot path: 2 ins (not taken for ALL young=0 & already-rem=4 objects!).
-			// Cold stub: filter non-pointers & non-young targets before calling H_WB_STUB!
-			a.b.u32(0x385FD000 | ((objReg & 31) << 5) | 17); // ldurb w17, [objReg, #-3]
-			a.tbz(17, 1, wbL, true); // tbnz w17, #1, wbL
-			a.bind(wbDone);
-			cold.push(() -> {
-				a.bind(wbL);
-				a.asrI(true, 16, valReg, 48);
-				a.addSubI(0, true, 16, 16, 7);
-				a.cmpI(true, 16, 4);
-				a.bcond(Asm.HI, wbDone); // skip primitives (int/f64/bool/null/undef)
-				a.logicI(0, true, 16, valReg, -1, 0xFFFF); // valPtr
-				a.b.u32(0x385FD000 | (16 << 5) | 17); // ldurb w17, [valPtr, #-3]
-				a.cbz(false, 17, wbDone, true); // cbnz -> skip OLD/REM targets!
-				a.movR(true, 16, objReg);
-				ldr64(17, R_HELP, JitA64.H_WB_STUB * 8);
-				a.blr(17);
-				a.bLabel(wbDone);
-			});
-			return;
-		}
-		a.b.u32(0x385FD000 | ((objReg & 31) << 5) | 17); // ldurb w17, [objReg, #-3]
-		a.tbz(17, 1, wbL, true); // tbnz w17, #1, wbL
-		a.bind(wbDone);
-		cold.push(() -> {
-			a.bind(wbL);
-			if (objReg != 16) a.movR(true, 16, objReg);
-			ldr64(17, R_HELP, JitA64.H_WB_STUB * 8);
-			a.blr(17);
-			a.bLabel(wbDone);
-		});
-		if (objId >= 0) { wbObj1 = wbObj0; wbObj0 = objId; }
+		#if (hxmc.arch == "arm64")
+		SsaLower.writeBarrier(this, objReg, valId, objId, valReg);
+		#end
 	}
 
 	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
@@ -534,6 +495,8 @@ class SsaA64 {
 	static inline var scratchOp2 = 2;
 	static inline var scratchRet = 17;
 	static inline var scratchTmp = 16;
+	// a fourth operand's
+	static inline var scratchOp3 = 3;
 	// (SsaLower.setArgs: where a cycle of argument moves is broken)
 	static inline var argTmp = 16;
 	inline function argReg(i:Int):Int return i;
@@ -558,7 +521,10 @@ class SsaA64 {
 		a.cmpR(true, 16, 17);
 		a.bcond(cc(c), l);
 	}
-	inline function add32Imm(d:Int, s:Int, k:Int) a.addSubI(0, false, d, s, k); // (0 <= k < 4096)
+	// d = s + k (-4096 < k < 4096)
+	inline function add32Imm(d:Int, s:Int, k:Int) {
+		if (k < 0) a.addSubI(2, false, d, s, -k) else a.addSubI(0, false, d, s, k);
+	}
 	// d = s + k (built in x16 where no immediate holds k)
 	function add64Imm(d:Int, s:Int, k:Int) {
 		if (k == 0) { if (d != s) a.movR(true, d, s); }
@@ -586,7 +552,7 @@ class SsaA64 {
 		}
 	}
 	// Helper hid called with args, the caller-saved registers kept; keep (a scratch register, or -1)
-	// kept too, on the stack; with result, its result in scratchRet
+	// kept too, on the stack; its result in helperRet (unless keep is it), with result in scratchRet too
 	function callHelperSaving(hid:Int, args:Array<HelperArg>, keep:Int = -1, result:Bool = false) {
 		if (keep >= 0) {
 			a.addSubI(2, true, Asm.SP, Asm.SP, 16);
@@ -776,11 +742,11 @@ class SsaA64 {
 		#end
 	}
 	// d = ToInt32 of the boxed value s: an int inline, a double out of line (below 2^52 unless FJCVTZS
-	// converts any); else to fail (s is not x16, x17)
-	function truncValueToInt32(d:Int, s:Int, fail:Int) {
-		var got = a.newLabel();
+	// converts any; continuing at then, else after); else to fail (s is not x16, x17)
+	function truncValueToInt32(d:Int, s:Int, fail:Int, then:Int = -1) {
+		var got = then >= 0 ? then : a.newLabel();
 		truncI32(s, d, fail, got);
-		a.bind(got);
+		if (then < 0) a.bind(got);
 	}
 
 	// Values: a BOOL result's register (its own, else scratchOp2: apart from operands built in
@@ -790,13 +756,14 @@ class SsaA64 {
 	static inline var helperRet = 0;
 	// d = the int32 in the boxed value s; with fail -1 s holds an int, else ints inline, integral
 	// doubles (not -0) out of line (through x16, d0, d1), anything else to fail (s is not x16, x17)
-	function unboxInt32(d:Int, s:Int, fail:Int, v:Int) {
+	// (then: where the out-of-line path continues, else after)
+	function unboxInt32(d:Int, s:Int, fail:Int, v:Int, then:Int = -1) {
 		if (fail < 0) {
 			a.movR(false, d, s);
 		} else {
-			var got = a.newLabel();
+			var got = then >= 0 ? then : a.newLabel();
 			unboxI32(s, d, fail, got);
-			a.bind(got);
+			if (then < 0) a.bind(got);
 		}
 	}
 	// fd = the number in the boxed value s (an int converted out of line), else to fail
@@ -914,6 +881,53 @@ class SsaA64 {
 		a.cmpR(false, x, y);
 		a.cset(false, d, cc(c));
 	}
+
+	// Arrays: an I32 value's register to index memory by (the accesses extend its low 32 bits),
+	// the 32 or 64 bits or the double at [base + idx * size]
+	inline function useIndex(v:Int, scratch:Int):Int return getGpr(v, scratch);
+	inline function load32Index(d:Int, base:Int, idx:Int) a.ldstR(true, 4, false, false, d, base, idx, true, 6);
+	inline function loadPtrIndex(d:Int, base:Int, idx:Int) a.ldstR(true, 8, false, true, d, base, idx, true, 6);
+	inline function loadF64Index(fd:Int, base:Int, idx:Int) ldrDR(fd, base, idx);
+	inline function store32Index(base:Int, idx:Int, r:Int) a.ldstR(false, 4, false, false, r, base, idx, true, 6);
+	inline function storePtrIndex(base:Int, idx:Int, r:Int) a.ldstR(false, 8, false, true, r, base, idx, true, 6);
+	inline function storeF64Index(base:Int, idx:Int, fs:Int) strDR(fs, base, idx);
+	inline function storePtr(base:Int, off:Int, r:Int) a.ldst(false, 8, false, true, r, base, off);
+	// (through w17)
+	function store32Imm(base:Int, off:Int, k:Int) {
+		a.movI(false, 17, k, 0);
+		a.ldst(false, 4, false, false, 17, base, off);
+	}
+	// to l if fd is NaN
+	function branchNaN(fd:Int, l:Int) {
+		a.fcmp(fd, fd);
+		a.bcond(Asm.VS, l);
+	}
+	// d = the boxed int of s, whose upper half is zero (a 32-bit load's)
+	inline function boxInt32Zx(d:Int, s:Int) boxIntTag(d, s);
+	// The write barrier (SsaLower.writeBarrier): to l if the object at obj is old and not remembered
+	// (its GC header byte, at -3, is 2; through w17, obj is not x17)
+	function branchUnremembered(obj:Int, l:Int) {
+		a.b.u32(0x385FD000 | ((obj & 31) << 5) | 17); // ldurb w17, [obj, #-3]
+		a.tbz(17, 1, l, true); // tbnz w17, #1
+	}
+	// to l unless the value s is a young heap reference (its header byte 0; through x16, x17)
+	function branchNotYoungRef(s:Int, l:Int) {
+		a.asrI(true, 16, s, 48);
+		a.addSubI(0, true, 16, 16, 7);
+		a.cmpI(true, 16, 4);
+		a.bcond(Asm.HI, l); // a primitive
+		a.logicI(0, true, 16, s, -1, 0xFFFF);
+		a.b.u32(0x385FD000 | (16 << 5) | 17); // ldurb w17, [x16, #-3]
+		a.cbz(false, 17, l, true); // cbnz: old or remembered
+	}
+	// H_WB_STUB remembers the object at obj (every register kept; it takes obj in x16)
+	function callBarrierStub(obj:Int) {
+		if (obj != 16) a.movR(true, 16, obj);
+		ldr64(17, R_HELP, JitA64.H_WB_STUB * 8);
+		a.blr(17);
+	}
+	// branchNotYoungRef can test val after branchUnremembered on obj (neither is x16 or x17)
+	inline function barrierCanFilter(obj:Int, val:Int):Bool return val != 16 && val != 17 && obj != 16 && obj != 17;
 
 	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
@@ -1619,187 +1633,6 @@ class SsaA64 {
 					a.ldst(false, 4, false, false, 16, ro, Val.OBJ_SHAPE_ID);
 				}
 				emitWb(ro, ins.b, ins.a, rv);
-
-			case SsaOp.LOAD_ARR_LEN:
-				var ra = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				a.ldst(true, 4, false, false, d, ra, Val.ARR_LEN);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_DATA:
-				var ra = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				ldr64(d, ra, Val.ARR_DATA);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_I32:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_F64:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var fd = dstFpr(ins.id, 0);
-				ldrDR(fd, dp, ri);
-				if (ins.imm == 1) {
-					// a Float64Array element: any NaN becomes the canonical NaN (a NaN with tag bits would box as a tagged value)
-					var isNan = a.newLabel(), got = a.newLabel();
-					a.fcmp(fd, fd);
-					a.bcond(Asm.VS, isNan);
-					a.bind(got);
-					cold.push(() -> {
-						a.bind(isNan);
-						movI64(16, Val.CANON_NAN());
-						a.fmovFromGpr(fd, 16);
-						a.bLabel(got);
-					});
-				}
-				putFpr(ins.id, fd);
-
-			case SsaOp.LOAD_ARR_I32_HOLEY:
-				// HOLE_I32 is a hole (deopt) unless the array is ELEM_INT, where it is that int
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
-				a.movI(false, 16, 0x80000000, 0);
-				a.cmpR(false, d, 16);
-				var maybeHole = a.newLabel(), got = a.newLabel();
-				a.bcond(Asm.EQ, maybeHole);
-				a.bind(got);
-				putGpr(ins.id, d);
-				var deopt = deoptLabels[ins.deoptId], arrId = ins.c;
-				cold.push(() -> {
-					a.bind(maybeHole);
-					var rArr = getGpr(arrId, 2);
-					a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
-					a.cbz(false, 17, deopt, true); // cbnz: not ELEM_INT -> a hole
-					a.bLabel(got);
-				});
-
-			case SsaOp.LOAD_ARR_INT_HOLEY:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rArr = getGpr(ins.c, 2);
-				var d = dstGpr(ins.id, 0);
-				var isHoley = a.newLabel(), done = a.newLabel();
-				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
-				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
-				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
-				boxIntTag(d, d);
-				a.bLabel(done);
-				a.bind(isHoley);
-				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
-				movI64(16, Val.HOLE());
-				a.cmpR(true, d, 16);
-				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
-				a.bind(done);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_INT_HOLEY_I32:
-				// LOAD_ARR_INT_HOLEY + UNBOX_I32: ELEM_INT loads the int; the holey path is cold
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rArr = getGpr(ins.c, 2);
-				var d = dstGpr(ins.id, 0);
-				var isHoley = a.newLabel(), got = a.newLabel();
-				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
-				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
-				a.ldstR(true, 4, false, false, d, dp, ri, true, 6);
-				a.bind(got);
-				putGpr(ins.id, d);
-				var deopt = deoptLabels[ins.deoptId], trunc = ins.imm == 1;
-				cold.push(() -> {
-					a.bind(isHoley);
-					a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
-					// HOLE is neither int nor double: deopts
-					if (trunc) truncI32(d, d, deopt, got) else unboxI32(d, d, deopt, got);
-					a.bLabel(got);
-				});
-
-			case SsaOp.STORE_ARR_INT_HOLEY:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
-				var rArr = getGpr(ins.args[0], 3);
-				var isHoley = a.newLabel(), done = a.newLabel();
-				a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
-				a.cbz(false, 17, isHoley, true); // cbnz -> ELEM_VAL or ELEM_HOLEY
-				cmpTint(rv);
-				a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
-				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
-				a.bLabel(done);
-				a.bind(isHoley);
-				a.ldstR(false, 8, false, true, rv, dp, ri, true, 6);
-				emitWb(rArr, ins.c, ins.args[0], rv);
-				a.bind(done);
-
-			case SsaOp.LOAD_ARR_VAL:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_HOLEY:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				a.ldstR(true, 8, false, true, d, dp, ri, true, 6);
-				movI64(16, Val.HOLE());
-				a.cmpR(true, d, 16);
-				a.bcond(Asm.EQ, deoptLabels[ins.deoptId]);
-				putGpr(ins.id, d);
-
-			case SsaOp.LOAD_ARR_HOLEY_DBL:
-				// Load as a double; only a NaN bit pattern can be the hole (or any tag): check those in cold code
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var fd = dstFpr(ins.id, 0);
-				ldrDR(fd, dp, ri);
-				a.fcmp(fd, fd);
-				var isNan = a.newLabel(), got = a.newLabel();
-				a.bcond(Asm.VS, isNan);
-				a.bind(got);
-				putFpr(ins.id, fd);
-				var deopt = deoptLabels[ins.deoptId];
-				cold.push(() -> {
-					a.bind(isNan);
-					a.fmovToGpr(16, fd);
-					cmpTmin(16);
-					a.bcond(Asm.HS, deopt);
-					a.bLabel(got);
-				});
-
-			case SsaOp.STORE_ARR_I32:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
-				a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
-
-			case SsaOp.STORE_ARR_I32_HOLEY:
-				// storing the int HOLE_I32 is only an int in an ELEM_INT array: otherwise deopt (the runtime transitions)
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
-				if (SsaOp.neverHoleI32(fn, ins.c)) {
-					a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
-				} else {
-					var isHoleBits = a.newLabel(), st = a.newLabel();
-					a.movI(false, 16, 0x80000000, 0);
-					a.cmpR(false, rv, 16);
-					a.bcond(Asm.EQ, isHoleBits);
-					a.bind(st);
-					a.ldstR(false, 4, false, false, rv, dp, ri, true, 6);
-					var deopt = deoptLabels[ins.deoptId], arrId = ins.args[0];
-					cold.push(() -> {
-						a.bind(isHoleBits);
-						var rArr = getGpr(arrId, 3);
-						a.ldst(true, 4, false, false, 17, rArr, Val.ARR_KIND);
-						a.cbz(false, 17, deopt, true); // cbnz: not ELEM_INT -> deopt
-						a.bLabel(st);
-					});
-				}
-
-			case SsaOp.STORE_ARR_F64:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
-				var fv = getFpr(ins.c, 0);
-				strDR(fv, dp, ri);
-
-			case SsaOp.STORE_ARR_VAL:
-				var dp = getGpr(ins.a, 0), ri = getGpr(ins.b, 1), rv = getGpr(ins.c, 2);
-				a.ldstR(false, 8, false, true, rv, dp, ri, true, 6);
-				if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(fn, ins.c)) {
-					var ar = getGpr(ins.args[0], 3);
-					emitWb(ar, ins.c, ins.args[0], rv);
-				}
 
 			case SsaOp.LOAD_GLOB:
 				var d = dstGpr(ins.id, 0);
@@ -2846,112 +2679,6 @@ class SsaA64 {
 				checkExc();
 				if (d != 0) a.movR(true, d, 0);
 				putGpr(ins.id, d);
-
-			case SsaOp.ARR_PUSH_FAST:
-				var arrR = getGpr(ins.a, 0);
-				var valR = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				var slow = a.newLabel(), done = a.newLabel(), notInt = a.newLabel(), notVal = a.newLabel();
-				checkTag(arrR, 5); // T_ARR (-5)
-				a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 16, arrR, -1, 0xFFFF); // x16 = Arr*
-				a.ldst(true, 4, false, false, 2, 16, Val.ARR_LEN);
-				a.ldst(true, 4, false, false, 3, 16, Val.ARR_CAP);
-				a.cmpR(false, 2, 3);
-				a.bcond(Asm.HS, slow);
-				a.ldst(true, 4, false, false, 3, 16, Val.ARR_KIND);
-				ldr64(4, 16, Val.ARR_DATA);
-				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
-				var firstPush = a.newLabel();
-				cmpTint(valR);
-				a.bcond(Asm.LO, firstPush);
-				a.ldstR(false, 4, false, false, valR, 4, 2, true, 6);
-				a.addSubI(0, false, d, 2, 1);
-				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
-				a.bLabel(done);
-				a.bind(notInt);
-				a.cmpI(false, 3, Val.ELEM_VAL);
-				a.bcond(Asm.NE, notVal);
-				a.ldstR(false, 8, false, true, valR, 4, 2, true, 6);
-				a.addSubI(0, false, d, 2, 1);
-				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
-				emitWb(16, ins.b);
-				a.bLabel(done);
-				a.bind(notVal);
-				a.cmpI(false, 3, Val.ELEM_DBL);
-				a.bcond(Asm.NE, slow);
-				cmpTmin(valR);
-				a.bcond(Asm.HS, slow);
-				a.ldstR(false, 8, false, true, valR, 4, 2, true, 6);
-				a.addSubI(0, false, d, 2, 1);
-				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
-				a.bind(done);
-				putGpr(ins.id, d);
-				cold.push(() -> {
-					// The first element of an empty int array in its inline storage, not an int: the array takes
-					// that element's kind (Heap.arrPush's transition). x16 = Arr*, w2 = len, x4 = data.
-					a.bind(firstPush);
-					a.cbz(false, 2, slow, true);
-					a.addSubI(0, true, 17, 16, Val.ARR_INLINE);
-					a.cmpR(true, 4, 17);
-					a.bcond(Asm.NE, slow);
-					a.movI(false, 3, Val.ARR_INLINE_VAL_CAP, 0);
-					a.ldst(false, 4, false, false, 3, 16, Val.ARR_CAP);
-					a.ldst(false, 8, false, true, valR, 17, 0);
-					var isVal = a.newLabel();
-					cmpTmin(valR);
-					a.bcond(Asm.HS, isVal);
-					a.movI(false, 3, Val.ELEM_DBL, 0);
-					a.ldst(false, 4, false, false, 3, 16, Val.ARR_KIND);
-					a.movI(false, d, 1, 0);
-					a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
-					a.bLabel(done);
-					a.bind(isVal);
-					a.movI(false, 3, Val.ELEM_VAL, 0);
-					a.ldst(false, 4, false, false, 3, 16, Val.ARR_KIND);
-					a.movI(false, d, 1, 0);
-					a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
-					emitWb(16, ins.b);
-					a.bLabel(done);
-					a.bind(slow);
-					getGprIn(ins.a, 0);
-					getGprIn(ins.b, 1);
-					callHelperPreserveCaller(JitA64.H_ARR_PUSH);
-					a.movR(false, d, 0);
-					a.bLabel(done);
-				});
-
-			case SsaOp.ARR_POP_FAST:
-				var arrR = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				var slow = a.newLabel(), done = a.newLabel(), notInt = a.newLabel();
-				checkTag(arrR, 5); // T_ARR (-5)
-				a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 16, arrR, -1, 0xFFFF); // x16 = Arr*
-				a.ldst(true, 4, false, false, 2, 16, Val.ARR_LEN);
-				a.cbz(false, 2, slow);
-				a.ldst(true, 4, false, false, 3, 16, Val.ARR_KIND);
-				ldr64(4, 16, Val.ARR_DATA);
-				a.addSubI(2, false, 2, 2, 1); // len - 1
-				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
-				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-				a.ldstR(true, 4, false, false, d, 4, 2, true, 6);
-				boxIntTag(d, d);
-				a.bLabel(done);
-				a.bind(notInt);
-				a.cmpI(false, 3, Val.ELEM_VAL);
-				a.bcond(Asm.HI, slow); // accept ELEM_DBL(1) and ELEM_VAL(2)!
-				a.ldst(false, 4, false, false, 2, 16, Val.ARR_LEN);
-				a.ldstR(true, 8, false, true, d, 4, 2, true, 6);
-				a.bind(done);
-				putGpr(ins.id, d);
-				cold.push(() -> {
-					a.bind(slow);
-					getGprIn(ins.a, 0);
-					callHelperPreserveCaller(JitA64.H_ARR_POP);
-					if (d != 0) a.movR(true, d, 0);
-					a.bLabel(done);
-				});
 
 			case SsaOp.LOAD_UPVAL:
 				var d = dstGpr(ins.id, 0);
