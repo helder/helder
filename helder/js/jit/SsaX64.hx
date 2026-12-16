@@ -426,7 +426,8 @@ class SsaX64 {
 	// SsaLower's operations (see there): a result's register, an operand's (built in hint when not in
 	// one), a deopt's label, untagging and compare-and-branch.
 	inline function defReg(valId:Int):Int return gdst(valId);
-	inline function useReg(valId:Int, hint:Int):Int return getGpr(valId, hint);
+	inline function useRegFor(valId:Int, d:Int):Int return getGpr(valId, d);
+	inline function useReg(valId:Int, scratch:Int):Int return getGpr(valId, scratch);
 	inline function deoptLabel(ins:SsaInst):Int return deoptLabels[ins.deoptId];
 	static inline function cc(c:Cond):CC {
 		return switch c {
@@ -489,8 +490,93 @@ class SsaX64 {
 	// Scratch registers: a pointer an op untags, a value it loads
 	static inline var scratchPtr = Asm.RDX;
 	static inline var scratchVal = Asm.RCX;
-	// Where an operand not in a register is built when the op needs no particular one
-	static inline var scratchUse = Asm.RAX;
+	// Where operands not in a register are built (useReg), the helper result (callHelperSaving), a temporary
+	static inline var scratchOp0 = Asm.RAX;
+	static inline var scratchOp1 = Asm.RCX;
+	static inline var scratchOp2 = Asm.RDX;
+	static inline var scratchRet = Asm.R11;
+	static inline var scratchTmp = Asm.R11;
+	// (SsaLower.setArgs: where a cycle of argument moves is broken)
+	static inline var argTmp = Asm.R11;
+	inline function outOfLine(f:Void -> Void) cold.push(f);
+	inline function branchFlags(c:Cond, l:Int) a.jcc(cc(c), l);
+	inline function cmp32(r1:Int, r2:Int) a.aluRR(Asm.CMP, 4, r1, r2);
+	inline function cmp64(r1:Int, r2:Int) a.aluRR(Asm.CMP, 8, r1, r2);
+	// to l if the low 32 bits of r compare c with the 32 bits at [base + off]
+	function branch32RM(c:Cond, r:Int, base:Int, off:Int, l:Int) {
+		a.aluRM(Asm.CMP, 4, r, JitX64.mem(base, off));
+		a.jcc(cc(c), l);
+	}
+	// to l if the low 32 bits of r (c: EQ) are, or (NE) are not, 0
+	function branchTest32R(c:Cond, r:Int, l:Int) {
+		a.testRR(4, r, r);
+		a.jcc(cc(c), l);
+	}
+	// to l if r is negative
+	function branchNeg64(r:Int, l:Int) {
+		a.testRR(8, r, r);
+		a.jcc(CC.S, l);
+	}
+	// to l if the 64 bits at [base + off] are (c: EQ) or are not (NE) v (built in RAX)
+	function branch64Imm(c:Cond, base:Int, off:Int, v:I64, l:Int) {
+		movI64(Asm.RAX, v);
+		a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(base, off));
+		a.jcc(cc(c), l);
+	}
+	function add32Imm(d:Int, s:Int, k:Int) {
+		if (d != s) a.movRR(4, d, s);
+		a.aluRI(Asm.ADD, 4, d, k);
+	}
+	function add64Imm(d:Int, s:Int, k:Int) {
+		if (d != s) a.movRR(8, d, s);
+		if (k != 0) a.aluRI(Asm.ADD, 8, d, k);
+	}
+	// d = a + b, a - b (d is not b unless it is a)
+	function add64(d:Int, x:Int, y:Int) {
+		if (d != x) a.movRR(8, d, x);
+		a.aluRR(Asm.ADD, 8, d, y);
+	}
+	function sub64(d:Int, x:Int, y:Int) {
+		if (d != x) a.movRR(8, d, x);
+		a.aluRR(Asm.SUB, 8, d, y);
+	}
+	inline function and32Imm(r:Int, k:Int) a.aluRI(Asm.AND, 4, r, k);
+	inline function sext32(d:Int, s:Int) a.movsxdR(d, s);
+	inline function zext32(d:Int, s:Int) a.movRR(4, d, s);
+	inline function store32(base:Int, off:Int, r:Int) a.store(4, JitX64.mem(base, off), r);
+	inline function movePtr(d:Int, s:Int) a.movRR(8, d, s);
+	inline function movePtrImm(d:Int, v:I64) movI64(d, v);
+	// the globals object (its epochs): in scratchVal
+	function globalsReg():Int {
+		a.load(8, scratchVal, JitX64.mem(Asm.RBP, slotGlob()));
+		return scratchVal;
+	}
+	// One helper argument into its register dst, from register from (SsaLower.setArgs)
+	function setArg(dst:Int, arg:HelperArg, from:Int) {
+		switch arg {
+			case Reg(_): if (dst != from) a.movRR(8, dst, from);
+			case RegPlus32(_, k): if (dst != from) a.movRR(4, dst, from); a.aluRI(Asm.ADD, 4, dst, k);
+			case I32(v): a.movRI(4, dst, v);
+			case I64(v): movI64(dst, v);
+		}
+	}
+	// Helper hid called with args, the caller-saved registers kept; keep (a scratch register, or -1)
+	// kept too, on the stack; with result, its result in scratchRet
+	function callHelperSaving(hid:Int, args:Array<HelperArg>, keep:Int = -1, result:Bool = false) {
+		if (keep >= 0) {
+			a.aluRI(Asm.SUB, 8, Asm.RSP, 16);
+			a.store(8, JitX64.mem(Asm.RSP, 0), keep);
+		}
+		var saved = saveCallerRegs();
+		SsaLower.setArgs(this, args);
+		callHelper(hid);
+		if (result) a.movRR(8, scratchRet, Asm.RAX);
+		restoreCallerRegs(saved);
+		if (keep >= 0) {
+			a.load(8, keep, JitX64.mem(Asm.RSP, 0));
+			a.aluRI(Asm.ADD, 8, Asm.RSP, 16);
+		}
+	}
 
 	function callHelper(hid:Int) {
 		loadHelpers(Asm.R11);
@@ -1437,103 +1523,6 @@ class SsaX64 {
 				a.cmovRR(CC.E, 8, d, rf);
 				putGpr(ins.id, d);
 
-			case SsaOp.GUARD_SLOT:
-				// the shape id against the PropIC's way 0 (a store IC's is maybe tagged FT_WAY_BIT); a miss asks
-				// hGuardSlot whether the object has the key at the slot too (it then becomes way 0), else deopts
-				var d = gdst(ins.id);
-				var src = getGpr(ins.a, d);
-				var deopt = deoptLabels[ins.deoptId];
-				var miss = a.newLabel(), back = a.newLabel();
-				untagChecked(d, src, 4, deopt);
-				movI64(Asm.R11, ins.imm64);
-				a.load(4, Asm.RCX, JitX64.mem(Asm.R11, Val.PIC_WAYS));
-				if (ins.imm2 != 0) a.aluRI(Asm.AND, 4, Asm.RCX, ~Val.Heap.FT_WAY_BIT);
-				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(d, Val.OBJ_SHAPE_ID));
-				a.jcc(CC.NE, miss);
-				a.bind(back);
-				putGpr(ins.id, d);
-				var slotMode = ins.imm | (ins.imm2 << 24), icAddr = ins.imm64;
-				cold.push(() -> {
-					a.bind(miss);
-					a.aluRI(Asm.SUB, 8, Asm.RSP, 16);
-					a.store(8, JitX64.mem(Asm.RSP, 0), d); // (d may be RAX, which the call clobbers)
-					var saved = saveCallerRegs();
-					a.movRR(8, argReg(0), d);
-					movI64(argReg(1), icAddr);
-					a.movRI(4, argReg(2), slotMode);
-					callHelper(JitA64.H_GUARD_SLOT);
-					a.movRR(8, Asm.R11, Asm.RAX);
-					restoreCallerRegs(saved);
-					a.load(8, d, JitX64.mem(Asm.RSP, 0));
-					a.aluRI(Asm.ADD, 8, Asm.RSP, 16);
-					a.testRR(4, Asm.R11, Asm.R11);
-					a.jcc(CC.E, deopt);
-					a.jmp(back);
-				});
-
-			case SsaOp.GUARD_BOUNDS:
-				var ri = getGpr(ins.a, Asm.RAX);
-				var rl = getGpr(ins.b, Asm.RCX);
-				if (ins.imm == 1 && ins.c >= 0) {
-					var chk = a.newLabel(), ok = a.newLabel(), grow = a.newLabel();
-					a.aluRR(Asm.CMP, 4, ri, rl);
-					a.jcc(CC.AE, chk);
-					a.bind(ok);
-					var dl = deoptLabels[ins.deoptId];
-					var cId = ins.c;
-					cold.push(() -> {
-						a.bind(chk);
-						a.jcc(CC.NE, dl);
-						var raPtr = getGpr(cId, Asm.RDX);
-						a.aluRM(Asm.CMP, 4, rl, JitX64.mem(raPtr, Val.ARR_CAP));
-						a.jcc(CC.AE, grow);
-						a.movRR(4, Asm.R11, rl);
-						a.aluRI(Asm.ADD, 4, Asm.R11, 1);
-						a.store(4, JitX64.mem(raPtr, Val.ARR_LEN), Asm.R11);
-						a.jmp(ok);
-						a.bind(grow);
-						var saved = saveCallerRegs();
-						a.movRR(4, Asm.R11, rl);
-						a.aluRI(Asm.ADD, 4, Asm.R11, 1);
-						a.movRR(8, argReg(0), raPtr);
-						a.movRR(4, argReg(1), Asm.R11);
-						callHelper(JitA64.H_ARR_GROW);
-						restoreCallerRegs(saved);
-						a.jmp(ok);
-					});
-				} else {
-					a.aluRR(Asm.CMP, 4, ri, rl);
-					a.jcc(CC.AE, deoptLabels[ins.deoptId]);
-				}
-
-			case SsaOp.GUARD_RANGE:
-				// args = [init, bound, baseInit, len], imm = minOff, imm2 = maxOff, imm64 = isIncl(1/0)
-				var deopt = deoptLabels[ins.deoptId];
-				var skipRange = a.newLabel();
-				getGprIn(ins.args[1], Asm.RAX); // bound
-				a.shiftI(Asm.SHL, 8, Asm.RAX, 32); a.shiftI(Asm.SAR, 8, Asm.RAX, 32);
-				getGprIn(ins.args[0], Asm.RCX); // init
-				a.shiftI(Asm.SHL, 8, Asm.RCX, 32); a.shiftI(Asm.SAR, 8, Asm.RCX, 32);
-				a.aluRR(Asm.SUB, 8, Asm.RAX, Asm.RCX); // RAX = sxtw(bound) - sxtw(init)
-				if (ins.imm64 == (0 : I64)) a.aluRI(Asm.SUB, 8, Asm.RAX, 1); // trip (exclusive)
-				a.testRR(8, Asm.RAX, Asm.RAX);
-				a.jcc(CC.S, skipRange); // trip < 0 -> 0-trip loop -> skip
-				getGprIn(ins.args[2], Asm.RCX); // baseInit
-				a.shiftI(Asm.SHL, 8, Asm.RCX, 32); a.shiftI(Asm.SAR, 8, Asm.RCX, 32);
-				// Check lo = RCX + minOff >= 0
-				a.movRR(8, Asm.RDX, Asm.RCX);
-				if (ins.imm != 0) a.aluRI(Asm.ADD, 8, Asm.RDX, ins.imm);
-				a.testRR(8, Asm.RDX, Asm.RDX);
-				a.jcc(CC.S, deopt);
-				// Check hi = RCX + trip + maxOff < uxtw(len)
-				a.aluRR(Asm.ADD, 8, Asm.RAX, Asm.RCX);
-				if (ins.imm2 != 0) a.aluRI(Asm.ADD, 8, Asm.RAX, ins.imm2);
-				getGprIn(ins.args[3], Asm.RDX); // len
-				a.movRR(4, Asm.RDX, Asm.RDX); // zero-extend 32->64
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
-				a.jcc(CC.AE, deopt);
-				a.bind(skipRange);
-
 			// ---- I32 Arithmetic ----
 			case SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF:
 				var isAdd = ins.op == SsaOp.ADD_I32_OVF;
@@ -2233,19 +2222,6 @@ class SsaX64 {
 				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
 				a.store(8, JitX64.mem(Asm.RCX, ins.imm * 8), rv);
 				JitX64.markGlobStored(a, Asm.RCX, ins.imm);
-
-			case SsaOp.GUARD_GLOB_EPOCH:
-				var mate = epochMates != null ? epochMates.get(ins.id) : null;
-				a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotGlob()));
-				if (mate != null) {
-					// the globals epoch at GLOB_EPOCH_OFF, the shapes epoch just above it
-					var ge = ins.imm2 == 1 ? mate.imm : ins.imm, se = ins.imm2 == 1 ? ins.imm : mate.imm;
-					movI64(Asm.RAX, ((se : I64) << 32) | ((ge : I64) & (((1 : I64) << 32) - 1)));
-					a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(Asm.RCX, Ir.GLOB_EPOCH_OFF));
-				} else {
-					a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.RCX, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF), ins.imm);
-				}
-				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
 			case SsaOp.GET_PROP_POLY:
