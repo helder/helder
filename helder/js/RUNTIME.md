@@ -136,6 +136,7 @@ neither side sees the other's later writes.
 | engine, with the global object | 18372 | 43.9% |
 | engine, with attributes in the object model | 18377 | 43.9% |
 | engine, with `%TypedArray%` | 19945 | 47.6% |
+| engine, with the error model | 23180 | 55.4% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -357,6 +358,9 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: the errors (Error, the native errors, EvalError, URIError,
+  AggregateError; prototypes, newTarget, cause, Error.prototype.toString),
+  moved out of the Bridge (55.4%).
 - Dec 16: `%TypedArray%`, its prototype's accessors, a prototype per
   kind (47.6%); typed arrays from the DOM get their kind's prototype.
 - Dec 16: attributes in the object model (stages 1-2): the side tables
