@@ -3708,9 +3708,9 @@ class SsaX64 {
 	inline function fastCallable(cp:Proto):Bool
 		return !win && cp.argCount <= FAST_ARGS.length && !cp.virtualArgs && cp.funcKind == 0;
 
-	// RCX = Fn* -> RSI; globals and helpers
-	function fastCallTail() {
-		a.movRR(8, Asm.RSI, Asm.RCX);
+	// Fn* (the constant callee, else RCX) -> RSI; globals and helpers
+	function fastCallTail(constFn:I64) {
+		if (constFn != (0 : I64)) movPtr(Asm.RSI, Val.asPtr(constFn)) else a.movRR(8, Asm.RSI, Asm.RCX);
 		a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
 		a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotHelp()));
 	}
@@ -3746,7 +3746,7 @@ class SsaX64 {
 			if (knownPid >= 0 && targets.indexOf(knownPid) >= 0) {
 				targets = [knownPid];
 				Gc.jitPinnedVals.push(calleeConst);
-				if (!fastCallable(Ir.protos[knownPid]) || (knownPid == fn.p.id && fastEntry)) movPtr(Asm.RCX, Val.asPtr(calleeConst)); // RCX = Fn*
+				if (!fastCallable(Ir.protos[knownPid])) movPtr(Asm.RCX, Val.asPtr(calleeConst)); // RCX = Fn*
 			} else {
 				knownPid = -1;
 				untagChecked(Asm.RCX, getGpr(ins.b, Asm.RAX), 6, slow); // RCX = Fn*
@@ -3762,7 +3762,7 @@ class SsaX64 {
 					if (pid == fn.p.id && fastEntry) {
 						// self-recursive: straight to this code's own fast entry
 						fastCallArgs(ins, cp, isMeth, nargs);
-						fastCallTail();
+						fastCallTail(knownPid >= 0 ? calleeConst : (0 : I64));
 						a.b.u8(0xe8);
 						a.labelRefs.push({at: a.b.len, label: fastEntryLabel});
 						a.b.u32(0);
@@ -3778,13 +3778,7 @@ class SsaX64 {
 						}
 						a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, slow);
 						fastCallArgs(ins, cp, isMeth, nargs);
-						if (knownPid >= 0) {
-							movPtr(Asm.RSI, Val.asPtr(calleeConst));
-							a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
-							a.load(8, Asm.RCX, JitX64.mem(Asm.RBP, slotHelp()));
-						} else {
-							fastCallTail();
-						}
+						fastCallTail(knownPid >= 0 ? calleeConst : (0 : I64));
 						a.callR(Asm.R11);
 					}
 				} else {
