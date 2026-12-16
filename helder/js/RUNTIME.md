@@ -1,0 +1,215 @@
+# One runtime: retiring the old object model
+
+Goal (owner, Dec 16): helder.js on `jit3` becomes one runtime, the
+NaN-boxed engine (`Val`, `Heap`, `Gc`, `Ir`, `Vm`, `Rt`, `PromiseRt`,
+`ProxyRt`, `RegExpRt`, `Host`, `jit/`), end to end. No bridge, no second
+object model, no adapters, no performance regression.
+
+This file is the inventory and the plan. It is updated as steps land.
+
+## Decisions that are the owner's
+
+Nothing below is decided. Work that depends on an answer waits for it;
+everything else proceeds.
+
+1. **What `helder/tools/tsc/lower` targets.** Compiled TypeScript (the
+   browser chrome among it) is hxmc IR that calls about 130
+   `helder_js_Seed_*` helpers and puts each TS class under
+   `helder.js.JsObject` with typed fields (`Reps.hx:70-93`), reading
+   `JsObject.proto/shape/slots/bits`, `JsArray.items/nums/length`,
+   `Site.shape/slot`, `Layout.root` directly. Options:
+   - (a) **Compiled code targets `Val`/`Heap` directly**: a TS class is a
+     `Heap` object of a fixed shape, its fields inline slots, sites the
+     engine's PropIC, arrays `Arr`. One object model; compiled code and
+     page code share inline caches. Largest change to `lower/`.
+   - (b) Compiled code keeps hxmc classes for its *own* typed fields
+     (unboxed `F64`, `Bool`), but every such object *is* a `Heap` object
+     (header + shape) with the typed fields after it, as the JIT's
+     inline slots are. Faster typed access, still one model.
+   - Recommendation: (b) if `Heap` can host an hxmc class's payload
+     (needs a GC layout hook), else (a). Either way `Seed`'s helper ABI is
+     rewritten over `Rt`.
+2. **How DOM bindings get their objects.** Today a wrapper is `JsDom
+   extends JsObject` cached in the engine node's `script` field
+   (`dom/Dom.hx:332-393`). `Host.newHostObj` stores the Haxe object in a
+   side slot table keyed by a hidden symbol property (`Host.hx:118`).
+   Options: (a) keep `Host`'s side table; (b) a host-object kind in
+   `Val`'s header with an inline traced Haxe reference (one load, no
+   property lookup, no slot table). Recommendation: (b). It is a
+   GC/layout change visible to the JIT (coordinate with the JIT
+   session).
+3. **Intl, Regex, Dates, URL: ported or kept as pure-Haxe libraries.**
+   `RegExpRt` already runs on the old `Regex`/`RegexParser`/`RegexMatcher`
+   compiled code (`RegExpRt.hx:6-8`): those are pure Haxe over strings,
+   not over `JsObject`. Recommendation: keep `Regex*`, `Intl`'s data and
+   algorithms, `Dates`' calendar arithmetic, `Urls`/`UrlPatterns`'
+   parsers as pure-Haxe libraries over Haxe types, with thin bindings in
+   `Rt`. What must go is their `JsObject`/`Lib` surface, not their
+   algorithms (AGENTS.md: never approximate a standard's data or
+   algorithm, so these are reused, not rewritten).
+4. **Frozen built-ins in compiled programs.** The old runtime freezes the
+   built-ins' members for compiled TS (`Builtins.freezeBuiltins`, TSHX001
+   at build time); the new one does not. Keep freezing on the new engine
+   for compiled programs, or drop it?
+5. **BigInt in the value encoding.** The new engine has no BigInt at all
+   (`Val.hx:14-31`: no tag). A heap cell kind (`T_CELL` with a BigInt
+   header) keeps the tag space; a new tag is faster to test but every JIT
+   type check sees it. Not a safety decision, but it changes what both
+   JIT backends see: agreed with the JIT session, then stated in a commit.
+
+### Safety-relevant behaviour that moves (AGENTS.md)
+
+Each is ported to preserve main's behaviour exactly, and listed here so
+it can be checked. Any change of behaviour is a question for the owner.
+
+- **CSP `'unsafe-eval'`**: main asks `Eval.allows` before `eval`, the
+  `Function` constructors and string timers compile a string. On `jit3`
+  the new VM's `eval`/`Function` (`Rt` `B_EVAL`/`B_FN_CTOR` →
+  `Vm.evalCode`) did not ask. **Restored** (step 1 below): `Vm.canCompileStrings`,
+  set by the host to `Eval.allows`; the Function constructor asks with
+  main's source text. String timers throw a TypeError on the new engine
+  (stricter than main): ported with the gate when timers move.
+  WebAssembly's `'wasm-unsafe-eval'` check is in `wasm/WebAssembly.hx`
+  and moves with it.
+- **Realms and workers**: `structuredClone`, `postMessage`
+  (`Globals.hx`, `dom/Messages.hx`, `dom/Workers.hx`, `dom/Shared.hx`):
+  what crosses, what is copied, what is transferred and detached.
+- **Users' data**: `dom/Cookies.hx`, `dom/Storages.hx`,
+  `dom/IndexedDb.hx`, `dom/CacheStorage.hx`, `dom/ServiceWorkers.hx`:
+  bindings only move; storage, clearing and partitioning stay where they
+  are (`helder/web`, `helder/engine`).
+- **What leaves the machine**: `dom/Fetches.hx`, `dom/Xhrs.hx`,
+  `dom/WebSockets.hx`, `dom/EventSources.hx`, `dom/Navigators.hx`
+  (sendBeacon): bindings only move.
+- **Trust**: `crypto.getRandomValues`/`randomUUID`/`subtle`
+  (`WebGlobals.hx`, `dom/Cryptos.hx`): same entropy source, same
+  algorithms.
+
+## Where things stand (Dec 16, verified)
+
+### The two runtimes
+
+| | old (to retire) | new (keep) |
+| --- | --- | --- |
+| values | `Dynamic`: `JsObject`, `JsFunction`, `JsArray`, `Accessor`, Haxe `Float`/`String`/`Bool` | NaN-boxed `I64` (`Val.hx`), off-heap `Heap`, own `Gc` |
+| objects | `Values.hx` (`JsObject` with `Shape`, `slots`, `bits`), `Shapes.hx` | `Val.hx` Obj/Arr/Fn, shapes, dict mode; attributes in side tables (`Rt.hx:344-351`) |
+| built-ins | `Builtins`, `Objects`, `Arrays`, `Strings`, `Numbers`, `Dates`, `Json`, `Collections`, `Promises`, `Proxies`, `Iterators`, `TypedArrays`, `Buffers`, `BigInts`, `Globals`, `WebGlobals`, `Intl`, `Urls`, ... installed by `Seed` | `Rt.init` (`Rt.hx:800-1261`), `PromiseRt`, `ProxyRt`, `RegExpRt` |
+| code | `helder.js.eval.Run` (tree/bytecode interpreter, 3966 lines) | `Parser`→`Resolve`→`Ir`→`Vm`, Tier 1/2 JIT |
+
+`Bridge.hx` joins them: browser, headless and edge run scripts on the new
+VM, and every global outside `Bridge.NATIVE_ES` is an old object copied
+or wrapped per value (`Bridge.toVal`/`toHaxe`): arrays, typed arrays and
+buffers are **copied** across, plain VM objects **snapshotted**, so
+neither side sees the other's later writes.
+
+### The new engine alone (what test262 `--engine` measures)
+
+- **No global object.** Globals are `Ir.globals` slots; `this` at the top
+  of a script is `undefined`, `globalThis` is not defined (the Bridge set
+  it to the *old* global object). A real global object whose properties
+  are the slots (as V8's property cells) is the first piece of work.
+- **No BigInt** (no tag, no type), no `Iterator`, `WeakRef`,
+  `FinalizationRegistry`, `AggregateError`, `EvalError`, `URIError`,
+  `encodeURI*`/`decodeURI*`, `escape`/`unescape`, `structuredClone`,
+  `Float16Array`, `BigInt64Array`/`BigUint64Array`, `Intl`, `URL`, ...
+- **Functions**: `f.name` is undefined for every JS function (never set;
+  `Proto.name` exists), `length` is not an own, deletable property.
+- **Object model bugs** (Dec 16 inventory): ~~`Object.create` ignores its
+  properties and maps an array or function prototype to null; a
+  function's `FN_PROTO == NULL` means "default", so
+  `setPrototypeOf(fn, null)` is lost~~ (fixed Dec 16); freeze/seal/preventExtensions do
+  nothing to arrays and functions, and `isFrozen` etc. answer wrongly for
+  them; `setPrototypeOf(array)` ignores extensibility and resets
+  `ARR_FLAGS`; no wrapper objects (`new String("x")` is a primitive); the
+  native `new` path drops `newTarget`; Boolean has no prototype.
+- **Missing methods**, among others: `Object.is/fromEntries/groupBy`,
+  `Object.prototype.isPrototypeOf/propertyIsEnumerable/toLocaleString`,
+  `Array.of`, `Array.prototype.at/copyWithin/findLast*/flatMap/toReversed/toSorted/toSpliced/with`,
+  `String.fromCodePoint/raw`, `String.prototype.at/codePointAt/normalize/matchAll/localeCompare/...`,
+  most of `Math` (`cbrt`, trig inverses, hyperbolics, `log2/log10/log1p/expm1/hypot`),
+  nearly all of `Date.prototype` and `Date.parse/UTC`, the Set methods,
+  `Error.prototype.toString`/`cause`, `%TypedArray%` and its `from/of/sort/...`,
+  ArrayBuffer `resize/transfer/detached`.
+- **Modules**: compiled by the new VM, but linked by the old
+  `eval.Modules` through `Bridge.linkModuleGraph` (`Run.Ref` cells).
+
+### test262 on the engine alone
+
+`node tests/test262/run.mjs --engine`, the same 41871 tests as `--interp`:
+
+| | pass | rate |
+| --- | --- | --- |
+| old runtime (`--interp`, the bar) | 41562 | 99.3% |
+| engine, Dec 16 baseline | 16566 | 39.6% |
+| engine, after step 2's first fixes | 16765 | 40.0% |
+
+Largest failure clusters at baseline (`bin/test262/report-engine.md`):
+reads of `undefined` (8118, mostly no global object / top-level `this`),
+"Value is not a function" (1783, missing methods), a private-member
+receiver check (1771), IR ops the VM lacks (`for await`, async
+generators: 1886), a Haxe null access inside the runtime (881), BigInt
+(715 parse + 468 BigInt64Array), modules (692), RegExp property escapes
+(526).
+
+## Consumers of the old object model
+
+| consumer | size | what it uses | what replaces it |
+| --- | --- | --- | --- |
+| `helder/js/dom` (90 files) | 56k lines | `Bind`/`WebBind` (~1.9k calls), `Lib.*` (~2k), `JsObject`/`setOwn`/`Attr`/`Accessor` (~1k), `Builtins.*` (~600), `Promises` (~275), `TypedArrays`/`Buffers` (~135), `Realm` (89). 18 `JsObject` subclasses (Streams' 16, `JsDom`, `CtxStyleState`); exotic objects by old Proxies (`NamedProxy`, `Locations`) and `Indexed` hooks; `Shared.hx` patches shapes/slots | `Bind` over `Host` (one choke point: `iface`/`attr`/`op`/`self`/`wrap`); per-file port of direct `Lib` use, heaviest first: Streams, Fetches, Styles, ServiceWorkers, Workers, Frames, Animations, Nodes, IndexedDb |
+| `helder/tools/tsc/lower` | the browser chrome and every TS program | `Seed` helper ABI (~130), `JsObject` subclassing, `JsArray` fields, `Site`/`Shape`/`Layout`, `Interop`, `Script` natives, `Groups` | owner decision 1 |
+| `helder/js/wasm` | WebAssembly.hx 827 lines + WasmExec, WasmGc | `JsObject` (41), `setOwn`+`Attr` (43), `nativeFunction`, `Promises`, `BigInts`, `Buffers` | `Rt`/`Host` |
+| `helder/web/host` | Realm, WindowScript, ServiceWorkerHost, ModuleGraph | `Seed.libInit`, `Promises` loop, `Builtins` freeze, `Eval`/`Modules`/`Scripts`/`Run` hooks, `Bridge.reset` | a resettable engine realm; module loader on `Ir` cells |
+| `apps/headless`, `apps/edge` (`WinterGlobals` 22 installers), `apps/browser/engine/ContentProcess.hx` | | `Builtins.globals`, `Eval.script`, `Modules`, `Promises.runEventLoop`, `Run.trace` | `Host` and the new loop (`PromiseRt.loop`) |
+| `helder/core/jobs`, `engine/css/CssModule.hx`, `scene/view/SceneRenderer.hx` | few lines | `Interop.toJs/toHaxe/keeping/hostLoop`, `Lib.get` | `Interop` over `Val` |
+| `helder/js/eval` | | old-only: `Run`, `Slots`, `Functions`, `MappedArguments`, `Operators`, `StrRope`, `BytecodeCache`, `Inspector`; shared front end: `Parser`, `Lexer`, `Emitter`, `Resolve`, `Def`, `Op`, `Coalesce`, `Liveness`, `CodeCache`; host: `Scripts`, `ImportMap`, `Modules`, `Eval` | keep the front end, drop the `!helder_jit3` branches, delete the old-only files |
+| tests | `test262/Interp.hx`, `wpt-web/WptWeb.hx`, `eval/Corpus.hx`, `size/EvalSize.hx`, `devtools/Browser.hx`, `web/streams` tests | `Seed.libInstallAll`, `Lib`, `JsObject` | `test262/Engine.hx` (this plan's step 1); the rest follow their subjects |
+
+Engine-only, no old model: `helder/engine/ui`, `helder/pdf`,
+`helder/platform` (mentions in comments only).
+
+## Order of work
+
+Each step lands green (`bun run test`, `apps/jit2/test` against node 24,
+test262 `--engine` never down, browser probe and tests, V8-v7, the nine
+programs, `validate.mjs`), independently, on `jit3`.
+
+1. **Measure the engine that runs.** `node tests/test262/run.mjs
+   --engine` (`tests/test262/Engine.hx`): the built-ins, language/ and
+   annexB on `Val`/`Rt`/`Vm` alone, nothing of the old runtime, a
+   process a test. Gate `manifest-engine.json`. The bar is the old
+   runtime's `--interp` rate (README). Restore the CSP gate for
+   `eval`/`Function` on the new VM.
+2. **The engine's own gaps, ported from the old built-ins** (they encode
+   the spec's details): the global object; `Function` name/length;
+   `Object.create`/`defineProperties`, `setPrototypeOf(fn, null)`;
+   errors (`EvalError`, `URIError`, `AggregateError`, `cause`,
+   `Error.prototype`); URI functions; `Object`/`Array`/`String`/`Math`
+   statics and methods; wrapper objects and `newTarget`; freeze/seal for
+   arrays and functions; `Date`; `Iterator`; `WeakRef`/`FinalizationRegistry`;
+   BigInt (decision 5); `%TypedArray%`; `structuredClone`. Each moves
+   the global out of the Bridge (`NATIVE_ES`) as it lands.
+3. **Module loading on the engine**: linking on `Ir` cells, without
+   `Run.Ref`; then `Scripts`/`ImportMap` hosts call `Host`.
+4. **`Interop` over `Val`**: `core/jobs`, `css`, `scene`.
+5. **DOM bindings** (decision 2): `Bind` over `Host`, then the files,
+   heaviest first, Streams' classes as host objects; `NamedProxy`/`Location`
+   as `ProxyRt` or native exotic hooks; `Shared.hx` over `Val` shapes.
+   Typed arrays and buffers become shared views, not copies.
+6. **wasm**, **web/host**, **apps** (headless, edge, browser content
+   process).
+7. **tsc lowering** (decision 1) and `Seed`'s ABI.
+8. **Delete**: `Values`, `Objects`, `Arrays`, `Strings`, `Builtins`,
+   `Lib`, `Seed`, `Promises`, `Proxies`, `Collections`, `Json`, `Numbers`,
+   `Iterators`, `Shapes`, `Inspect`, `Interop` (old), `Globals`,
+   `WebGlobals`, `Bridge`, `eval.Run` and the old-only eval files,
+   `test262/Interp.hx`; the `#if helder_jit3` branches in the front end.
+
+## Log
+
+- Dec 16: inventory; test262 `--engine` runner (39.6%); CSP gate for
+  `eval` and `Function` on the new VM restored (it was open on jit3:
+  checked in the browser); `Object.create`'s properties,
+  `ObjectDefineProperties`, `setPrototypeOf(fn, null)` (40.0%).
+  Gate notes for this machine: no node 24 (apps/jit2/test compared with
+  node 22: `numtostr_pow2.js` differs before and after these changes);
+  tests/browser's wheel-scroll check fails before and after.
