@@ -41,7 +41,7 @@ typedef RxEntry = {
 	firstLut:Ptr,
 }
 
-// Fast RegExp runtime for jit3 backed by Helder's SIMD-accelerated Regex engine.
+// Fast RegExp runtime for the engine, backed by Helder's SIMD-accelerated Regex engine.
 @:hxmc.unsafe(gc)
 class RegExpRt {
 	public static inline var OBJ_FLAG_REGEXP = 2;

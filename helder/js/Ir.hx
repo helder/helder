@@ -1337,7 +1337,7 @@ class Ir {
 					emit(IrOp.SET_HOME_OBJ, S(sp - 2), S(sp - 1), 0);
 
 				case _:
-					throw "jit3: unsupported QuickJS op " + op + " at pc=" + pc + " in " + p.name;
+					throw "helder-js: unsupported QuickJS op " + op + " at pc=" + pc + " in " + p.name;
 			}
 			pc = next;
 		}

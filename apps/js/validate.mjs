@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Rigorous validation & benchmarking harness for helder-jit3 against Node 24:
-// 1. Correctness: all 53 apps/jit2/test/*.js (both JIT and --no-jit)
+// Rigorous validation & benchmarking harness for helder-js against Node 24:
+// 1. Correctness: all 53 apps/js/test/*.js (both JIT and --no-jit)
 // 2. Startup: empty script process launch (median of 10)
 // 3. Separate compile / first-run / warmed steady-state / process wall-clock / peak RSS (with GC enabled):
-//    - All 9 apps/jit2/bench/programs/*.js (every repetition validated!)
+//    - All 9 apps/js/bench/programs/*.js (every repetition validated!)
 //    - Hoisted matmul (256x256 Float64Array), nbody, raytrace, DeltaBlue (every repetition validated!)
 //    - Long-running allocation-heavy GC workloads (1M obj, 5M obj, 2M mixed+live, 100K large Float64Arrays)
 import {spawnSync} from 'node:child_process'
@@ -16,11 +16,11 @@ const ROOT = path.resolve(import.meta.dirname, '../..')
 const cliArgs = process.argv.slice(2)
 const binArg = cliArgs.find(a => a.startsWith('--bin='))?.slice(6)
 const archArg = cliArgs.find(a => a.startsWith('--arch='))?.slice(7)
-const JIT3 = binArg ? path.resolve(binArg) : path.join(ROOT, 'bin/helder-jit3')
+const JIT3 = binArg ? path.resolve(binArg) : path.join(ROOT, 'bin/helder-js')
 const jitCmd = (...args) => archArg ? ['arch', `-${archArg}`, JIT3, ...args] : [JIT3, ...args]
-const PROGS_DIR = path.join(ROOT, 'apps/jit2/bench/programs')
+const PROGS_DIR = path.join(ROOT, 'apps/js/bench/programs')
 const JS_BENCH_DIR = path.join(ROOT, 'apps/edge/bench')
-const TESTS_DIR = path.join(ROOT, 'apps/jit2/test')
+const TESTS_DIR = path.join(ROOT, 'apps/js/test')
 
 const MEASURE_PY = `
 import sys, time, json, subprocess, resource, platform
@@ -79,15 +79,15 @@ const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[s.lengt
 const geo = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(Math.max(x, 1e-4)), 0) / xs.length) : NaN
 const fmt = (x, d = 1) => (x == null || Number.isNaN(x)) ? '-' : x.toFixed(d)
 
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jit3-validate-'))
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helder-js-validate-'))
 
 try {
-  console.log(`=== helder-jit3 Validation Report (GC enabled) ===`)
+  console.log(`=== helder-js Validation Report (GC enabled) ===`)
   console.log(`Host: ${process.platform}/${process.arch}${archArg ? ` (exec via arch -${archArg})` : ''}, Node: ${nodeVersion()}, Binary: ${JIT3}`)
   console.log()
 
-  // ---- 1. All 53 jit2/test/*.js regression tests ----
-  console.log(`--- 1. Regression Suite (apps/jit2/test/*.js) ---`)
+  // ---- 1. All apps/js/test/*.js regression tests ----
+  console.log(`--- 1. Regression Suite (apps/js/test/*.js) ---`)
   const testFiles = fs.readdirSync(TESTS_DIR).filter(f => f.endsWith('.js')).sort()
   for (const [label, extra] of [['JIT', []], ['INTERP (--no-jit)', ['--no-jit']]]) {
     let pass = 0
@@ -121,12 +121,12 @@ try {
     jStart.push(jr.wallMs); jRss.push(jr.rssMb)
   }
   console.log(`  Node 24:     ${fmt(median(nStart), 2)} ms  (RSS ${fmt(median(nRss), 1)} MB)`)
-  console.log(`  helder-jit3: ${fmt(median(jStart), 2)} ms  (RSS ${fmt(median(jRss), 1)} MB)`)
+  console.log(`  helder-js: ${fmt(median(jStart), 2)} ms  (RSS ${fmt(median(jRss), 1)} MB)`)
   console.log(`  Startup ratio: ${fmt(median(jStart) / median(nStart), 2)}x Node  (delta: ${fmt(median(nStart) - median(jStart), 1)} ms saved per process)`)
   console.log()
 
-  // ---- 3. 9 apps/jit2/bench/programs/*.js: Separate Single-Run Wall/Compile vs Warmed Steady-State ----
-  console.log(`--- 3. Nine Program Benchmarks (apps/jit2/bench/programs/*.js, GC enabled, every rep validated) ---`)
+  // ---- 3. 9 apps/js/bench/programs/*.js: Separate Single-Run Wall/Compile vs Warmed Steady-State ----
+  console.log(`--- 3. Nine Program Benchmarks (apps/js/bench/programs/*.js, GC enabled, every rep validated) ---`)
   const DRIVER = (callExpr) => `
 function __benchDriver() {
   var first = [], times = [], outs = [];

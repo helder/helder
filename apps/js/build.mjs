@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Builds bin/helder-jit3 with hxmc for this machine.
+// Builds bin/helder-js with hxmc for this machine.
 //
-//   node apps/jit3/build.mjs [--force] [--symbols] [--define=NAME]
+//   node apps/js/build.mjs [--force] [--symbols] [--define=NAME]
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,7 +34,7 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   const arch = target
     ? (target.includes('arm64') || target.includes('aarch64') ? 'arm64' : 'x86_64')
     : (process.arch === 'arm64' ? 'arm64' : 'x86_64')
-  const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-jit3-sym' : (target ? `bin/helder-jit3-${target}` : 'bin/helder-jit3'))
+  const base = out ? path.resolve(out) : path.join(ROOT, symbols ? 'bin/helder-js-sym' : (target ? `bin/helder-js-${target}` : 'bin/helder-js'))
   const exe = os == 'windows' ? `${base}.exe` : base
   const hxmc = hxmcSource()
   const sources = [src, path.join(ROOT, 'helder/js')]
@@ -62,7 +62,7 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
   ]
   const t0 = Date.now()
   // A checkout of the hxmc submodule built (`make -C hxmc hxmc` or `hxmc/bin/port/haxe`): its compiler
-  // matches jit3's sources (@:hxmc.fast callbacks without a GC-region wrapper), else npm's.
+  // matches this engine's sources (@:hxmc.fast callbacks without a GC-region wrapper), else npm's.
   const tool = path.join(ROOT, 'hxmc/bin/hxmc/hxmc')
   const localPort = path.join(ROOT, 'hxmc/bin/port/haxe')
   const useTool = !process.env.HXMC_USE_NPM && fs.existsSync(tool)
@@ -86,9 +86,9 @@ export function build({force = false, symbols = !!process.env.HXMC_SYMBOLS, defi
       : spawnSync(process.execPath, [path.join(ROOT, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs'), ...args], {cwd: ROOT, encoding: 'utf8', env, maxBuffer: 1 << 26})
   if (res.status !== 0) {
     process.stderr.write((res.stdout || '') + (res.stderr || ''))
-    throw new Error('helder-jit3: build failed')
+    throw new Error('helder-js: build failed')
   }
-  if (!quiet) process.stderr.write(`helder-jit3: built in ${((Date.now() - t0) / 1000).toFixed(2)}s\n`)
+  if (!quiet) process.stderr.write(`helder-js: built in ${((Date.now() - t0) / 1000).toFixed(2)}s\n`)
   return exe
 }
 

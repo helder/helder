@@ -170,7 +170,7 @@ Engine-only, no old model: `helder/engine/ui`, `helder/pdf`,
 
 ## Order of work
 
-Each step lands green (`bun run test`, `apps/jit2/test` against node 24,
+Each step lands green (`bun run test`, `apps/js/test` against node 24,
 test262 `--engine` never down, browser probe and tests, V8-v7, the nine
 programs, `validate.mjs`), independently, on `jit3`.
 
@@ -211,6 +211,6 @@ programs, `validate.mjs`), independently, on `jit3`.
   `eval` and `Function` on the new VM restored (it was open on jit3:
   checked in the browser); `Object.create`'s properties,
   `ObjectDefineProperties`, `setPrototypeOf(fn, null)` (40.0%).
-  Gate notes for this machine: no node 24 (apps/jit2/test compared with
+  Gate notes for this machine: no node 24 (apps/js/test compared with
   node 22: `numtostr_pow2.js` differs before and after these changes);
   tests/browser's wheel-scroll check fails before and after.

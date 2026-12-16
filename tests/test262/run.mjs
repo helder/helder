@@ -162,10 +162,10 @@ function buildInterp() {
   return os === 'windows' ? `${exe}.exe` : exe
 }
 
-// the engine's runner (tests/test262/Engine.hx), built as apps/jit3 builds the engine
+// the engine's runner (tests/test262/Engine.hx), built as apps/js builds the engine
 function buildEngine() {
   const out = path.resolve('bin/test262/engine')
-  const b = spawnSync(process.execPath, ['-e', `import('./apps/jit3/build.mjs').then(m => console.log(m.build({main: 'Engine', src: ${JSON.stringify(path.resolve(here))}, out: ${JSON.stringify(out)}, quiet: true})))`],
+  const b = spawnSync(process.execPath, ['-e', `import('./apps/js/build.mjs').then(m => console.log(m.build({main: 'Engine', src: ${JSON.stringify(path.resolve(here))}, out: ${JSON.stringify(out)}, quiet: true})))`],
     {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
   if (b.status !== 0) process.exit(1)
   return b.stdout.trim()

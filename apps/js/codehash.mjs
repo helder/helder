@@ -3,10 +3,10 @@
 // (SsaX64, SsaA64, the stubs) leaves the code byte-identical: run it on the build before and after,
 // then compare the two folders.
 //
-//   node apps/jit3/codehash.mjs <bin> <out dir> [--qemu=<sysroot>] [extra.js ...]
-//   node apps/jit3/codehash.mjs --compare <dir a> <dir b>
+//   node apps/js/codehash.mjs <bin> <out dir> [--qemu=<sysroot>] [extra.js ...]
+//   node apps/js/codehash.mjs --compare <dir a> <dir b>
 //
-// Each program of apps/jit2/test and apps/jit2/bench/programs (and the extra ones) runs with
+// Each program of apps/js/test and apps/js/bench/programs (and the extra ones) runs with
 // HELDER_CODE_HASH=1 (JitMem.printCodeHash: the code with the stubs' function addresses replaced by
 // their index), ASLR off and every malloc an mmap (MALLOC_MMAP_THRESHOLD_=0), so that the heap
 // addresses the code embeds do not move with the binary's size. --qemu runs an ARM64 build under
@@ -43,12 +43,12 @@ if (!bin || !out) {
 fs.mkdirSync(out, {recursive: true})
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codehash-'))
 const programs = []
-for (const dir of ['apps/jit2/test', 'apps/jit2/bench/programs'])
+for (const dir of ['apps/js/test', 'apps/js/bench/programs'])
   for (const f of fs.readdirSync(path.join(ROOT, dir)).sort())
     if (f.endsWith('.js')) {
       let p = path.join(ROOT, dir, f)
       const src = fs.readFileSync(p, 'utf8')
-      // (a count to fill in: the suite's, apps/jit2/bench/suite.mjs)
+      // (a count to fill in)
       if (src.includes('__N__')) fs.writeFileSync((p = path.join(tmp, f)), src.replaceAll('__N__', '10000'))
       programs.push([f, p])
     }

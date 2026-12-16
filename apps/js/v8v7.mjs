@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Runs the upstream V8-v7 benchmark suite (from ahaoboy/js-engine-benchmark)
-// against helder-jit3 and Node 24 on this machine, reporting per-suite scores,
+// against helder-js and Node 24 on this machine, reporting per-suite scores,
 // overall score, binary size, and Score/MB.
 //
-//   node apps/jit3/v8v7.mjs [--bin=path] [--no-node] [--suite=dir] [--no-jit]
+//   node apps/js/v8v7.mjs [--bin=path] [--no-node] [--suite=dir] [--no-jit]
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -96,7 +96,7 @@ const bundle = buildBundle(suiteDir)
 
 try {
   const hArgs = noJit ? ['--no-jit', bundle] : [bundle]
-  const helder = runEngine(exe, hArgs, 'helder-jit3')
+  const helder = runEngine(exe, hArgs, 'helder-js')
   const node = skipNode ? null : runEngine(NODE, [bundle], 'node')
 
   console.log(`\nV8-v7 Benchmark (${path.basename(exe)}, ${binMB.toFixed(2)} MB${noJit ? ', --no-jit' : ''})`)
@@ -104,7 +104,7 @@ try {
   console.log('')
 
   if (node) {
-    console.log('| Suite | helder-jit3 | Node 24 | Gap | % of V8 |')
+    console.log('| Suite | helder-js | Node 24 | Gap | % of V8 |')
     console.log('|---|---:|---:|---:|---:|')
     for (const [name] of SUITES) {
       const hv = helder.scores[name]

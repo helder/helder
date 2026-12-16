@@ -22,7 +22,7 @@ import hxmc.unsafe.Ptr;
 	@:hxmc.indirect static function call1(stub:Ptr, cb:Ptr):Void;
 }
 
-// Stop-the-world Linear-Span Mark-Sweep Garbage Collector for jit3's off-heap JS heap.
+// Stop-the-world Linear-Span Mark-Sweep Garbage Collector for the engine's off-heap JS heap.
 // - Exact tracing of all JS heap objects (Obj, Arr, Fn, Str, Cell, Dict, Upvals, Iter)
 // - Conservative C-stack + flushed callee-saved register scan validated in O(1) via per-slab
 //   object-start bitmaps (zero stack maps required in JIT code!)

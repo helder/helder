@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Disassemble --print-opt-code output from helder-jit3 via llvm-objdump / objdump.
-// Usage: node apps/jit3/disasm.mjs [--bin=bin/helder-jit3] [--last] <filter> <script.js>
+// Disassemble --print-opt-code output from helder-js via llvm-objdump / objdump.
+// Usage: node apps/js/disasm.mjs [--bin=bin/helder-js] [--last] <filter> <script.js>
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 const args = process.argv.slice(2)
-let bin = 'bin/helder-jit3'
+let bin = 'bin/helder-js'
 let onlyLast = false
 const pos = []
 for (const a of args) {
@@ -16,7 +16,7 @@ for (const a of args) {
   else pos.push(a)
 }
 if (pos.length < 2) {
-  console.error('usage: node apps/jit3/disasm.mjs [--bin=path] [--last] <filter> <script.js>')
+  console.error('usage: node apps/js/disasm.mjs [--bin=path] [--last] <filter> <script.js>')
   process.exit(2)
 }
 const [filter, script] = pos
@@ -41,7 +41,7 @@ for (const l of lines) {
 }
 
 const list = onlyLast && entries.length ? [entries[entries.length - 1]] : entries
-const tmp = path.join(os.tmpdir(), `jit3_dis_${process.pid}.bin`)
+const tmp = path.join(os.tmpdir(), `helder_js_dis_${process.pid}.bin`)
 for (const e of list) {
   console.log('\n' + '='.repeat(76))
   console.log(e.hdr)
