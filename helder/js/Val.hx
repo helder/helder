@@ -2162,6 +2162,22 @@ class Heap {
 				return len + 1;
 			}
 		}
+		if (len == 0 && kind == Val.ELEM_INT && !Val.isInt(val) && Mem.getPtr(a, Val.ARR_DATA) == a.add(Val.ARR_INLINE)) {
+			// the first element of an empty array in its inline storage: the array takes that element's kind
+			// (what arrSetSlow's transition does, without the detour)
+			var inl = a.add(Val.ARR_INLINE);
+			Mem.setI32(a, Val.ARR_CAP, Val.ARR_INLINE_VAL_CAP);
+			if (Val.isDbl(val)) {
+				Mem.setI32(a, Val.ARR_KIND, Val.ELEM_DBL);
+				Mem.setI64(inl, 0, val);
+			} else {
+				Mem.setI32(a, Val.ARR_KIND, Val.ELEM_VAL);
+				Mem.setI64(inl, 0, val);
+				writeBarrierVal(a, val);
+			}
+			Mem.setI32(a, Val.ARR_LEN, 1);
+			return 1;
+		}
 		arrSetSlow(a, len, val);
 		return len + 1;
 	}
