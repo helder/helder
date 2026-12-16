@@ -2,6 +2,7 @@ package helder.js.jit;
 
 #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64" || hxmc.target == "windows-x86_64" || hxmc.target == "linux-x86_64" || hxmc.target == "macos-x86_64"))
 import hxmc.I64;
+import hxmc.unsafe.BytesPtr;
 import hxmc.unsafe.LibC;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Posix;
@@ -240,12 +241,11 @@ class JitMem {
 			alignedOff = 0;
 		}
 		var dst = curBase.add(alignedOff);
-		var u8:Ptr<UInt8> = dst.raw();
 		var target = hxmc.Platform.target();
 		if (target == 3) {
 			MacJitNative.pthread_jit_write_protect_np(0);
 			try {
-				for (i in 0...byteLen) u8[i] = bytes.get(i);
+				LibC.memcpy(dst, BytesPtr.of(bytes, 0, byteLen), (byteLen : I64));
 			} catch (e:Dynamic) {
 				MacJitNative.pthread_jit_write_protect_np(1);
 				return Ptr.nil();
@@ -259,7 +259,7 @@ class JitMem {
 			var pageBase = curBase.add(pageStart);
 			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_READWRITE, oldProtBuf) == 0) return Ptr.nil();
 			try {
-				for (i in 0...byteLen) u8[i] = bytes.get(i);
+				LibC.memcpy(dst, BytesPtr.of(bytes, 0, byteLen), (byteLen : I64));
 			} catch (e:Dynamic) {
 				WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_EXECUTE_READ, oldProtBuf);
 				return Ptr.nil();
@@ -273,7 +273,7 @@ class JitMem {
 			var pageBase = curBase.add(pageStart);
 			if (PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_WRITE) != 0) return Ptr.nil();
 			try {
-				for (i in 0...byteLen) u8[i] = bytes.get(i);
+				LibC.memcpy(dst, BytesPtr.of(bytes, 0, byteLen), (byteLen : I64));
 			} catch (e:Dynamic) {
 				PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_EXEC);
 				return Ptr.nil();
