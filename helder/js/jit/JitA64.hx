@@ -72,7 +72,7 @@ class JitLeaf {
 	}
 
 	@:hxmc.callback @:hxmc.unsafe
-	public static function hModF64(a:Float, b:Float):Float return a % b;
+	public static function hModF64(a:Float, b:Float):Float return Rt.numMod(a, b);
 }
 
 // Direct ARM64 JIT compiler using hxmc.a64.Asm + JitMem (MAP_JIT).

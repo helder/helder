@@ -1343,6 +1343,35 @@ class SsaX64 {
 				a.idiv(4, Asm.RCX);
 				putGpr(ins.id, Asm.RDX);
 
+			case SsaOp.MOD_U32:
+				// edx = eax (uint32) mod |ecx|, by an unsigned divide (|INT_MIN| is 2^31 as a uint32)
+				getGprIn(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				var deopt = deoptLabels[ins.deoptId];
+				var pos = a.newLabel();
+				a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
+				a.jcc(CC.NS, pos);
+				a.neg(4, Asm.RCX);
+				a.bind(pos);
+				a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
+				a.unary(6, 4, Asm.RCX); // div ecx
+				putGpr(ins.id, Asm.RDX);
+
+			case SsaOp.USHR_I32:
+				var d = gdst(ins.id);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					getGprIn(ins.a, d);
+					a.movRR(4, d, d);
+					var k = bi.imm & 31;
+					if (k != 0) a.shiftI(Asm.SHR, 4, d, k);
+				} else {
+					getGprIn(ins.b, Asm.RCX);
+					getGprIn(ins.a, d);
+					a.shiftCl(Asm.SHR, 4, d);
+				}
+				putGpr(ins.id, d);
+
 			case SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32:
 				emitAlu32(ins, ins.op == SsaOp.BAND_I32 ? Asm.AND : (ins.op == SsaOp.BOR_I32 ? Asm.OR : Asm.XOR));
 				putGpr(ins.id, gdst(ins.id));

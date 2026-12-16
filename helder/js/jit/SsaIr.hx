@@ -77,6 +77,8 @@ class SsaOp {
 	public static inline var BNOT_I32        = 33;
 	public static inline var MUL_I32         = 34; // wrapping 32-bit Math.imul
 	public static inline var USHR_VAL        = 35; // a = I32, b = I32 -> VAL (int32 if <2^31 else f64!)
+	public static inline var USHR_I32        = 36; // a = I32, b = I32 -> I32 holding the uint32 a >>> b (only for unsigned uses: MOD_U32)
+	public static inline var MOD_U32         = 37; // a = I32 as uint32, b = I32 -> I32 a % b (exact: 0 <= result < |b|; deopts if b == 0)
 
 	// Unboxed F64 arithmetic
 	public static inline var ADD_F64         = 40;
@@ -1271,6 +1273,17 @@ class SsaBuilder {
 							bh.a = boxIfNeeded(va); bh.b = boxIfNeeded(vb);
 							bh.imm = JitA64.H_MOD;
 							cur[ra] = bh.id;
+						} else if (!p.hasDeoptedPc1(pc) && fn.insts[va].op == SsaOp.USHR_VAL && !isF64Hint(vb)) {
+							// (x >>> k) % n: a uint32 dividend (a double from 2^31 on, so the interpreter saw doubles here)
+							// over an int32 divisor. The remainder is exact in integers: 0 <= r < |n| <= 2^31, so an
+							// int32, and +0 for a zero remainder (the dividend is not negative). n == 0 (NaN) deopts.
+							var us = fn.insts[va];
+							var ib = ensureI32(vb, pc);
+							var u = fn.addInst(b, SsaOp.USHR_I32, SsaRep.I32);
+							u.a = us.a; u.b = us.b;
+							var r = fn.addInst(b, SsaOp.MOD_U32, SsaRep.I32);
+							r.a = u.id; r.b = ib; r.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(r.id);
 						} else if (p.hasSawDbl(pc) || p.hasDeoptedPc1(pc) || isF64Hint(va) || isF64Hint(vb)) {
 							var fa = ensureF64(va, pc), fb = ensureF64(vb, pc);
 							var r = fn.addInst(b, SsaOp.MOD_F64, SsaRep.F64);

@@ -2580,7 +2580,23 @@ class Rt {
 		if (hasExc) return Val.EXC();
 		var fb = Val.isNum(b) ? Val.toNumFast(b) : toNum(b);
 		if (hasExc) return Val.EXC();
-		return Val.ofNum(fa % fb);
+		return Val.ofNum(numMod(fa, fb));
+	}
+
+	// Number::remainder (a % b). fmod's result is exact, so for integral operands below 2^53 it is the
+	// integer remainder (truncating, the sign of the dividend), which a 64-bit divide gives without
+	// fmod's bit-by-bit loop; a zero remainder takes the dividend's sign (0 * a, as fmod gives).
+	public static function numMod(a:Float, b:Float):Float {
+		var d = b < 0 ? -b : b;
+		if (a > -9007199254740992.0 && a < 9007199254740992.0 && d >= 1.0 && d < 9007199254740992.0) {
+			var x:I64 = cast a, y:I64 = cast d;
+			var fx:Float = cast x, fy:Float = cast y;
+			if (fx == a && fy == d) {
+				var r:Float = cast (x % y);
+				return r == 0 ? 0 * a : r;
+			}
+		}
+		return a % b;
 	}
 
 	public static inline function strictEq(a:I64, b:I64):Bool {
