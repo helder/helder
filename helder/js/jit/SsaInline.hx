@@ -169,7 +169,8 @@ class SsaInline {
 				if (SsaSra.run(fn)) SsaBuilder.refineTypes(fn);
 			} else break;
 		}
-		if (didAny) SsaOpt.recomputeRpo(fn);
+		// the RPO is current: each round that changed the CFG recomputed it, and a failed inline
+		// changes nothing
 	}
 
 	static function canInline(fn:SsaFunc, callerP:Proto, cp:Proto, isCtor:Bool, maxIns:Int, liveCount:Int, inLoop:Bool, callDepth:Int = 0):Bool {
