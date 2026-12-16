@@ -216,6 +216,7 @@ class JitX64 {
 	}
 
 	public static function compileOsr(p:Proto, loopPc:Int):Ptr {
+		if (p.hasPriv || p.funcKind != 0) return Ptr.nil();
 		if (p.hasCatch) return JitA64.osrCatchFn(p, loopPc);
 		if (!JitA64.isEligible(p)) return Ptr.nil();
 		var existing = p.osrEntries.get(loopPc);
@@ -1752,6 +1753,7 @@ class JitX64 {
 				loadV(argReg(0), rb);
 				loadV(argReg(1), rb + 1);
 				loadV(argReg(2), rb + 2);
+				a.movRI(4, argReg(3), c);
 				callHelper(JitA64.H_APPLY_CALL); checkExc();
 				storeV(ra, Asm.RAX);
 
@@ -3335,6 +3337,9 @@ class JitX64 {
 		checkTag(Asm.RCX, 3); a.jcc(CC.NE, slow); // T_STR
 		untagPtr(Asm.R8, Asm.RAX); // R8 = Obj*
 		untagPtr(Asm.RCX, Asm.RCX); // RCX = Str*
+		// Skip fast path if object has accessors / host / proxy flag (hdr[-2] & 1)
+		a.load(1, Asm.RDX, mem(Asm.R8, -2));
+		a.testRI(4, Asm.RDX, 1); a.jcc(CC.NE, slow);
 		a.load(4, Asm.RDX, mem(Asm.R8, Val.OBJ_SHAPE_ID));
 		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.E, dictPath);
 		movPtr(Asm.R9, eic);
@@ -3410,6 +3415,9 @@ class JitX64 {
 		checkTag(Asm.RCX, 3); a.jcc(CC.NE, slow); // T_STR
 		untagPtr(Asm.R8, Asm.RAX); // R8 = Obj*
 		untagPtr(Asm.RCX, Asm.RCX); // RCX = Str*
+		// Skip fast path if object has accessors / host / proxy flag (hdr[-2] & 1)
+		a.load(1, Asm.RDX, mem(Asm.R8, -2));
+		a.testRI(4, Asm.RDX, 1); a.jcc(CC.NE, slow);
 		a.load(4, Asm.RDX, mem(Asm.R8, Val.OBJ_SHAPE_ID));
 		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.E, dictPath);
 		movPtr(Asm.R9, eic);
@@ -4347,12 +4355,19 @@ class JitX64 {
 				return true;
 
 			case Rt.B_ARR_ISARRAY if (nargs == 1):
-				var slow = a.newLabel(), notArr = a.newLabel(), done = a.newLabel();
+				var slow = a.newLabel(), notArr = a.newLabel(), retFalse = a.newLabel(), done = a.newLabel();
 				guardBuiltin(slow);
 				loadV(Asm.RAX, argBase);
 				checkTag(Asm.RAX, 5); a.jcc(CC.NE, notArr);
+				untagPtr(Asm.R8, Asm.RAX);
+				a.aluMI(Asm.CMP, 4, mem(Asm.R8, Val.ARR_KIND), Val.ELEM_U8); a.jcc(CC.AE, retFalse);
 				movI64(Asm.RAX, Val.TRUE()); a.jmp(done);
 				a.bind(notArr);
+				checkTag(Asm.RAX, 4); a.jcc(CC.NE, retFalse);
+				untagPtr(Asm.R8, Asm.RAX);
+				a.load(1, Asm.R9, mem(Asm.R8, -2));
+				a.testRI(4, Asm.R9, 1); a.jcc(CC.NE, slow);
+				a.bind(retFalse);
 				movI64(Asm.RAX, Val.FALSE());
 				a.bind(done);
 				storeV(ra, Asm.RAX);
@@ -4580,7 +4595,7 @@ class JitX64 {
 				return true;
 
 			case Rt.B_ARR_ISARRAY if (nargs == 1):
-				var notArr = a.newLabel();
+				var notArr = a.newLabel(), retFalse = a.newLabel();
 				guardEpoch();
 				loadV(Asm.RAX, rb);
 				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN
@@ -4589,8 +4604,15 @@ class JitX64 {
 				a.aluRI(Asm.CMP, 4, Asm.R9, -(Rt.B_ARR_CTOR + 1)); a.jcc(CC.NE, slow);
 				loadV(Asm.RAX, argBase);
 				checkTag(Asm.RAX, 5); a.jcc(CC.NE, notArr);
+				untagPtr(Asm.R8, Asm.RAX);
+				a.aluMI(Asm.CMP, 4, mem(Asm.R8, Val.ARR_KIND), Val.ELEM_U8); a.jcc(CC.AE, retFalse);
 				movI64(Asm.RAX, Val.TRUE()); a.jmp(done);
 				a.bind(notArr);
+				checkTag(Asm.RAX, 4); a.jcc(CC.NE, retFalse);
+				untagPtr(Asm.R8, Asm.RAX);
+				a.load(1, Asm.R9, mem(Asm.R8, -2));
+				a.testRI(4, Asm.R9, 1); a.jcc(CC.NE, slow);
+				a.bind(retFalse);
 				movI64(Asm.RAX, Val.FALSE());
 				a.bind(done);
 				storeV(ra, Asm.RAX);

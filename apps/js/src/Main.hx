@@ -44,7 +44,7 @@ class Main {
 			else file = a;
 		}
 		if (file == null) {
-			Sys.stderr().writeString("usage: helder-jit3 [--stats] [--no-jit] script.js\n");
+			Sys.stderr().writeString("usage: helder-js [--stats] [--no-jit] script.js\n");
 			Sys.exit(2);
 		}
 

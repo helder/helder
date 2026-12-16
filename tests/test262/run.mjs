@@ -24,7 +24,12 @@ const REVISION = '4db99ac4dc8924279ae07ed3246385924e878519'
 // (helder.js.eval): one program built once (Interp.hx) runs each batch's
 // tests from their sources, each test's harness and source one eval; its
 // gate is manifest-interp.json (the tests that fail, by directory).
-const interp = process.argv.includes('--interp')
+// --engine: the same tests as --interp on the engine that runs (helder.js's
+// Val/Rt/Vm and its JIT), none of the old runtime installed, a process a
+// test (Engine.hx); its gate is manifest-engine.json.
+const engine = process.argv.includes('--engine')
+const interp = engine || process.argv.includes('--interp')
+const mode = engine ? 'engine' : 'interp'
 const COMPILED = ['Array', 'String', 'Object', 'JSON', 'Map', 'Set', 'Promise', 'Math', 'Number']
 const INTERPRETED = [...COMPILED, 'AggregateError', 'ArrayBuffer', 'ArrayIteratorPrototype', 'AsyncFromSyncIteratorPrototype', 'AsyncFunction',
   'AsyncGeneratorFunction', 'AsyncGeneratorPrototype', 'AsyncIteratorPrototype', 'BigInt', 'Boolean', 'DataView', 'Date', 'Error',
@@ -37,8 +42,8 @@ const BATCH = interp ? 400 : 120
 // (the interpreter's batches run side by side)
 const JOBS = Number(process.env.JOBS) || Math.max(1, Math.min(4, os.availableParallelism() >> 1))
 const root = path.resolve('bin/test262/checkout'), work = path.resolve('bin/test262/work')
-const here = 'tests/test262', manifestPath = interp ? `${here}/manifest-interp.json` : `${here}/manifest.json`
-const filters = process.argv.slice(2).filter(a => a !== '--interp')
+const here = 'tests/test262', manifestPath = interp ? `${here}/manifest-${mode}.json` : `${here}/manifest.json`
+const filters = process.argv.slice(2).filter(a => a !== '--interp' && a !== '--engine')
 const bless = process.env.BLESS === '1'
 
 // features and flags outside helder's scope (or a realm's): never run
@@ -69,7 +74,7 @@ fs.mkdirSync(work, {recursive: true})
 const t0 = Date.now()
 let builds = 0
 if (interp) {
-  const runner = buildInterp()
+  const runner = engine ? buildEngine() : buildInterp()
   const groups = new Map()
   for (const t of runnable) {
     const dir = path.dirname(t.id)
@@ -81,12 +86,12 @@ if (interp) {
   let done = 0
   await Promise.all(Array.from({length: JOBS}, async (_, job) => {
     for (let list; list = batches.shift();) {
-      await batchInterp(list, runner, job)
+      await (engine ? batchEngine : batchInterp)(list, runner, job)
       done += list.length
       console.log(`${done}/${runnable.length} (${list.filter(t => results.get(t.id)?.status === 'pass').length}/${list.length} of ${path.dirname(list[0].id)}..., ${Math.round((Date.now() - t0) / 1000)} s)`)
     }
   }))
-  console.log(`test262 --interp: ${runnable.length} tests in ${Math.round((Date.now() - t0) / 1000)} s`)
+  console.log(`test262 --${mode}: ${runnable.length} tests in ${Math.round((Date.now() - t0) / 1000)} s`)
   process.exit(report())
 }
 const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
@@ -155,6 +160,30 @@ function buildInterp() {
     process.exit(1)
   }
   return os === 'windows' ? `${exe}.exe` : exe
+}
+
+// the engine's runner (tests/test262/Engine.hx), built as apps/js builds the engine
+function buildEngine() {
+  const out = path.resolve('bin/test262/engine')
+  const b = spawnSync(process.execPath, ['-e', `import('./apps/js/build.mjs').then(m => console.log(m.build({main: 'Engine', src: ${JSON.stringify(path.resolve(here))}, out: ${JSON.stringify(out)}, quiet: true})))`],
+    {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+  if (b.status !== 0) process.exit(1)
+  return b.stdout.trim()
+}
+
+// a batch on the engine: each test a process of its own
+async function batchEngine(list, runner, job) {
+  const file = path.join(work, `engine-batch-${job}.json`)
+  const harness = {}
+  for (const t of list) for (const i of ['assert.js', 'sta.js', ...t.includes])
+    harness[i] ??= SHIMS[i] ?? fs.readFileSync(path.join(root, 'harness', i), 'utf8')
+  fs.writeFileSync(file, JSON.stringify({harness, tests: list.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async, flags: t.flags,
+    path: path.join(root, t.id)}))}))
+  for (let i = 0; i < list.length; i++) {
+    const r = await execute(runner, [file, String(i)], 20000)
+    const got = verdicts([list[i]], {...r, stdout: String(r.stdout ?? '').replace(/^([#PF]) \d+/gm, '$1 0')})
+    results.set(list[i].id, got.get(list[i].id) ?? {status: 'crash', why: `no verdict: ${firstLine(r.stderr) || (r.hung ? 'timed out' : 'exit ' + r.status)}`})
+  }
 }
 
 // a batch through the interpreter: a crash or a hang ends the test that started last, the rest runs again
@@ -472,13 +501,13 @@ function report() {
   const top = [...clusters].sort((a, b) => b[1].count - a[1].count).slice(0, 25)
   const table = lines.join('\n')
   const failures = top.map(([k, c]) => `- ${c.count}× ${k.slice(0, 160)} (${c.example})`).join('\n')
-  fs.writeFileSync(interp ? 'bin/test262/report-interp.md' : 'bin/test262/report.md', `# test262 at ${REVISION.slice(0, 8)}\n\n${table}\n\n## Failure clusters\n\n${failures}\n`)
+  fs.writeFileSync(interp ? `bin/test262/report-${mode}.md` : 'bin/test262/report.md', `# test262 at ${REVISION.slice(0, 8)}\n\n${table}\n\n## Failure clusters\n\n${failures}\n`)
   // (every test's verdict, to compare two runs)
-  fs.writeFileSync(interp ? 'bin/test262/results-interp.json' : 'bin/test262/results.json',
+  fs.writeFileSync(interp ? `bin/test262/results-${mode}.json` : 'bin/test262/results.json',
     JSON.stringify(Object.fromEntries([...results].filter(([, r]) => r.status !== 'skipped').map(([id, r]) => [id, r.status === 'pass' ? 'pass' : `${r.status}: ${r.why}`])), null, 1))
   console.log(table + '\n\nfailure clusters (bin/test262/report.md):\n' + top.slice(0, 10).map(([k, c]) => `  ${c.count}× ${k.slice(0, 140)} (${c.example})`).join('\n'))
   if (bless && interp) {
-    // (the tests that fail, by directory: no reasons, bin/test262/report-interp.md has the clusters)
+    // (the tests that fail, by directory: no reasons, bin/test262/report-<mode>.md has the clusters)
     const next = filters.length ? {...manifest} : {}
     for (const t of tests) {
       const r = results.get(t.id)
@@ -518,7 +547,7 @@ function report() {
 function readme(table) {
   const file = `${here}/README.md`
   const text = fs.readFileSync(file, 'utf8')
-  const tag = interp ? 'interp-counts' : 'counts'
+  const tag = interp ? `${mode}-counts` : 'counts'
   const start = text.indexOf(`<!-- ${tag} -->`), end = text.indexOf(`<!-- /${tag} -->`)
   if (start < 0 || end < 0) return
   fs.writeFileSync(file, text.slice(0, start) + `<!-- ${tag} -->\n` + table + '\n' + text.slice(end))

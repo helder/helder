@@ -43,8 +43,8 @@ class Numbers {
 	#end
 
 	// The texts of toFixed, toExponential and toPrecision once their
-	// arguments are checked: shared with engines whose values are not these
-	// (apps/jit2), so pure: a number and an int in, a string out.
+	// arguments are checked: shared with the engine (Rt), whose values are
+	// not these, so pure: a number and an int in, a string out.
 
 	// toFixed(f), f in 0...100
 	public static function fixedText(x:Float, f:Int):String {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Benchmarks bin/helder-jit3 against Node v24 on apps/jit2/bench/programs/*.js
+// Benchmarks bin/helder-js against Node v24 on apps/js/bench/programs/*.js
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,7 +12,7 @@ const noJit = args.includes('--no-jit')
 const filter = args.filter(a => !a.startsWith('--'))
 
 const exe = build()
-const progDir = path.join(ROOT, 'apps/jit2/bench/programs')
+const progDir = path.join(ROOT, 'apps/js/bench/programs')
 let progs = fs.readdirSync(progDir).filter(f => f.endsWith('.js')).sort()
 if (filter.length) progs = progs.filter(p => filter.some(f => p.includes(f)))
 
@@ -43,10 +43,10 @@ function measure(cmd, argv) {
 }
 
 const binSizeKB = (fs.statSync(exe).size / 1024).toFixed(1)
-console.log(`helder-jit3 (${binSizeKB} KB, ${noJit ? 'interp' : 'jit'}) vs node ${nodeVersion()} (median of ${reps} runs)\n`)
+console.log(`helder-js (${binSizeKB} KB, ${noJit ? 'interp' : 'jit'}) vs node ${nodeVersion()} (median of ${reps} runs)\n`)
 console.log(
   'program'.padEnd(18) +
-  'jit3 ms'.padStart(9) +
+  'js ms'.padStart(9) +
   'node ms'.padStart(9) +
   'ratio'.padStart(8) +
   'j3 MB'.padStart(8) +
@@ -83,7 +83,7 @@ for (const f of progs) {
   if (!same) {
     console.log('  GOT :', JSON.stringify(j3.out.slice(0, 140)))
     console.log('  WANT:', JSON.stringify(nd.out.slice(0, 140)))
-    const errLines = j3.err.split('\n').filter(l => l.includes('Uncaught') || l.includes('Error') || l.includes('jit3:')).slice(0, 3)
+    const errLines = j3.err.split('\n').filter(l => l.includes('Uncaught') || l.includes('Error') || l.includes('helder-js:')).slice(0, 3)
     if (errLines.length) console.log('  ERR :', errLines.join(' | '))
   }
 }

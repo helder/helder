@@ -945,6 +945,7 @@ class Heap {
 		if (!rh.isNull()) {
 			Mem.setI32(rh, 4, kind | (2 << 8)); // OLD (mark=2): lives in old slab, WB tracks young writes
 			hdr = rh;
+			if (kind != Val.GC_STR) writeBarrier(hdr.add(Val.GC_HDR));
 		} else {
 			hdr = allocBlock(total);
 			Mem.setI32(hdr, 0, total);
@@ -956,7 +957,8 @@ class Heap {
 	public static inline function allocGcZero(payloadBytes:Int, kind:Int):Ptr {
 		var aligned = (payloadBytes + 7) & ~7;
 		var p = allocGc(aligned, kind);
-		Mem.zero(p, (aligned : I64));
+		var actualPayload = Mem.getI32(p.add(-Val.GC_HDR), 0) - Val.GC_HDR;
+		Mem.zero(p, (actualPayload : I64));
 		return p;
 	}
 
