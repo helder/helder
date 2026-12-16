@@ -3136,8 +3136,10 @@ class SsaRegAlloc {
 
 	// twoAddress (x86-64): an op whose operand dies at it may take that operand's register
 	// for its result, which a two-operand ISA otherwise copies first (see coalesceSrc).
+	// paramReg (optional): the caller-saved register a PARAM arrives in (fast entry), else -1: taken
+	// when free and the parameter is not live across a call.
 	public static function run(fn:SsaFunc, calleeGprs:Array<Int>, callerGprs:Array<Int>, calleeFprs:Array<Int>, callerFprs:Array<Int>,
-			twoAddress:Bool = false) {
+			twoAddress:Bool = false, paramReg:Int->Int = null) {
 		var nv = fn.insts.length;
 		var start = SsaArr.ints(nv, 0x3FFFFFFF);
 		var end   = SsaArr.ints(nv, -1);
@@ -3421,7 +3423,11 @@ class SsaRegAlloc {
 						}
 					}
 				}
-				if (!crossesCall[v] && freeCaller.length > 0) {
+				var hint = paramReg != null && !isFpr && !crossesCall[v] && fn.insts[v].op == SsaOp.PARAM ? paramReg(fn.insts[v].imm) : -1;
+				if (hint >= 0 && freeCaller.indexOf(hint) >= 0) {
+					freeCaller.remove(hint);
+					chosen = hint;
+				} else if (!crossesCall[v] && freeCaller.length > 0) {
 					chosen = freeCaller.pop();
 				} else if (freeCallee.length > 0) {
 					chosen = freeCallee.pop();
