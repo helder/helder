@@ -113,8 +113,8 @@ neither side sees the other's later writes.
   `ARR_FLAGS`; no wrapper objects (`new String("x")` is a primitive); the
   native `new` path drops `newTarget`; ~~Boolean has no prototype~~
   (Dec 16: `Boolean.prototype` with `toString`/`valueOf`; wrapper objects
-  still to come). Built-ins' static methods and `Math`'s members are
-  enumerable (they are defined with `objSetOwn`/`fnSetProp`). No
+  still to come). ~~Built-ins' static methods and `Math`'s members are
+  enumerable~~ (Dec 16: `defBuiltin`, `defBuiltinConst`, `defToStringTag`). No
   `%GeneratorFunction%`/`%AsyncGeneratorFunction%` prototypes, no
   `%AsyncGeneratorPrototype%` (async generators' objects are generators').
 - ~~Every function was a constructor with a `prototype`~~ (fixed Dec 16:
@@ -148,6 +148,7 @@ neither side sees the other's later writes.
 | engine, with functions' name and length | 24511 | 58.5% |
 | engine, with `for_of_next`'s stack offset | 25287 | 60.4% |
 | engine, with [[Construct]], `prototype`, static private methods | 26548 | 63.4% |
+| engine, with built-ins' properties not enumerable | 26699 | 63.8% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -198,7 +199,9 @@ The design (V8's: attributes are the object's own):
 - Shaped objects carry not-enumerable and not-configurable (class
   statics, errors' `name`/`message`, functions' properties keep their
   shapes and the JIT's guards); read-only and accessor properties make the
-  object a dictionary, as today.
+  object a dictionary, as today. (Since Dec 16 a new read-only data
+  property stays in the shape: the object is flagged, so `setProp` checks
+  attributes and `setPropICSlow` caches none of its writes.)
 - An accessor's value is its getter/setter pair.
 - Extensibility (`preventExtensions`, sealed, frozen) is a word of the
   dictionary's header (spare at `[36]`); those objects are dictionaries.
@@ -369,6 +372,12 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: built-ins' properties as ECMA-262 18 has them: statics and
+  `Math`/`JSON`/`Reflect` members not enumerable; `Math`'s and `Number`'s
+  constants and the well-known symbols not writable or configurable;
+  `@@toStringTag` on `Math` and `JSON`. A new read-only data property now
+  stays in its object's shape (flagging the object, whose writes are
+  then not cached) instead of turning it into a dictionary (63.8%).
 - Dec 16: `for_of_next`'s stack offset (array-pattern rest and member
   targets crashed: 60.4%). [[Construct]]: only plain functions, classes,
   the built-in constructors, and bound functions and proxies of them;

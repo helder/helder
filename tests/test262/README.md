@@ -191,8 +191,8 @@ rate above, the old runtime's.
 | annexB/built-ins | 52 | 225 | 23.1% | 0 | 16 |
 | annexB/language | 795 | 819 | 97.1% | 0 | 26 |
 | built-ins/AggregateError | 24 | 24 | 100.0% | 0 | 1 |
-| built-ins/Array | 1612 | 3058 | 52.7% | 0 | 25 |
-| built-ins/ArrayBuffer | 49 | 182 | 26.9% | 0 | 39 |
+| built-ins/Array | 1624 | 3058 | 53.1% | 0 | 25 |
+| built-ins/ArrayBuffer | 50 | 182 | 27.5% | 0 | 39 |
 | built-ins/ArrayIteratorPrototype | 20 | 27 | 74.1% | 0 | 0 |
 | built-ins/AsyncFromSyncIteratorPrototype | 0 | 38 | 0.0% | 0 | 0 |
 | built-ins/AsyncFunction | 11 | 17 | 64.7% | 0 | 1 |
@@ -202,7 +202,7 @@ rate above, the old runtime's.
 | built-ins/BigInt | 0 | 76 | 0.0% | 0 | 1 |
 | built-ins/Boolean | 40 | 50 | 80.0% | 0 | 1 |
 | built-ins/DataView | 223 | 509 | 43.8% | 0 | 51 |
-| built-ins/Date | 395 | 599 | 65.9% | 0 | 11 |
+| built-ins/Date | 397 | 599 | 66.3% | 0 | 11 |
 | built-ins/Error | 43 | 88 | 48.9% | 0 | 5 |
 | built-ins/FinalizationRegistry | 0 | 46 | 0.0% | 0 | 1 |
 | built-ins/Function | 343 | 496 | 69.2% | 0 | 13 |
@@ -210,24 +210,24 @@ rate above, the old runtime's.
 | built-ins/GeneratorPrototype | 50 | 61 | 82.0% | 0 | 0 |
 | built-ins/Infinity | 6 | 6 | 100.0% | 0 | 0 |
 | built-ins/Iterator | 7 | 408 | 1.7% | 0 | 276 |
-| built-ins/JSON | 108 | 164 | 65.9% | 0 | 2 |
+| built-ins/JSON | 112 | 164 | 68.3% | 0 | 2 |
 | built-ins/Map | 106 | 203 | 52.2% | 0 | 1 |
 | built-ins/MapIteratorPrototype | 9 | 11 | 81.8% | 0 | 0 |
-| built-ins/Math | 240 | 327 | 73.4% | 0 | 0 |
+| built-ins/Math | 283 | 327 | 86.5% | 0 | 0 |
 | built-ins/NaN | 6 | 6 | 100.0% | 0 | 0 |
 | built-ins/NativeErrors | 82 | 88 | 93.2% | 0 | 6 |
-| built-ins/Number | 224 | 339 | 66.1% | 0 | 1 |
-| built-ins/Object | 2327 | 3409 | 68.3% | 0 | 2 |
-| built-ins/Promise | 386 | 642 | 60.1% | 0 | 90 |
+| built-ins/Number | 227 | 339 | 67.0% | 0 | 1 |
+| built-ins/Object | 2398 | 3409 | 70.3% | 0 | 2 |
+| built-ins/Promise | 392 | 642 | 61.1% | 0 | 90 |
 | built-ins/Proxy | 161 | 274 | 58.8% | 0 | 37 |
-| built-ins/Reflect | 131 | 153 | 85.6% | 0 | 0 |
+| built-ins/Reflect | 132 | 153 | 86.3% | 0 | 0 |
 | built-ins/RegExp | 966 | 1867 | 51.7% | 0 | 12 |
 | built-ins/RegExpStringIteratorPrototype | 0 | 17 | 0.0% | 0 | 0 |
 | built-ins/Set | 126 | 382 | 33.0% | 0 | 1 |
 | built-ins/SetIteratorPrototype | 9 | 11 | 81.8% | 0 | 0 |
 | built-ins/String | 788 | 1220 | 64.6% | 0 | 3 |
 | built-ins/StringIteratorPrototype | 6 | 7 | 85.7% | 0 | 0 |
-| built-ins/Symbol | 41 | 77 | 53.2% | 0 | 21 |
+| built-ins/Symbol | 43 | 77 | 55.8% | 0 | 21 |
 | built-ins/ThrowTypeError | 0 | 13 | 0.0% | 0 | 1 |
 | built-ins/TypedArray | 261 | 1438 | 18.2% | 0 | 15 |
 | built-ins/TypedArrayConstructors | 192 | 658 | 29.2% | 0 | 86 |
@@ -255,7 +255,7 @@ rate above, the old runtime's.
 | language/directive-prologue | 51 | 62 | 82.3% | 0 | 0 |
 | language/eval-code | 121 | 346 | 35.0% | 0 | 1 |
 | language/export | 0 | 3 | 0.0% | 0 | 0 |
-| language/expressions | 7902 | 10725 | 73.7% | 0 | 431 |
+| language/expressions | 7905 | 10725 | 73.7% | 0 | 431 |
 | language/function-code | 211 | 217 | 97.2% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
 | language/global-code | 35 | 42 | 83.3% | 0 | 0 |
@@ -272,7 +272,7 @@ rate above, the old runtime's.
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
 | language/statements | 6386 | 9176 | 69.6% | 0 | 223 |
-| language/types | 95 | 111 | 85.6% | 0 | 2 |
+| language/types | 98 | 111 | 88.3% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 26548 | 41871 | 63.4% | | |
+| all | 26699 | 41871 | 63.8% | | |
 <!-- /engine-counts -->

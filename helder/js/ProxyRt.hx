@@ -86,14 +86,14 @@ class ProxyRt {
 		// Global Proxy
 		var pCtor = Rt.makeNativeFn(B_PROXY_CTOR, 2);
 		Rt.markCtor(pCtor);
-		Rt.fnSetProp(Val.asPtr(pCtor), Heap.internHx("revocable"), Rt.nativeFn("revocable", B_PROXY_REVOC, 2));
+		Rt.defBuiltin(pCtor, Heap.internHx("revocable"), Rt.nativeFn("revocable", B_PROXY_REVOC, 2));
 		Ir.setGlobal("Proxy", pCtor);
 
 		// Global Reflect
 		var refl = Heap.newObj(Rt.objProto);
 		inline function defR(name:String, bid:Int, arity:Int) {
 			var k = Heap.internHx(name);
-			Rt.objSetOwn(refl, k, Rt.nativeFn(name, bid, arity));
+			Rt.defBuiltin(Val.ofObj(refl), k, Rt.nativeFn(name, bid, arity));
 			Rt.markNonEnum(Val.ofObj(refl), k);
 		}
 		defR("get", B_REF_GET, 2);
@@ -109,7 +109,7 @@ class ProxyRt {
 		defR("preventExtensions", B_REF_PREVEXT, 1);
 		defR("apply", B_REF_APPLY, 3);
 		defR("construct", B_REF_CONSTRUCT, 2);
-		Rt.objSetOwn(refl, Rt.symToStringTag, Val.ofStr(Heap.internHx("Reflect")));
+		Rt.defineOwnRaw(refl, Rt.symToStringTag, Val.ofStr(Heap.internHx("Reflect")), Val.A_HIDDEN | Val.A_READONLY);
 		Ir.setGlobal("Reflect", Val.ofObj(refl));
 
 		// Global WeakMap & WeakSet

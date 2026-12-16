@@ -518,7 +518,11 @@ class Rt {
 				return;
 			}
 		}
-		if ((attrs & (Val.A_READONLY | Val.A_ACCESSOR)) == 0 && attrs != 0 && objGetOwnRaw(o, key) == Val.HOLE() && Heap.objAddAttrs(o, key, val, attrs)) return;
+		// (a new data property keeps its object shaped; a read-only one flags it, so writes take the slow path)
+		if ((attrs & Val.A_ACCESSOR) == 0 && attrs != 0 && objGetOwnRaw(o, key) == Val.HOLE() && Heap.objAddAttrs(o, key, val, attrs)) {
+			if ((attrs & Val.A_READONLY) != 0) Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+			return;
+		}
 		if ((attrs & (Val.A_READONLY | Val.A_ACCESSOR)) != 0 && Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
 		objSetOwnRaw(o, key, val);
 		var prev = ownAttrs(o, key);
@@ -1200,6 +1204,23 @@ class Rt {
 		return Val.isStr(n) && Heap.strLen(Val.asPtr(n)) > 0 ? Heap.toHx(Val.asPtr(n)) : "Value";
 	}
 
+	// a built-in's property: not enumerable, writable and configurable (ECMA-262 18, "unless otherwise specified")
+	public static function defBuiltin(holder:I64, key:Ptr, v:I64) {
+		defineOwnRaw(objBackingPtr(holder), key, v, Val.A_HIDDEN);
+		Heap.bumpEpoch();
+	}
+
+	// a built-in's value property (Math's and Number's constants, the well-known symbols): not writable,
+	// enumerable or configurable
+	public static function defBuiltinConst(holder:I64, key:Ptr, v:I64) {
+		defineOwnRaw(objBackingPtr(holder), key, v, Val.A_HIDDEN | Val.A_READONLY | Val.A_PERMANENT);
+		Heap.bumpEpoch();
+	}
+
+	// a built-in's @@toStringTag: not writable or enumerable, configurable
+	public static function defToStringTag(holder:I64, tag:String)
+		defineOwnRaw(objBackingPtr(holder), symToStringTag, Val.ofStr(Heap.internHx(tag)), Val.A_HIDDEN | Val.A_READONLY);
+
 	// a built-in constructor's prototype: not writable (ECMA-262's "prototype" of each constructor)
 	public static function defineCtorProto(ctor:I64, proto:I64) {
 		fnSetProp(Val.asPtr(ctor), sPrototype, proto);
@@ -1557,65 +1578,69 @@ class Rt {
 
 		// Global Math
 		var math = Heap.newObj(objProto);
-		objSetOwn(math, Heap.internHx("abs"), nativeFn("abs", B_MATH_ABS, 1));
-		objSetOwn(math, Heap.internHx("floor"), nativeFn("floor", B_MATH_FLOOR, 1));
-		objSetOwn(math, Heap.internHx("ceil"), nativeFn("ceil", B_MATH_CEIL, 1));
-		objSetOwn(math, Heap.internHx("round"), nativeFn("round", B_MATH_ROUND, 1));
-		objSetOwn(math, Heap.internHx("trunc"), nativeFn("trunc", B_MATH_TRUNC, 1));
-		objSetOwn(math, Heap.internHx("sqrt"), nativeFn("sqrt", B_MATH_SQRT, 1));
-		objSetOwn(math, Heap.internHx("sin"), nativeFn("sin", B_MATH_SIN, 1));
-		objSetOwn(math, Heap.internHx("cos"), nativeFn("cos", B_MATH_COS, 1));
-		objSetOwn(math, Heap.internHx("tan"), nativeFn("tan", B_MATH_TAN, 1));
-		objSetOwn(math, Heap.internHx("atan2"), nativeFn("atan2", B_MATH_ATAN2, 2));
-		objSetOwn(math, Heap.internHx("log1p"), nativeFn("log1p", B_MATH_LOG1P, 1));
-		objSetOwn(math, Heap.internHx("expm1"), nativeFn("expm1", B_MATH_EXPM1, 1));
-		objSetOwn(math, Heap.internHx("cbrt"), nativeFn("cbrt", B_MATH_CBRT, 1));
-		objSetOwn(math, Heap.internHx("hypot"), nativeFn("hypot", B_MATH_HYPOT, 2));
+		defBuiltin(Val.ofObj(math), Heap.internHx("abs"), nativeFn("abs", B_MATH_ABS, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("floor"), nativeFn("floor", B_MATH_FLOOR, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("ceil"), nativeFn("ceil", B_MATH_CEIL, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("round"), nativeFn("round", B_MATH_ROUND, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("trunc"), nativeFn("trunc", B_MATH_TRUNC, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("sqrt"), nativeFn("sqrt", B_MATH_SQRT, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("sin"), nativeFn("sin", B_MATH_SIN, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("cos"), nativeFn("cos", B_MATH_COS, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("tan"), nativeFn("tan", B_MATH_TAN, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("atan2"), nativeFn("atan2", B_MATH_ATAN2, 2));
+		defBuiltin(Val.ofObj(math), Heap.internHx("log1p"), nativeFn("log1p", B_MATH_LOG1P, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("expm1"), nativeFn("expm1", B_MATH_EXPM1, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("cbrt"), nativeFn("cbrt", B_MATH_CBRT, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("hypot"), nativeFn("hypot", B_MATH_HYPOT, 2));
 		var mUnaries = ["asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "log2", "log10"];
-		for (mi in 0...mUnaries.length) objSetOwn(math, Heap.internHx(mUnaries[mi]), makeBoundNative(B_MATH_UNARY, 1, Val.ofInt(mi)));
-		objSetOwn(math, Heap.internHx("exp"), nativeFn("exp", B_MATH_EXP, 1));
-		objSetOwn(math, Heap.internHx("log"), nativeFn("log", B_MATH_LOG, 1));
-		objSetOwn(math, Heap.internHx("pow"), nativeFn("pow", B_MATH_POW, 2));
-		objSetOwn(math, Heap.internHx("min"), nativeFn("min", B_MATH_MIN, 2));
-		objSetOwn(math, Heap.internHx("max"), nativeFn("max", B_MATH_MAX, 2));
-		objSetOwn(math, Heap.internHx("imul"), nativeFn("imul", B_MATH_IMUL, 2));
-		objSetOwn(math, Heap.internHx("clz32"), nativeFn("clz32", B_MATH_CLZ32, 1));
-		objSetOwn(math, Heap.internHx("fround"), nativeFn("fround", B_MATH_FROUND, 1));
-		objSetOwn(math, Heap.internHx("sign"), nativeFn("sign", B_MATH_SIGN, 1));
-		objSetOwn(math, Heap.internHx("random"), nativeFn("random", B_MATH_RANDOM, 0));
-		objSetOwn(math, Heap.internHx("PI"), Val.ofDbl(Math.PI));
-		objSetOwn(math, Heap.internHx("E"), Val.ofDbl(2.718281828459045));
-		objSetOwn(math, Heap.internHx("LN2"), Val.ofDbl(0.6931471805599453));
-		objSetOwn(math, Heap.internHx("LN10"), Val.ofDbl(2.302585092994046));
-		objSetOwn(math, Heap.internHx("SQRT2"), Val.ofDbl(1.4142135623730951));
-		objSetOwn(math, Heap.internHx("SQRT1_2"), Val.ofDbl(0.7071067811865476));
+		for (mi in 0...mUnaries.length) {
+			var mf = makeBoundNative(B_MATH_UNARY, 1, Val.ofInt(mi));
+			setNativeName(mf, mUnaries[mi]);
+			defBuiltin(Val.ofObj(math), Heap.internHx(mUnaries[mi]), mf);
+		}
+		defBuiltin(Val.ofObj(math), Heap.internHx("exp"), nativeFn("exp", B_MATH_EXP, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("log"), nativeFn("log", B_MATH_LOG, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("pow"), nativeFn("pow", B_MATH_POW, 2));
+		defBuiltin(Val.ofObj(math), Heap.internHx("min"), nativeFn("min", B_MATH_MIN, 2));
+		defBuiltin(Val.ofObj(math), Heap.internHx("max"), nativeFn("max", B_MATH_MAX, 2));
+		defBuiltin(Val.ofObj(math), Heap.internHx("imul"), nativeFn("imul", B_MATH_IMUL, 2));
+		defBuiltin(Val.ofObj(math), Heap.internHx("clz32"), nativeFn("clz32", B_MATH_CLZ32, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("fround"), nativeFn("fround", B_MATH_FROUND, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("sign"), nativeFn("sign", B_MATH_SIGN, 1));
+		defBuiltin(Val.ofObj(math), Heap.internHx("random"), nativeFn("random", B_MATH_RANDOM, 0));
+		defBuiltinConst(Val.ofObj(math), Heap.internHx("PI"), Val.ofDbl(Math.PI));
+		defBuiltinConst(Val.ofObj(math), Heap.internHx("E"), Val.ofDbl(2.718281828459045));
+		defBuiltinConst(Val.ofObj(math), Heap.internHx("LN2"), Val.ofDbl(0.6931471805599453));
+		defBuiltinConst(Val.ofObj(math), Heap.internHx("LN10"), Val.ofDbl(2.302585092994046));
+		defBuiltinConst(Val.ofObj(math), Heap.internHx("SQRT2"), Val.ofDbl(1.4142135623730951));
+		defBuiltinConst(Val.ofObj(math), Heap.internHx("SQRT1_2"), Val.ofDbl(0.7071067811865476));
 		Ir.setGlobal("Math", Val.ofObj(math));
 
 		// Global Object
 		var objCtor = makeNativeFn(B_OBJ_CTOR, 1);
 		defineCtorProto(objCtor, objProto);
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("keys"), nativeFn("keys", B_OBJ_KEYS, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("values"), nativeFn("values", B_OBJ_VALUES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("entries"), nativeFn("entries", B_OBJ_ENTRIES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("assign"), nativeFn("assign", B_OBJ_ASSIGN, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("create"), nativeFn("create", B_OBJ_CREATE, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("hasOwn"), nativeFn("hasOwn", B_OBJ_HASOWN, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("is"), nativeFn("is", B_OBJ_IS, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("fromEntries"), nativeFn("fromEntries", B_OBJ_FROMENTRIES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getPrototypeOf"), nativeFn("getPrototypeOf", B_OBJ_GETPROTO, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("setPrototypeOf"), nativeFn("setPrototypeOf", B_OBJ_SETPROTO, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperty"), nativeFn("defineProperty", B_OBJ_DEFPROP, 3));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperties"), nativeFn("defineProperties", B_OBJ_DEFPROPS, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptor"), nativeFn("getOwnPropertyDescriptor", B_OBJ_GETDESC, 2));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyDescriptors"), nativeFn("getOwnPropertyDescriptors", B_OBJ_GETDESCS, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertyNames"), nativeFn("getOwnPropertyNames", B_OBJ_GETNAMES, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("freeze"), nativeFn("freeze", B_OBJ_FREEZE, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("seal"), nativeFn("seal", B_OBJ_SEAL, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("preventExtensions"), nativeFn("preventExtensions", B_OBJ_PREVENTEXT, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isFrozen"), nativeFn("isFrozen", B_OBJ_ISFROZEN, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isSealed"), nativeFn("isSealed", B_OBJ_ISSEALED, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("isExtensible"), nativeFn("isExtensible", B_OBJ_ISEXT, 1));
-		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getOwnPropertySymbols"), nativeFn("getOwnPropertySymbols", B_OBJ_GETOWNSYMS, 1));
+		defBuiltin(objCtor, Heap.internHx("keys"), nativeFn("keys", B_OBJ_KEYS, 1));
+		defBuiltin(objCtor, Heap.internHx("values"), nativeFn("values", B_OBJ_VALUES, 1));
+		defBuiltin(objCtor, Heap.internHx("entries"), nativeFn("entries", B_OBJ_ENTRIES, 1));
+		defBuiltin(objCtor, Heap.internHx("assign"), nativeFn("assign", B_OBJ_ASSIGN, 2));
+		defBuiltin(objCtor, Heap.internHx("create"), nativeFn("create", B_OBJ_CREATE, 1));
+		defBuiltin(objCtor, Heap.internHx("hasOwn"), nativeFn("hasOwn", B_OBJ_HASOWN, 2));
+		defBuiltin(objCtor, Heap.internHx("is"), nativeFn("is", B_OBJ_IS, 2));
+		defBuiltin(objCtor, Heap.internHx("fromEntries"), nativeFn("fromEntries", B_OBJ_FROMENTRIES, 1));
+		defBuiltin(objCtor, Heap.internHx("getPrototypeOf"), nativeFn("getPrototypeOf", B_OBJ_GETPROTO, 1));
+		defBuiltin(objCtor, Heap.internHx("setPrototypeOf"), nativeFn("setPrototypeOf", B_OBJ_SETPROTO, 2));
+		defBuiltin(objCtor, Heap.internHx("defineProperty"), nativeFn("defineProperty", B_OBJ_DEFPROP, 3));
+		defBuiltin(objCtor, Heap.internHx("defineProperties"), nativeFn("defineProperties", B_OBJ_DEFPROPS, 2));
+		defBuiltin(objCtor, Heap.internHx("getOwnPropertyDescriptor"), nativeFn("getOwnPropertyDescriptor", B_OBJ_GETDESC, 2));
+		defBuiltin(objCtor, Heap.internHx("getOwnPropertyDescriptors"), nativeFn("getOwnPropertyDescriptors", B_OBJ_GETDESCS, 1));
+		defBuiltin(objCtor, Heap.internHx("getOwnPropertyNames"), nativeFn("getOwnPropertyNames", B_OBJ_GETNAMES, 1));
+		defBuiltin(objCtor, Heap.internHx("freeze"), nativeFn("freeze", B_OBJ_FREEZE, 1));
+		defBuiltin(objCtor, Heap.internHx("seal"), nativeFn("seal", B_OBJ_SEAL, 1));
+		defBuiltin(objCtor, Heap.internHx("preventExtensions"), nativeFn("preventExtensions", B_OBJ_PREVENTEXT, 1));
+		defBuiltin(objCtor, Heap.internHx("isFrozen"), nativeFn("isFrozen", B_OBJ_ISFROZEN, 1));
+		defBuiltin(objCtor, Heap.internHx("isSealed"), nativeFn("isSealed", B_OBJ_ISSEALED, 1));
+		defBuiltin(objCtor, Heap.internHx("isExtensible"), nativeFn("isExtensible", B_OBJ_ISEXT, 1));
+		defBuiltin(objCtor, Heap.internHx("getOwnPropertySymbols"), nativeFn("getOwnPropertySymbols", B_OBJ_GETOWNSYMS, 1));
 		Ir.setGlobal("Object", objCtor);
 
 		// Global Function
@@ -1659,50 +1684,50 @@ class Rt {
 		objSetOwn(Val.asPtr(setProto), symToStringTag, Val.ofStr(Heap.internHx("Set")));
 		var symCtor = makeNativeFn(B_SYM_CTOR, 0);
 		defineCtorProto(symCtor, symProto);
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("for"), nativeFn("for", B_SYM_FOR, 1));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("keyFor"), nativeFn("keyFor", B_SYM_KEYFOR, 1));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("iterator"), Val.ofSym(symIterator));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("asyncIterator"), Val.ofSym(symAsyncIterator));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("toStringTag"), Val.ofSym(symToStringTag));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("toPrimitive"), Val.ofSym(symToPrimitive));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("hasInstance"), Val.ofSym(symHasInstance));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("species"), Val.ofSym(symSpecies));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("isConcatSpreadable"), Val.ofSym(symIsConcatSpreadable));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("match"), Val.ofSym(symMatch));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("replace"), Val.ofSym(symReplace));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("search"), Val.ofSym(symSearch));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("split"), Val.ofSym(symSplit));
-		fnSetProp(Val.asPtr(symCtor), Heap.internHx("unscopables"), Val.ofSym(symUnscopables));
+		defBuiltin(symCtor, Heap.internHx("for"), nativeFn("for", B_SYM_FOR, 1));
+		defBuiltin(symCtor, Heap.internHx("keyFor"), nativeFn("keyFor", B_SYM_KEYFOR, 1));
+		defBuiltinConst(symCtor, Heap.internHx("iterator"), Val.ofSym(symIterator));
+		defBuiltinConst(symCtor, Heap.internHx("asyncIterator"), Val.ofSym(symAsyncIterator));
+		defBuiltinConst(symCtor, Heap.internHx("toStringTag"), Val.ofSym(symToStringTag));
+		defBuiltinConst(symCtor, Heap.internHx("toPrimitive"), Val.ofSym(symToPrimitive));
+		defBuiltinConst(symCtor, Heap.internHx("hasInstance"), Val.ofSym(symHasInstance));
+		defBuiltinConst(symCtor, Heap.internHx("species"), Val.ofSym(symSpecies));
+		defBuiltinConst(symCtor, Heap.internHx("isConcatSpreadable"), Val.ofSym(symIsConcatSpreadable));
+		defBuiltinConst(symCtor, Heap.internHx("match"), Val.ofSym(symMatch));
+		defBuiltinConst(symCtor, Heap.internHx("replace"), Val.ofSym(symReplace));
+		defBuiltinConst(symCtor, Heap.internHx("search"), Val.ofSym(symSearch));
+		defBuiltinConst(symCtor, Heap.internHx("split"), Val.ofSym(symSplit));
+		defBuiltinConst(symCtor, Heap.internHx("unscopables"), Val.ofSym(symUnscopables));
 		Ir.setGlobal("Symbol", symCtor);
 
 		// Global Array
 		var arrCtor = makeNativeFn(B_ARR_CTOR, 1);
 		arrCtorVal = arrCtor;
 		defineCtorProto(arrCtor, arrProto);
-		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("isArray"), nativeFn("isArray", B_ARR_ISARRAY, 1));
-		fnSetProp(Val.asPtr(arrCtor), Heap.internHx("from"), nativeFn("from", B_ARR_FROM, 1));
+		defBuiltin(arrCtor, Heap.internHx("isArray"), nativeFn("isArray", B_ARR_ISARRAY, 1));
+		defBuiltin(arrCtor, Heap.internHx("from"), nativeFn("from", B_ARR_FROM, 1));
 		Ir.setGlobal("Array", arrCtor);
 
 		// Global String
 		var strCtor = makeNativeFn(B_STR_CTOR, 1);
 		defineCtorProto(strCtor, strProto);
-		fnSetProp(Val.asPtr(strCtor), Heap.internHx("fromCharCode"), nativeFn("fromCharCode", B_STR_FROMCC, 1));
+		defBuiltin(strCtor, Heap.internHx("fromCharCode"), nativeFn("fromCharCode", B_STR_FROMCC, 1));
 		Ir.setGlobal("String", strCtor);
 
 		// Global Number
 		var numCtor = makeNativeFn(B_NUM_CTOR, 1);
 		defineCtorProto(numCtor, numProto);
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isNaN"), nativeFn("isNaN", B_NUM_ISNAN, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isFinite"), nativeFn("isFinite", B_NUM_ISFINITE, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("isInteger"), nativeFn("isInteger", B_NUM_ISINT, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("parseInt"), nativeFn("parseInt", B_PARSE_INT, 2));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("parseFloat"), nativeFn("parseFloat", B_PARSE_FLOAT, 1));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("MAX_SAFE_INTEGER"), Val.ofDbl(9007199254740991.0));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("MIN_SAFE_INTEGER"), Val.ofDbl(-9007199254740991.0));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("EPSILON"), Val.ofDbl(2.220446049250313e-16));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("POSITIVE_INFINITY"), Val.ofDbl(Math.POSITIVE_INFINITY));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("NEGATIVE_INFINITY"), Val.ofDbl(Math.NEGATIVE_INFINITY));
-		fnSetProp(Val.asPtr(numCtor), Heap.internHx("NaN"), Val.CANON_NAN());
+		defBuiltin(numCtor, Heap.internHx("isNaN"), nativeFn("isNaN", B_NUM_ISNAN, 1));
+		defBuiltin(numCtor, Heap.internHx("isFinite"), nativeFn("isFinite", B_NUM_ISFINITE, 1));
+		defBuiltin(numCtor, Heap.internHx("isInteger"), nativeFn("isInteger", B_NUM_ISINT, 1));
+		defBuiltin(numCtor, Heap.internHx("parseInt"), nativeFn("parseInt", B_PARSE_INT, 2));
+		defBuiltin(numCtor, Heap.internHx("parseFloat"), nativeFn("parseFloat", B_PARSE_FLOAT, 1));
+		defBuiltinConst(numCtor, Heap.internHx("MAX_SAFE_INTEGER"), Val.ofDbl(9007199254740991.0));
+		defBuiltinConst(numCtor, Heap.internHx("MIN_SAFE_INTEGER"), Val.ofDbl(-9007199254740991.0));
+		defBuiltinConst(numCtor, Heap.internHx("EPSILON"), Val.ofDbl(2.220446049250313e-16));
+		defBuiltinConst(numCtor, Heap.internHx("POSITIVE_INFINITY"), Val.ofDbl(Math.POSITIVE_INFINITY));
+		defBuiltinConst(numCtor, Heap.internHx("NEGATIVE_INFINITY"), Val.ofDbl(Math.NEGATIVE_INFINITY));
+		defBuiltinConst(numCtor, Heap.internHx("NaN"), Val.CANON_NAN());
 		Ir.setGlobal("Number", numCtor);
 
 		// Boolean, and Boolean.prototype (a Boolean object whose value is false: wrapper objects are to come, so
@@ -1726,8 +1751,10 @@ class Rt {
 
 		// Global JSON
 		var jsonObj = Heap.newObj(objProto);
-		objSetOwn(jsonObj, Heap.internHx("stringify"), nativeFn("stringify", B_JSON_STRINGIFY, 3));
-		objSetOwn(jsonObj, Heap.internHx("parse"), nativeFn("parse", B_JSON_PARSE, 1));
+		defBuiltin(Val.ofObj(jsonObj), Heap.internHx("stringify"), nativeFn("stringify", B_JSON_STRINGIFY, 3));
+		defBuiltin(Val.ofObj(jsonObj), Heap.internHx("parse"), nativeFn("parse", B_JSON_PARSE, 1));
+		defToStringTag(Val.ofObj(jsonObj), "JSON");
+		defToStringTag(Val.ofObj(math), "Math"); // (made before the well-known symbols)
 		Ir.setGlobal("JSON", Val.ofObj(jsonObj));
 
 		// Errors (ECMA-262 20.5): Error and the native errors, each prototype with its name, an empty message and
@@ -1762,7 +1789,7 @@ class Rt {
 		Heap.markProto(dvProto);
 		var abCtor = makeNativeFn(B_AB_CTOR, 1);
 		defineCtorProto(abCtor, abProto);
-		fnSetProp(Val.asPtr(abCtor), Heap.internHx("isView"), nativeFn("isView", B_AB_ISVIEW, 1));
+		defBuiltin(abCtor, Heap.internHx("isView"), nativeFn("isView", B_AB_ISVIEW, 1));
 		Ir.setGlobal("ArrayBuffer", abCtor);
 		var dvCtor = makeNativeFn(B_DV_CTOR, 1);
 		defineCtorProto(dvCtor, dvProto);
@@ -1843,9 +1870,9 @@ class Rt {
 		}
 		var dateCtor = makeNativeFn(B_DATE_CTOR, 7);
 		defineCtorProto(dateCtor, dateProto);
-		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("now"), nativeFn("now", B_DATE_NOW, 0));
-		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("parse"), nativeFn("parse", B_DATE_PARSE, 1));
-		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("UTC"), nativeFn("UTC", B_DATE_UTC, 7));
+		defBuiltin(dateCtor, Heap.internHx("now"), nativeFn("now", B_DATE_NOW, 0));
+		defBuiltin(dateCtor, Heap.internHx("parse"), nativeFn("parse", B_DATE_PARSE, 1));
+		defBuiltin(dateCtor, Heap.internHx("UTC"), nativeFn("UTC", B_DATE_UTC, 7));
 		objSetOwn(Val.asPtr(dateProto), sConstructor, dateCtor);
 		markNonEnum(dateProto, sConstructor);
 		Ir.setGlobal("Date", dateCtor);
@@ -2877,6 +2904,8 @@ class Rt {
 		if (Val.isObj(v)) {
 			var o = Val.asPtr(v);
 			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+			// (a flagged object's writes are not cached: its shape may hold a read-only property)
+			if ((Mem.getU16(o, -2) & 1) != 0) return setProp(v, key, val);
 			if (oldSid != 0) {
 				if (Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), key) < 0 && protoHasAccessorOrRO(Mem.getI64(o, Val.OBJ_PROTO), key)) {
 					return setProp(v, key, val);
