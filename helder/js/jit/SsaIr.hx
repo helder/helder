@@ -1221,7 +1221,7 @@ class SsaBuilder {
 
 					case IrOp.ADD | IrOp.SUB | IrOp.MUL:
 						var va = readVal(rb), vb = readVal(c);
-						function isKnownStr(vid:Int):Bool {
+						inline function isKnownStr(vid:Int):Bool {
 							var vi = fn.insts[vid];
 							return (vi.op == SsaOp.CONST_VAL && Val.isStr(vi.imm64))
 								|| vi.op == SsaOp.STR_ADD_INT || vi.op == SsaOp.STR_ADD3 || vi.op == SsaOp.STR_CHARAT || vi.op == SsaOp.STR_FROM_CC
@@ -3104,7 +3104,7 @@ class SsaRegAlloc {
 					if (maxDepth[ins.id] < d) maxDepth[ins.id] = d;
 					weight[ins.id] += bw; // spilled, its definition is a store
 				}
-				function useAt(vid:Int, up:Int) {
+				inline function useAt(vid:Int, up:Int) {
 					if (vid >= 0) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
@@ -3118,7 +3118,7 @@ class SsaRegAlloc {
 				useAt(ins.c, p);
 				if (ins.args != null) for (a in ins.args) useAt(a, p);
 				// Deopt snapshot at `p` keeps its non-rematerializable values live up to `p`, with weight 0!
-				function useDeoptAt(vid:Int, up:Int) {
+				inline function useDeoptAt(vid:Int, up:Int) {
 					if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op)) {
 						if (start[vid] > up) start[vid] = up;
 						if (end[vid] < up) end[vid] = up;
@@ -3149,7 +3149,7 @@ class SsaRegAlloc {
 			var tp = pos;
 			if (b.termA >= 0) { if (end[b.termA] < tp) end[b.termA] = tp; if (maxDepth[b.termA] < d) maxDepth[b.termA] = d; if (hotDepth[b.termA] < d) hotDepth[b.termA] = d; weight[b.termA] += bw; }
 			if (b.termB >= 0) { if (end[b.termB] < tp) end[b.termB] = tp; if (maxDepth[b.termB] < d) maxDepth[b.termB] = d; if (hotDepth[b.termB] < d) hotDepth[b.termB] = d; weight[b.termB] += bw; }
-			function useDeoptEnd(vid:Int) {
+			inline function useDeoptEnd(vid:Int) {
 				if (vid >= 0 && !SsaOp.isRematConst(fn.insts[vid].op) && end[vid] < tp) end[vid] = tp;
 			}
 			var curTd = b.termDeopt;
@@ -3260,7 +3260,7 @@ class SsaRegAlloc {
 				case _:
 					return -1;
 			}
-			function ok(x:Int):Bool {
+			inline function ok(x:Int):Bool {
 				return x >= 0 && end[x] == s && fn.loc[x] >= 0 && (fn.insts[x].rep == SsaRep.F64) == isFprPool
 					&& active.indexOf(x) >= 0 && !(deoptsAfter && !undoable && inSnapshot(ins, x));
 			}
@@ -3290,16 +3290,17 @@ class SsaRegAlloc {
 			for (v in order) {
 				var s = start[v];
 				// Expire ended intervals strictly before s (never alias an operand or deopt-used value at s!)
-				var nextActive:Array<Int> = [];
-				for (av in active) {
+				var kept = 0; // in place, in order
+				for (i in 0...active.length) {
+					var av = active[i];
 					if (end[av] < s) {
 						var r = fn.loc[av];
 						if (callee.indexOf(r) >= 0) freeCallee.push(r) else freeCaller.push(r);
 					} else {
-						nextActive.push(av);
+						active[kept++] = av;
 					}
 				}
-				active = nextActive;
+				if (kept < active.length) active.resize(kept);
 
 				var chosen = -1;
 				var canUseCallerAroundOuterCall = crossesCall[v] && hotDepth[v] > maxCallDepth[v];

@@ -611,9 +611,13 @@ class SsaInline {
 					if (ub.entryDeoptId >= 0) liveDeopts.push(ub.entryDeoptId);
 				}
 				if (!otherUse) {
+					// snapshots share parents: look at each once
+					var seenD:Array<Bool> = [];
+					seenD.resize(fn.deopts.length);
 					for (did in liveDeopts) {
 						var curD = did;
-						while (curD >= 0 && curD < fn.deopts.length) {
+						while (curD >= 0 && curD < fn.deopts.length && !seenD[curD]) {
+							seenD[curD] = true;
 							var d = fn.deopts[curD];
 							if (d.fnValId == calleeVal || d.ctorThisValId == calleeVal || d.vals.indexOf(calleeVal) >= 0) {
 								otherUse = true; break;

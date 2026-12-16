@@ -789,26 +789,32 @@ class SsaOpt {
 			}
 		}
 		var loops:Array<SsaLoop> = [];
+		var inBody:Array<Int> = null; // loop number + 1 of the body a block was last put in
+		var loopNo = 0;
 		for (h in hdrBack.keys()) {
+			if (inBody == null) inBody = SsaArr.ints(fn.blocks.length, 0);
+			var mark = ++loopNo;
 			var backs = hdrBack.get(h);
 			var body:Map<Int, Bool> = new Map();
 			body.set(h, true);
+			inBody[h] = mark;
 			var work:Array<Int> = [];
 			for (u in backs) {
-				if (!body.exists(u)) { body.set(u, true); work.push(u); }
+				if (inBody[u] != mark) { body.set(u, true); inBody[u] = mark; work.push(u); }
 			}
 			var wi = 0;
 			while (wi < work.length) {
 				var cur = work[wi++];
 				for (p in fn.blocks[cur].preds) {
-					if (fn.blocks[p].rpoIdx >= 0 && !body.exists(p)) {
+					if (fn.blocks[p].rpoIdx >= 0 && inBody[p] != mark) {
 						body.set(p, true);
+						inBody[p] = mark;
 						work.push(p);
 					}
 				}
 			}
 			var bodyList:Array<Int> = [];
-			for (bid in fn.rpo) if (body.exists(bid)) bodyList.push(bid);
+			for (bid in fn.rpo) if (inBody[bid] == mark) bodyList.push(bid);
 			loops.push(new SsaLoop(h, body, bodyList, backs));
 		}
 		// Record a dedicated preheader that already exists (as insertPreheaders recognizes one), so
@@ -1587,10 +1593,13 @@ class SsaOpt {
 
 	static function runGvn(fn:SsaFunc, idom:Array<Int>, loops:Array<SsaLoop>) {
 		var nb = fn.blocks.length;
-		var domChildren:Array<Array<Int>> = [for (_ in 0...nb) []];
-		for (bid in fn.rpo) {
-			if (bid != 0 && idom[bid] >= 0) domChildren[idom[bid]].push(bid);
-		}
+		// each block's dominator-tree children, in RPO: childList[childStart[b] ... childStart[b + 1]]
+		var childStart = SsaArr.ints(nb + 1, 0);
+		for (bid in fn.rpo) if (bid != 0 && idom[bid] >= 0) childStart[idom[bid] + 1]++;
+		for (i in 0...nb) childStart[i + 1] += childStart[i];
+		var childList = SsaArr.ints(childStart[nb], 0);
+		var childFill = childStart.copy();
+		for (bid in fn.rpo) if (bid != 0 && idom[bid] >= 0) childList[childFill[idom[bid]]++] = bid;
 		// Map loop header -> loop kill summary so loop headers keep loop-invariant loads valid!
 		var loopByHdr:Map<Int, SsaLoop> = new Map();
 		for (L in loops) {
@@ -2300,8 +2309,8 @@ class SsaOpt {
 			if (b.termA >= 0) b.termA = resolve(b.termA);
 			if (b.termB >= 0) b.termB = resolve(b.termB);
 
-			for (child in domChildren[bid]) {
-				dfs(child, shapeEp, arrEp, globEp, baseSlotEp, upvalEp, elemEp);
+			for (k in childStart[bid]...childStart[bid + 1]) {
+				dfs(childList[k], shapeEp, arrEp, globEp, baseSlotEp, upvalEp, elemEp);
 			}
 
 			restoreTo(mapMark);
