@@ -276,6 +276,10 @@ class Proto {
 	// registers whose zero sign can still be observed ([] when unknown). See SsaBuilder.liveIn/zeroSignObs.
 	public var ssaLiveIn:Array<Int> = null;
 	public var ssaZeroObs:Array<Int> = null;
+	// The try handlers active at each pc (SsaBuilder.catchStacks): null where none, else
+	// [handlerPc, catchReg, ...] innermost last. ssaCatchState: 0 not computed, 1 done, -1 unsupported.
+	public var ssaCatch:Array<Array<Int>> = null;
+	public var ssaCatchState:Int = 0;
 
 	public function addInlinedInto(callerPid:Int) {
 		if (callerPid == id) return;

@@ -15,6 +15,8 @@ import hxmc.I64;
 @:hxmc.unsafe(gc)
 class SsaSra {
 	public static function run(fn:SsaFunc):Bool {
+		// (the snapshots of a try's exceptions, SsaInst.excDeopt, do not record replaced objects)
+		if (fn.p.hasCatch) return false;
 		// A replaced container turns loads of its fields into the inner allocations themselves:
 		// guards and escapes of those inners are only visible to a fresh analysis.
 		var any = false;
@@ -360,7 +362,7 @@ class SsaSra {
 			var b = fn.blocks[bid];
 			mark(b.entryDeoptId);
 			mark(b.termDeopt);
-			for (ins in b.insts) if (!ins.dead) { mark(ins.deoptId); mark(ins.callPreDeopt); mark(ins.callPostDeopt); }
+			for (ins in b.insts) if (!ins.dead) { mark(ins.deoptId); mark(ins.callPreDeopt); mark(ins.callPostDeopt); mark(SsaOp.excDeoptOf(ins)); }
 		}
 		return live;
 	}

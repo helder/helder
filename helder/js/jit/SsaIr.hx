@@ -254,6 +254,10 @@ class SsaOp {
 		return true;
 	}
 
+	// The snapshot an exception thrown by `ins` resumes at, in a try's handler: -1 when none (a pass may have
+	// turned the call it was given to into code that does not throw).
+	public static inline function excDeoptOf(ins:SsaInst):Int return ins.excDeopt >= 0 && isCall(ins.op) ? ins.excDeopt : -1;
+
 	public static function clobbersCallerRegsInst(fn:SsaFunc, ins:SsaInst):Bool {
 		var op = ins.op;
 		if (!isCall(op)) return false;
@@ -317,6 +321,8 @@ class SsaInst {
 	public var callPreDeopt:Int = -1;
 	public var callPostDeopt:Int = -1;
 	public var epochDeopt:Int = -1; // the state just after this instruction's bytecode op ran a helper that may run JS
+	// A call (SsaOp.isCall) inside a try: the state its exception resumes at, in the handler (SsaDeopt.catchReg >= 0)
+	public var excDeopt:Int = -1;
 	public var icProto:Proto = null;
 	public var inlineDepth:Int = 0;
 
@@ -368,6 +374,8 @@ class SsaDeopt {
 	public var ctorThisValId:Int = -1;
 	// Scalar-replaced virtual objects to materialize lazily on deopt (Slice 4)
 	public var virtObjs:Array<SsaVirtObj> = null;
+	// >= 0: where an exception thrown inside a try resumes; pc is the handler's, which gets the exception in this register
+	public var catchReg:Int = -1;
 
 	public function new(id:Int, pc:Int, vregs:Array<Int>, vals:Array<Int>) {
 		this.id = id;
@@ -429,6 +437,8 @@ class SsaBlock {
 	public var succs:Array<Int> = [];
 	public var phis:Array<SsaInst> = [];
 	public var insts:Array<SsaInst> = [];
+	// Inside a try: an exception thrown here must go to its handler (SsaInst.excDeopt), not out of the function
+	public var inTry:Bool = false;
 
 	// Terminator
 	public var term:Int = SsaTerm.NONE;
@@ -600,7 +610,7 @@ class SsaBuilder {
 
 	public static function canCompile(p:Proto):Bool {
 		if (!enabled || p == null || p.isScript) return false;
-		if (p.hasCatch) return logSkip(p, "hasCatch");
+		if (p.hasCatch && (p.virtualArgs || catchStacks(p) == null)) return logSkip(p, "hasCatch");
 		if (p.switches.length > 0) return logSkip(p, "switches");
 		if (p.needsNewTarget || p.isDerivedCtor || p.hasCheckCtor || p.isClassCtor) return logSkip(p, "classOrNewTarget");
 		if (p.deoptCount >= 10) return logSkip(p, "deoptBanned(" + p.deoptCount + ")");
@@ -650,6 +660,10 @@ class SsaBuilder {
 					| IrOp.RET | IrOp.RET_UNDEF | IrOp.THROW:
 				case IrOp.GET_ARGUMENTS:
 					if (!p.virtualArgs) { lastUnsupportedOp = op; return false; }
+				case IrOp.PUSH_CATCH | IrOp.POP_CATCH | IrOp.GOSUB | IrOp.FIN_RET:
+					// (code compiled on its own; catchStacks has checked how they nest, and that finally
+					// blocks are empty)
+					if (!cells) { lastUnsupportedOp = op; return false; }
 				case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT | IrOp.CLOSE_LOC | IrOp.GET_CELL | IrOp.SET_CELL | IrOp.CLOSURE:
 					if (!cells) { lastUnsupportedOp = op; return false; }
 				case _:
@@ -683,6 +697,114 @@ class SsaBuilder {
 		}
 	}
 
+	// The try handlers active at each pc: null where none, else [handlerPc, catchReg, ...] innermost last.
+	// An exception thrown at a pc goes to the innermost handler, whose own pc has the handlers around it.
+	// Null when the function has none, or when they do not nest the same way on every path (or use
+	// `finally`, GOSUB/FIN_RET). Computed once per function.
+	public static function catchStacks(p:Proto):Array<Array<Int>> {
+		if (!p.hasCatch) return null;
+		if (p.ssaCatchState != 0) return p.ssaCatchState > 0 ? p.ssaCatch : null;
+		p.ssaCatchState = -1;
+		var n = p.insLen, ins = p.ins;
+		var st:Array<Array<Int>> = [for (_ in 0...(n + 1)) null];
+		var seen = SsaArr.bools(n + 1);
+		var empty:Array<Int> = [];
+		var work:Array<Int> = [0];
+		seen[0] = true;
+		st[0] = empty;
+		function flow(to:Int, s:Array<Int>):Bool {
+			if (to < 0 || to > n) return false;
+			if (!seen[to]) {
+				seen[to] = true;
+				st[to] = s;
+				work.push(to);
+				return true;
+			}
+			var o = st[to];
+			if (o.length != s.length) return false;
+			for (k in 0...s.length) if (o[k] != s[k]) return false;
+			return true;
+		}
+		while (work.length > 0) {
+			var pc = work.pop();
+			if (pc == n) continue;
+			var s = st[pc];
+			var op = Mem.getI32(ins, pc * 8) & 0xFF;
+			var ra = (Mem.getI32(ins, pc * 8) >>> 8) & 0xFFF;
+			var c = Mem.getI32(ins, pc * 8 + 4);
+			var ok = true;
+			if (op == IrOp.PUSH_CATCH) {
+				var t = s.copy();
+				t.push(c);
+				t.push(ra);
+				ok = flow(pc + 1, t) && flow(c, s);
+			} else if (op == IrOp.POP_CATCH) {
+				if (s.length == 0) return null;
+				ok = flow(pc + 1, s.slice(0, s.length - 2));
+			} else if (op == IrOp.GOSUB) {
+				// (every try has a finally block, empty when the source has none: a GOSUB to a FIN_RET
+				// does nothing more than go on, which the SSA builder does)
+				if (!emptyFinally(p, pc)) return null;
+				ok = flow(pc + 1, s);
+			} else if (op == IrOp.FIN_RET) {
+				return null; // (reached only by a GOSUB to a finally block that is not empty)
+			} else if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
+			} else if (op == IrOp.JMP) {
+				ok = flow(c, s);
+			} else if (IrOp.isJumpOp(op)) {
+				ok = flow(pc + 1, s) && flow(c, s);
+			} else {
+				ok = flow(pc + 1, s);
+			}
+			if (!ok) return null;
+		}
+		var res:Array<Array<Int>> = [for (pc in 0...(n + 1)) (st[pc] != null && st[pc].length > 0) ? st[pc] : null];
+		p.ssaCatch = res;
+		p.ssaCatchState = 1;
+		return res;
+	}
+
+	// The calls made in block b from instruction opFirst on (one bytecode op's, inside a try) get a snapshot
+	// of the state before that op at its handler h, which gets the exception in register r
+	static function excFlush(fn:SsaFunc, b:SsaBlock, opFirst:Int, h:Int, r:Int, vr:Array<Int>, vl:Array<Int>) {
+		var did = -1;
+		for (k in opFirst...fn.insts.length) {
+			var ki = fn.insts[k];
+			if (ki.blk == b.id && SsaOp.isCall(ki.op)) {
+				if (did < 0) {
+					did = fn.addDeopt(h, vr, vl);
+					fn.deopts[did].catchReg = r;
+				}
+				ki.excDeopt = did;
+			}
+		}
+	}
+
+	// Whether the GOSUB at pc goes to a FIN_RET that returns to it at once (a finally block with no code)
+	public static function emptyFinally(p:Proto, pc:Int):Bool {
+		var w0 = Mem.getI32(p.ins, pc * 8);
+		var t = Mem.getI32(p.ins, pc * 8 + 4);
+		while (t >= 0 && t < p.insLen && (Mem.getI32(p.ins, t * 8) & 0xFF) == IrOp.NOP) t++;
+		if (t < 0 || t >= p.insLen) return false;
+		var w1 = Mem.getI32(p.ins, t * 8);
+		return (w1 & 0xFF) == IrOp.FIN_RET && ((w1 >>> 8) & 0xFFF) == ((w0 >>> 8) & 0xFFF);
+	}
+
+	// Adds to pc's set what the innermost handler around it (cs) has, but its catch register: the edge an
+	// exception thrown at pc takes. Whether that changed pc's set.
+	static function excEdge(bits:Array<Int>, w:Int, pc:Int, cs:Array<Int>):Bool {
+		var h = cs[cs.length - 2], cr = cs[cs.length - 1];
+		var changed = false;
+		for (k in 0...w) {
+			var o = bits[h * w + k];
+			if (cr >> 5 == k) o &= ~(1 << (cr & 31));
+			var i = pc * w + k;
+			var nv = bits[i] | o;
+			if (nv != bits[i]) { bits[i] = nv; changed = true; }
+		}
+		return changed;
+	}
+
 	// Registers live on entry to each pc (and pc == insLen): a bitset of regWords(p) words per pc.
 	// The bytecode does not change once made, so this is computed once per function.
 	public static function liveIn(p:Proto):Array<Int> {
@@ -692,6 +814,7 @@ class SsaBuilder {
 		var rm = SsaArr.ints((n * w), 0);
 		var wm = SsaArr.ints((n * w), 0);
 		pcRegMasks(p, w, rm, wm);
+		var cst = catchStacks(p);
 		var changed = true, iter = 0;
 		while (changed && iter < 40) {
 			changed = false;
@@ -715,6 +838,8 @@ class SsaBuilder {
 					var nv = old | (o & ~wm[i]) | rm[i];
 					if (nv != old) { live[i] = nv; changed = true; }
 				}
+				// an exception thrown here resumes at the innermost handler, which gets it in its register
+				if (cst != null && cst[pc] != null && excEdge(live, w, pc, cst[pc])) changed = true;
 				pc--;
 			}
 		}
@@ -738,6 +863,7 @@ class SsaBuilder {
 		var rm = SsaArr.ints((n * w), 0);
 		var wm = SsaArr.ints((n * w), 0);
 		pcRegMasks(p, w, rm, wm);
+		var cst = catchStacks(p);
 		var changed = true, iter = 0;
 		while (changed && iter < 40) {
 			changed = false;
@@ -779,6 +905,7 @@ class SsaBuilder {
 					var nv = old | (o & ~wm[i]) | (readsObs ? rm[i] : 0);
 					if (nv != old) { obs[i] = nv; changed = true; }
 				}
+				if (cst != null && cst[pc] != null && excEdge(obs, w, pc, cst[pc])) changed = true;
 				pc--;
 			}
 		}
@@ -886,7 +1013,9 @@ class SsaBuilder {
 				var t = Mem.getI32(ins, pc * 8 + 4);
 				if (t >= 0 && t <= n) isLeader[t] = true;
 				if (pc + 1 <= n) isLeader[pc + 1] = true;
-			} else if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
+			} else if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW
+				|| op == IrOp.PUSH_CATCH || op == IrOp.POP_CATCH) {
+				// (a block is all inside a try or all outside: SsaBlock.inTry)
 				if (pc + 1 <= n) isLeader[pc + 1] = true;
 			}
 		}
@@ -926,6 +1055,10 @@ class SsaBuilder {
 				}
 			}
 		}
+
+		var cst = catchStacks(p);
+		if (p.hasCatch && cst == null) return null;
+		if (cst != null) for (b in fn.blocks) b.inTry = b.startPc < n && cst[b.startPc] != null;
 
 		// 2. Wire CFG edges
 		var nb = fn.blocks.length;
@@ -1208,12 +1341,16 @@ class SsaBuilder {
 			}
 
 			var opFirstIns = fn.insts.length;
+			// Inside a try: the state before the current op, at its handler (what an exception thrown by
+			// one of the op's calls resumes at). Its calls get it as excDeopt once the op is done.
+			var excVr:Array<Int> = null, excVl:Array<Int> = null, excH = -1, excR = -1;
 			for (pc in b.startPc...b.endPc) {
 				var w0 = Mem.getI32(ins, pc * 8);
 				var c  = Mem.getI32(ins, pc * 8 + 4);
 				var op = w0 & 0xFF;
 				var ra = (w0 >>> 8) & 0xFFF;
 				var rb = (w0 >>> 20) & 0xFFF;
+				if (excVr != null) { excFlush(fn, b, opFirstIns, excH, excR, excVr, excVl); excVr = null; }
 				cachedDeoptPc = -1;
 				// The previous op ran a helper that may run JS (an IC miss, valueOf...): note the state after it
 				// on its last instruction, for SsaOpt.runGvn's epoch guards (calls have callPostDeopt).
@@ -1233,6 +1370,14 @@ class SsaBuilder {
 					}
 				}
 				opFirstIns = fn.insts.length;
+				if (cst != null && cst[pc] != null) {
+					var cs = cst[pc];
+					excH = cs[cs.length - 2];
+					excR = cs[cs.length - 1];
+					excVr = [];
+					excVl = [];
+					for (v in 0...nreg) if (v != excR && cur[v] >= 0 && bitAt(liveBits, lw, excH, v)) { excVr.push(v); excVl.push(cur[v]); }
+				}
 
 				switch op {
 					case IrOp.NOP | IrOp.LOOP:
@@ -1362,10 +1507,20 @@ class SsaBuilder {
 						}
 
 					case IrOp.ADD_I32 | IrOp.SUB_I32:
-						var ia = ensureI32(readVal(rb), pc), ib = ensureI32(readVal(c), pc);
-						var r = fn.addInst(b, op == IrOp.ADD_I32 ? SsaOp.ADD_I32 : SsaOp.SUB_I32, SsaRep.I32);
-						r.a = ia; r.b = ib;
-						cur[ra] = boxIfNeeded(r.id);
+						if (p.hasDeoptedPc1(pc)) {
+							// (an operand was not an int32 here: add the numbers as doubles, then ToInt32)
+							var fa = ensureF64(readVal(rb), pc), fb = ensureF64(readVal(c), pc);
+							var sum = fn.addInst(b, op == IrOp.ADD_I32 ? SsaOp.ADD_F64 : SsaOp.SUB_F64, SsaRep.F64);
+							sum.a = fa; sum.b = fb;
+							var tr = fn.addInst(b, SsaOp.F64_TO_I32_TRUNC, SsaRep.I32);
+							tr.a = sum.id; tr.deoptId = deoptAt(pc);
+							cur[ra] = boxIfNeeded(tr.id);
+						} else {
+							var ia = ensureI32(readVal(rb), pc), ib = ensureI32(readVal(c), pc);
+							var r = fn.addInst(b, op == IrOp.ADD_I32 ? SsaOp.ADD_I32 : SsaOp.SUB_I32, SsaRep.I32);
+							r.a = ia; r.b = ib;
+							cur[ra] = boxIfNeeded(r.id);
+						}
 
 					case IrOp.DIV_I32:
 						var va = readVal(rb), vb = readVal(c);
@@ -2522,9 +2677,11 @@ class SsaBuilder {
 						b.termA = u.id;
 
 					case _:
-						// Unreachable due to canCompile
+						// Unreachable due to canCompile (PUSH_CATCH, POP_CATCH, GOSUB to an empty finally:
+						// nothing to do; FIN_RET is reached only from such a GOSUB)
 				}
 			}
+			if (excVr != null) { excFlush(fn, b, opFirstIns, excH, excR, excVr, excVl); excVr = null; }
 
 			// Implicit fallthrough jump if block had no explicit terminator
 			if (b.term == SsaTerm.NONE) {
@@ -3066,6 +3223,7 @@ class SsaBuilder {
 				if (SsaOp.hasSideEffect(ins.op) && !(ins.op == SsaOp.LOAD_GLOB && ins.imm2 == 1)) {
 					mark(ins.id);
 					markDeopt(ins.deoptId);
+					markDeopt(SsaOp.excDeoptOf(ins));
 				}
 			}
 			if (b.termA >= 0) mark(b.termA);
@@ -3212,6 +3370,9 @@ class SsaRegAlloc {
 					}
 					curD = d.parentDeoptId;
 				}
+				// An exception's snapshot is read after the call returns, its values must outlive it
+				var exD = SsaOp.excDeoptOf(ins);
+				if (exD >= 0) for (dv in fn.deopts[exD].vals) useDeoptAt(dv, p + 1);
 				if (SsaOp.clobbersCallerRegsInst(fn, ins)) {
 					callPositions.push(p);
 					callDepths.push(d);
@@ -3306,7 +3467,8 @@ class SsaRegAlloc {
 				if (d.virtObjs != null) for (vo in d.virtObjs) if (vo.ntValId == x || vo.fieldVals.indexOf(x) >= 0) return true;
 				di = d.parentDeoptId;
 			}
-			return false;
+			var exD = SsaOp.excDeoptOf(ins);
+			return exD >= 0 && fn.deopts[exD].vals.indexOf(x) >= 0;
 		}
 
 		// The operand of v's instruction whose register v may take (-1: none): one whose last

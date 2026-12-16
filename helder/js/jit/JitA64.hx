@@ -192,10 +192,13 @@ class JitA64 {
 	public static inline var H_TIER_UP             = 88; // (pid) from a Tier-1 prologue every 1024 calls
 	public static inline var H_NEW_CLOSURE         = 89; // (childPid) -> Fn with an empty upvals array, for Tier 2 to fill
 	public static inline var H_OSR_T2              = 90; // (regs, fn, pid, loopPc) from a Tier-1 loop header: see hOsrT2
-	public static inline var H_TOTAL               = 91;
+	public static inline var H_DEOPT_CATCH         = 91; // (regs, fn, handlerPc, pid) an exception inside a try in Tier-2 code: see hDeoptCatch
+	public static inline var H_TOTAL               = 92;
 
 	// Tier 1 enters Tier 2 at a loop header once the loop has run this many times in one call
 	public static inline var OSR_T2_ITERS = 2000;
+	// ... and the interpreter, in a function with a try (which Tier 1 does not compile), after this many
+	public static inline var OSR_CATCH_ITERS = 1000;
 	// hOsrT2's result when it ran nothing (not a value JS code produces)
 	public static inline function OSR_NONE():I64 return Val.TAG_SPEC() | (0x4F5352 : I64);
 
@@ -312,6 +315,7 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_ITER_CLOSE * 8, Callback.addr(hIterClose));
 		Mem.setPtr(helpersTable, H_NEW_CLOSURE * 8, Callback.addr(hNewClosure));
 		Mem.setPtr(helpersTable, H_OSR_T2 * 8, Callback.addr(hOsrT2));
+		Mem.setPtr(helpersTable, H_DEOPT_CATCH * 8, Callback.addr(hDeoptCatch));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -428,7 +432,7 @@ class JitA64 {
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (ARM64)\n');
 			}
 		}
-		if (ptr.isNull() && !p.virtualArgs) {
+		if (ptr.isNull() && !p.virtualArgs && !p.hasCatch) {
 			var c = new JitA64(p, -1);
 			ptr = c.build();
 			if (!ptr.isNull()) {
@@ -858,8 +862,12 @@ class JitA64 {
 	// regs (Tier 1 stored them there). Returns the call's result, or OSR_NONE when Tier 2 cannot run it.
 	@:hxmc.callback @:hxmc.fast static function hOsrT2(regs:Ptr, fn:Ptr, pid:Int, loopPc:Int):I64 {
 		if (pid < 0 || pid >= Ir.protos.length) return OSR_NONE();
-		var e = ssaOsrBody(Ir.protos[pid], loopPc);
+		var p = Ir.protos[pid];
+		var e = ssaOsrBody(p, loopPc);
 		if (e.isNull()) return OSR_NONE();
+		// A call that runs this long is worth a Tier-2 entry too: the next call's Tier-1 prologue asks
+		// for it (hTierUp), rather than after 1024 calls (calls from Tier-2 code are not counted elsewhere)
+		if (!p.isTier2) Mem.setI32(p.meta, Val.FM_JIT_CALLS, Mem.getI32(p.meta, Val.FM_JIT_CALLS) | 1023);
 		return Vm.enterJit(e, regs, fn, Ir.globals, helpersTable);
 	}
 
@@ -889,6 +897,55 @@ class JitA64 {
 			if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-osr] ${p.name}#${p.id} pc=${loopPc}\n');
 		}
 		return e;
+	}
+
+	// The interpreter's loop of a function with a try (which Tier 1 does not compile): its Tier-2 body
+	// (the interpreter enters it with no handler active). Not from code an exception resumed in
+	// (hDeoptCatch) more than a few deep: each such entry nests its native frames inside the last.
+	public static function osrCatchFn(p:Proto, loopPc:Int):Ptr {
+		// (the interpreter counts its jumps back in FM_HOT, and asks from Vm.JIT_OSR_THRESH on: wait
+		// for feedback on more of the function, as Tier 1 does with OSR_T2_ITERS)
+		if (Mem.getI32(p.meta, Val.FM_HOT) < OSR_CATCH_ITERS) return Ptr.nil();
+		if (excResumeDepth >= 4 || catchesAt(p, loopPc) != null) return Ptr.nil();
+		return ssaOsrBody(p, loopPc);
+	}
+
+	static var excResumeDepth:Int = 0;
+
+	// The try handlers around pc, for Vm.interpLoop to resume at pc with: null when none
+	static function catchesAt(p:Proto, pc:Int):Array<Int> {
+		var cst = SsaBuilder.catchStacks(p);
+		return cst != null && pc >= 0 && pc < cst.length ? cst[pc] : null;
+	}
+
+	static function interpAt(p:Proto, fn:Ptr, regs:Ptr, rawArgs:Ptr, rawArgc:Int, pc:Int, reenterPc:Int = -1):I64 {
+		var cs = catchesAt(p, pc);
+		if (cs == null) return Vm.interpLoop(p, fn, regs, rawArgs, rawArgc, pc, null, null, null, 0, reenterPc);
+		var cpcs = [for (k in 0...(cs.length >> 1)) cs[k * 2]];
+		var cregs = [for (k in 0...(cs.length >> 1)) cs[k * 2 + 1]];
+		return Vm.interpLoop(p, fn, regs, rawArgs, rawArgc, pc, null, cpcs, cregs, cpcs.length, reenterPc);
+	}
+
+	// An exception thrown inside a try in Tier-2 code: regs holds the state at the try's handler, which
+	// gets the exception in its catch register (as Vm.interpLoop's THROW does), and the interpreter
+	// runs the function on from there. Not a deopt: the code stays. From an OSR body (pidOsr: the
+	// function's id, then from bit 20 the body's loop-header pc + 1), the interpreter stops when it
+	// jumps back to that loop header, and the body goes on there (Vm.REENTER) rather than nest.
+	@:hxmc.callback @:hxmc.fast static function hDeoptCatch(regs:Ptr, fn:Ptr, handlerPc:Int, pidOsr:Int):I64 {
+		var p = Ir.protos[pidOsr & 0xFFFFF];
+		var osrPc = (pidOsr >>> 20) - 1;
+		var creg = -1;
+		for (pc in 0...p.insLen) {
+			var w0 = Mem.getI32(p.ins, pc * 8);
+			if ((w0 & 0xFF) == IrOp.PUSH_CATCH && Mem.getI32(p.ins, pc * 8 + 4) == handlerPc) { creg = (w0 >>> 8) & 0xFFF; break; }
+		}
+		if (SsaBuilder.trace || SsaBuilder.traceDeopt) Sys.stderr().writeString('[ssa-catch] ${p.name}#${p.id} handler=${handlerPc} reg=${creg}\n');
+		if (creg >= 0) Mem.setI64(regs, creg * 8, Rt.excVal);
+		Rt.hasExc = false;
+		excResumeDepth++;
+		var res = interpAt(p, fn, regs, Ptr.nil(), 0, handlerPc, osrPc);
+		excResumeDepth--;
+		return res;
 	}
 	@:hxmc.callback @:hxmc.fast static function hStackOvf():I64 return Rt.throwError("RangeError", "Maximum call stack size exceeded");
 	@:hxmc.callback @:hxmc.fast static function hCheckCtor():I64 {
@@ -935,8 +992,11 @@ class JitA64 {
 				for (vr in p.vaArgVregs) Mem.setI64(regs, vr * 8, av);
 			}
 		}
-		var res = Vm.interpLoop(p, fn, regs, rawArgs, rawArgc, startPc);
-		if (p.deoptCount <= 9) {
+		var res = interpAt(p, fn, regs, rawArgs, rawArgc, startPc);
+		if (p.hasCatch && Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1) {
+			// (a function with a try that has no Tier-2 entry of its own: what deopted is an OSR body,
+			// the interpreter has run the rest of that call, and the next call starts interpreted)
+		} else if (p.deoptCount <= 9) {
 			// Recompile Tier-2 SSA with the newly recorded sawDbl & IC feedback from interpLoop!
 			var np = Ptr.nil();
 			#if !helder_jit_arm64
@@ -953,7 +1013,7 @@ class JitA64 {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
 				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 				p.isTier2 = false;
-			} else if (p.virtualArgs) {
+			} else if (p.virtualArgs || p.hasCatch) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, Ptr.nil());
 				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
@@ -963,7 +1023,7 @@ class JitA64 {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
 			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			p.isTier2 = false;
-		} else if (p.virtualArgs) {
+		} else if (p.virtualArgs || p.hasCatch) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, Ptr.nil());
 			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
@@ -1024,7 +1084,7 @@ class JitA64 {
 			finalRes = Val.EXC();
 		} else {
 			if (prevRetVreg >= 0) Mem.setI64(regs, prevRetVreg * 8, prevRes);
-			finalRes = Vm.interpLoop(rootP, rootFn, regs, Ptr.nil(), 0, chain.rootPc);
+			finalRes = interpAt(rootP, rootFn, regs, Ptr.nil(), 0, chain.rootPc);
 		}
 		if (rootP.deoptCount <= 9) {
 			var np = Ptr.nil();
@@ -1057,7 +1117,7 @@ class JitA64 {
 		var existing = Mem.getPtr(p.meta, Val.FM_ENTRY);
 		if (!existing.isNull()) return existing;
 		if (Mem.getI32(p.meta, Val.FM_JIT_STATE) != 0) return Ptr.nil();
-		if (p.virtualArgs && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
+		if ((p.virtualArgs || p.hasCatch) && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 			p.icChecksum = computeIcChecksum(p);
 			var t0 = haxe.Timer.stamp();
@@ -1068,7 +1128,7 @@ class JitA64 {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, ptr);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 				compileCount++;
-				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (ARM64, virtualArgs)\n');
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (ARM64, virtualArgs or try)\n');
 				return ptr;
 			}
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
@@ -1098,6 +1158,7 @@ class JitA64 {
 	}
 
 	public static function compileOsr(p:Proto, loopPc:Int):Ptr {
+		if (p.hasCatch) return osrCatchFn(p, loopPc);
 		var ex = p.osrEntries.get(loopPc);
 		if (ex != null) return ex;
 		if (!isEligible(p)) {

@@ -132,7 +132,7 @@ class JitX64 {
 		var existing = Mem.getPtr(p.meta, Val.FM_ENTRY);
 		if (!existing.isNull()) return existing;
 		if (Mem.getI32(p.meta, Val.FM_JIT_STATE) != 0) return Ptr.nil();
-		if (p.virtualArgs && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
+		if ((p.virtualArgs || p.hasCatch) && SsaBuilder.enabled && SsaBuilder.canCompile(p)) {
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 2);
 			p.icChecksum = JitA64.computeIcChecksum(p);
 			var t0 = haxe.Timer.stamp();
@@ -143,7 +143,7 @@ class JitX64 {
 				p.isTier2 = true;
 				Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
-				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs)\n');
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs or try)\n');
 				return entry;
 			}
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
@@ -172,6 +172,7 @@ class JitX64 {
 	}
 
 	public static function compileOsr(p:Proto, loopPc:Int):Ptr {
+		if (p.hasCatch) return JitA64.osrCatchFn(p, loopPc);
 		if (!JitA64.isEligible(p)) return Ptr.nil();
 		var existing = p.osrEntries.get(loopPc);
 		if (existing != null && !existing.isNull()) return existing;
@@ -215,7 +216,7 @@ class JitX64 {
 	}
 
 	public static function maybeRecompileOne(p:Proto, force:Bool = false) {
-		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || (!p.virtualArgs && !JitA64.isEligible(p))) return;
+		if (p.recompileCount >= 6 || Mem.getI32(p.meta, Val.FM_JIT_STATE) != 1 || (!p.virtualArgs && !p.hasCatch && !JitA64.isEligible(p))) return;
 		var cs = JitA64.computeIcChecksum(p);
 		var trySsa = SsaBuilder.enabled && p.deoptCount < 10 && SsaBuilder.canCompile(p);
 		if (!force && cs == p.icChecksum && (p.isTier2 || !trySsa)) return;
@@ -230,7 +231,7 @@ class JitX64 {
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64)\n');
 			}
 		}
-		if (entry.isNull() && !p.virtualArgs) {
+		if (entry.isNull() && !p.virtualArgs && !p.hasCatch) {
 			var j = new JitX64(p, -1);
 			entry = j.compile();
 			if (!entry.isNull()) {

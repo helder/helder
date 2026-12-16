@@ -553,7 +553,7 @@ class SsaOpt {
 			var b = fn.blocks[bid];
 			for (ins in b.insts) {
 				if (ins.dead || isCand[ins.id]) continue;
-				mark(ins.deoptId); mark(ins.callPreDeopt); mark(ins.callPostDeopt);
+				mark(ins.deoptId); mark(ins.callPreDeopt); mark(ins.callPostDeopt); mark(SsaOp.excDeoptOf(ins));
 			}
 			mark(b.termDeopt);
 		}
@@ -875,6 +875,7 @@ class SsaOpt {
 			// Create new preheader block `ph`
 			var phId = fn.blocks.length;
 			var ph = new SsaBlock(phId, hb.startPc, hb.startPc);
+			ph.inTry = hb.inTry;
 			ph.term = SsaTerm.JUMP;
 			ph.termT0 = h;
 			ph.succs = [h];

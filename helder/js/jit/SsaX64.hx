@@ -42,6 +42,15 @@ class SsaX64 {
 	var epiLabel:Int;
 	var excLabel:Int;
 	var cold:Array<Void -> Void>;
+	// Where an exception thrown by the code being emitted goes: excLabel (out of the function), or inside a
+	// try the instruction's way to its handler (SsaInst.excDeopt). coldExc/coldInTry: the same for each cold
+	// stub, as it was when the stub was asked for. excUnsafe: an exception inside a try had no way there.
+	var curExcL:Int;
+	var curInTry:Bool = false;
+	var coldExc:Array<Int> = [];
+	var coldInTry:Array<Bool> = [];
+	var excUnsafe:Bool = false;
+	var trackExc:Bool = false; // (a function with a try)
 
 	public static inline function isWindows():Bool return hxmc.Platform.os() == 2;
 
@@ -417,7 +426,19 @@ class SsaX64 {
 
 	function checkExc() {
 		aluRipConst(Asm.CMP, Asm.RAX, Val.EXC());
-		a.jcc(CC.E, excLabel);
+		a.jcc(CC.E, excTarget());
+	}
+
+	function excTarget():Int {
+		if (curExcL == excLabel && curInTry) excUnsafe = true;
+		return curExcL;
+	}
+
+	inline function noteColdExc() {
+		if (trackExc) while (coldExc.length < cold.length) {
+			coldExc.push(curExcL);
+			coldInTry.push(curInTry);
+		}
 	}
 
 	function emitPhiCopies(fromBlk:Int, toBlk:Int) {
@@ -497,6 +518,10 @@ class SsaX64 {
 		deoptLabels = [for (_ in 0...fn.deopts.length) a.newLabel()];
 		epiLabel = a.newLabel();
 		excLabel = a.newLabel();
+		curExcL = excLabel;
+		trackExc = p.hasCatch;
+		var excTramps:Array<SsaInst> = [];
+		var excTrampL:Array<Int> = [];
 
 		// ---- Prologue ----
 		// Save RBP plus ONLY actually-used callee GPRs (R12/R13/R14/R15/RBX)!
@@ -555,6 +580,7 @@ class SsaX64 {
 			});
 		}
 
+		noteColdExc();
 		var blkOffs:Array<Int> = SsaBuilder.printCode ? SsaArr.ints(fn.blocks.length, -1) : null;
 		// ---- Emit RPO blocks ----
 		var prevBid = -1;
@@ -565,6 +591,7 @@ class SsaX64 {
 			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
 			a.bind(blkLabels[bid]);
 			if (blkOffs != null) blkOffs[bid] = a.b.len;
+			curInTry = b.inTry;
 			wbObj0 = -1; wbObj1 = -1;
 			if (!prevFallthrough || b.preds.length != 1 || b.preds[0] != prevBid) lastSelectCondId = -1;
 			var lastLive:SsaInst = null;
@@ -602,7 +629,15 @@ class SsaX64 {
 						if ((cs & 0x80) != 0) a.movsdMR(JitX64.mem(Asm.RBP, off), r) else a.store(8, JitX64.mem(Asm.RBP, off), r);
 					}
 				}
+				var exD = SsaOp.excDeoptOf(ins);
+				if (exD >= 0 && !ins.dead && fn.deopts[exD].used) {
+					curExcL = a.newLabel();
+					excTramps.push(ins);
+					excTrampL.push(curExcL);
+				}
 				emitInst(ins);
+				noteColdExc();
+				curExcL = excLabel;
 				if (ins.callSaves != null) {
 					for (cs in ins.callSaves) {
 						var off = spillOff(-((cs >>> 8) + 1));
@@ -620,6 +655,7 @@ class SsaX64 {
 			}
 			var isDirectFall = b.term == SsaTerm.JUMP && b.termT0 == nextBid && (nextBid < 0 || fn.blocks[nextBid].phis.length == 0);
 			emitTerm(b, nextBid, ri, fusedGsId, shapeInScratch);
+			noteColdExc();
 			prevBid = bid;
 			prevFallthrough = isDirectFall;
 		}
@@ -642,7 +678,35 @@ class SsaX64 {
 
 		// ---- Cold stubs ----
 		var ci = 0;
-		while (ci < cold.length) { cold[ci](); ci++; }
+		while (ci < cold.length) {
+			if (trackExc) {
+				noteColdExc(); // (stubs the one before asked for)
+				curExcL = coldExc[ci];
+				curInTry = coldInTry[ci];
+			}
+			cold[ci]();
+			ci++;
+		}
+		curExcL = excLabel;
+		curInTry = false;
+		if (excUnsafe) {
+			if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-fail] ${p.name}#${p.id}: an exception inside a try has no way to its handler\n');
+			return Ptr.nil();
+		}
+		// An exception inside a try: the values the call kept in caller-saved registers are back where its
+		// snapshot reads them, then on to the handler (H_DEOPT_CATCH)
+		for (ti in 0...excTramps.length) {
+			var ins = excTramps[ti];
+			a.bind(excTrampL[ti]);
+			if (ins.callSaves != null) {
+				for (cs in ins.callSaves) {
+					var off = spillOff(-((cs >>> 8) + 1));
+					var r = cs & 0x7F;
+					if ((cs & 0x80) != 0) a.movsdRM(r, JitX64.mem(Asm.RBP, off)) else a.load(8, r, JitX64.mem(Asm.RBP, off));
+				}
+			}
+			a.jmp(deoptLabels[ins.excDeopt]);
+		}
 
 		// ---- Shared cold deopt stubs (normal H_DEOPT + inlined chain H_DEOPT_INLINE) ----
 		function storeDeoptVal(vid:Int, baseReg:Int, byteOff:Int) {
@@ -787,9 +851,14 @@ class SsaX64 {
 				a.movRR(8, argReg(0), R_REGS);
 				a.load(8, argReg(1), JitX64.mem(Asm.RBP, slotFn()));
 				a.movRI(4, argReg(2), d.pc);
-				a.movRI(4, argReg(3), p.id);
-				callHelper(JitA64.H_DEOPT);
+				a.movRI(4, argReg(3), d.catchReg >= 0 ? p.id | ((fn.osrPc + 1) << 20) : p.id);
+				callHelper(d.catchReg >= 0 ? JitA64.H_DEOPT_CATCH : JitA64.H_DEOPT);
 				a.load(8, R_REGS, JitX64.mem(Asm.RBP, slotRbx()));
+				if (d.catchReg >= 0 && fn.osrPc >= 0) {
+					// (back at this body's loop header: every live register is in regs again)
+					aluRipConst(Asm.CMP, Asm.RAX, helder.js.Vm.REENTER());
+					a.jcc(CC.E, blkLabels[0]);
+				}
 				a.jmp(epiLabel);
 			} else {
 				var inl:Array<SsaDeopt> = [];
@@ -2664,7 +2733,7 @@ class SsaX64 {
 					}
 					callHelper(JitA64.H_REL_CMP);
 					a.testRR(4, Asm.RAX, Asm.RAX);
-					a.jcc(CC.S, excLabel);
+					a.jcc(CC.S, excTarget());
 					a.jmp(done);
 				});
 
@@ -2748,7 +2817,7 @@ class SsaX64 {
 					}
 					callHelper(JitA64.H_LOOSE_EQ);
 					a.testRR(4, Asm.RAX, Asm.RAX);
-					a.jcc(CC.S, excLabel);
+					a.jcc(CC.S, excTarget());
 					if (ins.imm == 0) {
 						a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
 						a.testRR(4, Asm.RAX, Asm.RAX);
