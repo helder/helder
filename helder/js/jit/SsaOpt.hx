@@ -1457,7 +1457,7 @@ class SsaOpt {
 						switch op {
 							case SsaOp.CONST_I32 | SsaOp.CONST_F64 | SsaOp.CONST_VAL
 								| SsaOp.ADD_I32 | SsaOp.SUB_I32 | SsaOp.MUL_I32
-								| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32
+								| SsaOp.BAND_I32 | SsaOp.BOR_I32 | SsaOp.BXOR_I32 | SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.BNOT_I32 | SsaOp.USHR_I32
 								| SsaOp.ADD_F64 | SsaOp.SUB_F64 | SsaOp.MUL_F64 | SsaOp.DIV_F64 | SsaOp.NEG_F64 | SsaOp.SQRT_F64 | SsaOp.ABS_F64 | SsaOp.FLOOR_F64
 								| SsaOp.I32_TO_F64 | SsaOp.BOX_I32 | SsaOp.BOX_F64 | SsaOp.BOX_BOOL
 								| SsaOp.CMP_I32 | SsaOp.CMP_F64 | SsaOp.IS_NULLISH | SsaOp.IS_UNDEF | SsaOp.IS_NULL | SsaOp.LNOT_BOOL:
@@ -1468,7 +1468,7 @@ class SsaOpt {
 								needsGuardDeopt = true;
 
 							case SsaOp.ADD_I32_OVF | SsaOp.SUB_I32_OVF
-								| SsaOp.MUL_I32_OVF | SsaOp.NEG_I32_OVF | SsaOp.DIV_I32 | SsaOp.MOD_I32_POS:
+								| SsaOp.MUL_I32_OVF | SsaOp.NEG_I32_OVF | SsaOp.DIV_I32 | SsaOp.MOD_I32_POS | SsaOp.MOD_U32:
 								eligible = canHoistGuard;
 								needsGuardDeopt = true;
 
@@ -2091,7 +2091,7 @@ class SsaOpt {
 						var x = ins.a <= ins.b ? ins.a : ins.b;
 						var y = ins.a <= ins.b ? ins.b : ins.a;
 						hasKey = setKey(kb, GK_B, op, x, y, 0, 0);
-					case SsaOp.SUB_I32_OVF | SsaOp.SUB_I32 | SsaOp.DIV_I32 | SsaOp.MOD_I32_POS
+					case SsaOp.SUB_I32_OVF | SsaOp.SUB_I32 | SsaOp.DIV_I32 | SsaOp.MOD_I32_POS | SsaOp.MOD_U32 | SsaOp.USHR_I32
 						| SsaOp.SHL_I32 | SsaOp.SAR_I32 | SsaOp.SUB_F64 | SsaOp.DIV_F64:
 						hasKey = setKey(kb, GK_B, op, ins.a, ins.b, 0, 0);
 					case SsaOp.CMP_I32 | SsaOp.CMP_F64:
@@ -2752,7 +2752,7 @@ class SsaOpt {
 				var lenId = ins.b;
 				var idxIns = fn.insts[idxId];
 				// Pattern 1: idx = MOD_I32_POS(x, len) -> guaranteed 0 <= idx < len!
-				if (idxIns.op == SsaOp.MOD_I32_POS && idxIns.b == lenId) {
+				if ((idxIns.op == SsaOp.MOD_I32_POS || idxIns.op == SsaOp.MOD_U32) && idxIns.b == lenId) {
 					ins.dead = true;
 					changed = true;
 					continue;
@@ -2777,7 +2777,7 @@ class SsaOpt {
 	static function isNonNeg(fn:SsaFunc, vid:Int):Bool {
 		var ins = fn.insts[vid];
 		if (ins.op == SsaOp.CONST_I32) return ins.imm >= 0;
-		if (ins.op == SsaOp.MOD_I32_POS || ins.op == SsaOp.LOAD_ARR_LEN) return true;
+		if (ins.op == SsaOp.MOD_I32_POS || ins.op == SsaOp.MOD_U32 || ins.op == SsaOp.LOAD_ARR_LEN) return true;
 		if (ins.op == SsaOp.BAND_I32) {
 			if (ins.a >= 0 && fn.insts[ins.a].op == SsaOp.CONST_I32 && fn.insts[ins.a].imm >= 0) return true;
 			if (ins.b >= 0 && fn.insts[ins.b].op == SsaOp.CONST_I32 && fn.insts[ins.b].imm >= 0) return true;

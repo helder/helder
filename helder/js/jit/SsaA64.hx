@@ -1471,6 +1471,31 @@ class SsaA64 {
 				a.mul(false, d, r1, r2);
 				putGpr(ins.id, d);
 
+			case SsaOp.MOD_U32:
+				// d = r1 (uint32) mod |r2|, by an unsigned divide (|INT_MIN| is 2^31 as a uint32)
+				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				a.cbz(false, r2, deoptLabels[ins.deoptId]);
+				a.addSubR(3, false, 16, Asm.ZR, r2); // negs w16, r2
+				a.csel(false, 16, r2, 16, Asm.LT);   // r2 > 0 ? r2 : -r2
+				a.dp2(0, false, 17, r1, 16);         // udiv w17, r1, w16
+				a.msub(false, d, 17, 16, r1);        // d = r1 - w17 * w16
+				putGpr(ins.id, d);
+
+			case SsaOp.USHR_I32:
+				var r1 = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var bi = fn.insts[ins.b];
+				if (bi.op == SsaOp.CONST_I32) {
+					var k = bi.imm & 31;
+					if (k == 0) a.movR(false, d, r1);
+					else a.b.u32(0x53007C00 | ((k & 31) << 16) | ((r1 & 31) << 5) | (d & 31)); // lsr wd, r1, #k
+				} else {
+					var r2 = getGpr(ins.b, 1);
+					a.dp2(3, false, d, r1, r2); // lsrv wd, r1, r2
+				}
+				putGpr(ins.id, d);
+
 			case SsaOp.USHR_VAL:
 				var r1 = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
@@ -2533,6 +2558,29 @@ class SsaA64 {
 				callHelper(ins.imm);
 				checkExc();
 				putGpr(ins.id, 0);
+
+			case SsaOp.REL_CMP_H:
+				// both ints: a signed compare inline; anything else: H_REL_CMP (Rt.relCmp; -1 = exception)
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), done = a.newLabel();
+				var cc = switch ins.imm { case SsaCmp.LT: Asm.LT; case SsaCmp.LTE: Asm.LE; case SsaCmp.GT: Asm.GT; case _: Asm.GE; };
+				a.movI(true, 17, 0, 0xFFFF0000);
+				a.cmpR(true, 0, 17); a.bcond(Asm.LO, slow);
+				a.cmpR(true, 1, 17); a.bcond(Asm.LO, slow);
+				a.cmpR(false, 0, 1); a.cset(false, d, cc);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					a.movI(false, 2, ins.imm, 0);
+					callHelper(JitA64.H_REL_CMP);
+					a.cmpI(false, 0, 0);
+					a.bcond(Asm.LT, excLabel);
+					if (d != 0) a.movR(false, d, 0);
+					a.bLabel(done);
+				});
 
 			case SsaOp.LOOSE_EQ_H:
 				getGprIn(ins.a, 0);

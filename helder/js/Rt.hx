@@ -2580,7 +2580,29 @@ class Rt {
 		if (hasExc) return Val.EXC();
 		var fb = Val.isNum(b) ? Val.toNumFast(b) : toNum(b);
 		if (hasExc) return Val.EXC();
-		return Val.ofNum(fa % fb);
+		return Val.ofNum(numMod(fa, fb));
+	}
+
+	// Number::remainder (a % b). fmod's result is exact, so for integral operands below 2^53 it is the
+	// integer remainder (truncating, the sign of the dividend), which a 64-bit divide gives without
+	// fmod's bit-by-bit loop; a zero remainder takes the dividend's sign (0 * a, as fmod gives).
+	public static inline function numMod(a:Float, b:Float):Float {
+		var r = 0.0, exact = false;
+		if (a > -9007199254740992.0 && a < 9007199254740992.0) {
+			var x:I64 = cast a;
+			var fx:Float = cast x;
+			var d = b < 0 ? -b : b;
+			if (fx == a && d >= 1.0 && d < 9007199254740992.0) {
+				var y:I64 = cast d;
+				var fy:Float = cast y;
+				if (fy == d) {
+					var q:Float = cast (x % y);
+					r = q == 0 ? 0 * a : q;
+					exact = true;
+				}
+			}
+		}
+		return exact ? r : a % b;
 	}
 
 	public static inline function strictEq(a:I64, b:I64):Bool {
@@ -2634,17 +2656,21 @@ class Rt {
 
 	@:noInline
 	static function relCmpSlow(a:I64, b:I64, op:Int):Bool {
+		if (Val.isStr(a) && Val.isStr(b)) return strRel(a, b, op);
 		var pa = (Val.isObj(a) || Val.isArr(a) || Val.isFn(a)) ? toPrimitive(a, false) : a;
 		if (hasExc || pa == Val.EXC()) return false;
 		var pb = (Val.isObj(b) || Val.isArr(b) || Val.isFn(b)) ? toPrimitive(b, false) : b;
 		if (hasExc || pb == Val.EXC()) return false;
-		if (Val.isStr(pa) && Val.isStr(pb)) {
-			var c = Heap.strCmp(Val.asPtr(pa), Val.asPtr(pb));
-			return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
-		}
+		if (Val.isStr(pa) && Val.isStr(pb)) return strRel(pa, pb, op);
 		var fa = toNum(pa); if (hasExc) return false;
 		var fb = toNum(pb); if (hasExc) return false;
 		return switch op { case 0: fa < fb; case 1: fa <= fb; case 2: fa > fb; case _: fa >= fb; };
+	}
+
+	// a op b for two strings (op: 0 <, 1 <=, 2 >, 3 >=), by code units
+	public static inline function strRel(a:I64, b:I64, op:Int):Bool {
+		var c = Heap.strCmp(Val.asPtr(a), Val.asPtr(b));
+		return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
 	}
 
 	public static function typeofVal(v:I64):I64 {

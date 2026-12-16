@@ -72,7 +72,7 @@ class JitLeaf {
 	}
 
 	@:hxmc.callback @:hxmc.unsafe
-	public static function hModF64(a:Float, b:Float):Float return a % b;
+	public static function hModF64(a:Float, b:Float):Float return Rt.numMod(a, b);
 }
 
 // Direct ARM64 JIT compiler using hxmc.a64.Asm + JitMem (MAP_JIT).
@@ -506,7 +506,7 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hTruthy(v:I64):Int { prof(8); return Rt.truthy(v) ? 1 : 0; }
 	@:hxmc.callback @:hxmc.fast static function hStrictEq(a:I64, b:I64):Int { prof(9); return Rt.strictEq(a, b) ? 1 : 0; }
 	@:hxmc.callback @:hxmc.fast static function hLooseEq(a:I64, b:I64):Int { prof(10); var r = Rt.looseEq(a, b); return Rt.hasExc ? -1 : (r ? 1 : 0); }
-	@:hxmc.callback @:hxmc.fast static function hRelCmp(a:I64, b:I64, op:Int):Int { prof(11); var r = Rt.relCmp(a, b, op); return Rt.hasExc ? -1 : (r ? 1 : 0); }
+	@:hxmc.callback @:hxmc.fast static function hRelCmp(a:I64, b:I64, op:Int):Int { prof(11); if (Val.isStr(a) && Val.isStr(b)) return Rt.strRel(a, b, op) ? 1 : 0; var r = Rt.relCmp(a, b, op); return Rt.hasExc ? -1 : (r ? 1 : 0); }
 	static function triggerIcReopt(op:Proto) {
 		op.icDirty = false;
 		op.icDirtyHits = 0;
