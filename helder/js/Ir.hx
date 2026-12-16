@@ -177,6 +177,9 @@ class IrOp {
 	public static inline var PRIV_IN        = 155; // r[a] = priv(r[c]) in obj(r[b])
 	public static inline var ADD_BRAND      = 156; // addBrand(obj=r[a], brand=r[b])
 	public static inline var CHECK_BRAND    = 157; // checkBrand(obj=r[a], brand=r[b])
+	public static inline var FOR_AWAIT_START = 158; // r[a] = GetIterator(r[a], async), r[b] = its next, r[c] = undefined
+	public static inline var FOR_AWAIT_NEXT = 159;  // r[a] = call next=r[c] on iterator r[b] (the result, to await)
+	public static inline var ASYNC_YIELD_STAR = 160; // an async generator's yield* of the inner value r[a]; resumed: r[a] value, r[b] mode
 
 	public static function isJumpOp(op:Int):Bool {
 		return (op >= JMP && op <= NGTE_K_JMP) || (op >= WITH_GET_VAR && op <= WITH_GET_REF);
@@ -1313,6 +1316,12 @@ class Ir {
 					emit(IrOp.YIELD_STAR, S(sp - 1), S(sp), 0);
 				case Op.await_:
 					emit(IrOp.AWAIT, S(sp - 1), 0, 0);
+				case Op.for_await_of_start:
+					emit(IrOp.FOR_AWAIT_START, S(sp - 1), S(sp), S(sp + 1));
+				case Op.for_await_of_next:
+					emit(IrOp.FOR_AWAIT_NEXT, S(sp), S(sp - 3), S(sp - 2));
+				case Op.async_yield_star:
+					emit(IrOp.ASYNC_YIELD_STAR, S(sp - 1), S(sp), 0);
 				case Op.iterator_next:
 					emit(IrOp.ITER_NEXT, S(sp - 1), S(sp - 4), S(sp - 3));
 				case Op.iterator_check_object:

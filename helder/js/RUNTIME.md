@@ -115,8 +115,9 @@ neither side sees the other's later writes.
   (Dec 16: `Boolean.prototype` with `toString`/`valueOf`; wrapper objects
   still to come). ~~Built-ins' static methods and `Math`'s members are
   enumerable~~ (Dec 16: `defBuiltin`, `defBuiltinConst`, `defToStringTag`). No
-  `%GeneratorFunction%`/`%AsyncGeneratorFunction%` prototypes, no
-  `%AsyncGeneratorPrototype%` (async generators' objects are generators').
+  `%GeneratorFunction%`/`%AsyncGeneratorFunction%` prototypes (Dec 16:
+  `%AsyncGeneratorPrototype%`, `%AsyncIteratorPrototype%` and
+  `%AsyncFromSyncIteratorPrototype%` are there).
 - ~~Every function was a constructor with a `prototype`~~ (fixed Dec 16:
   `Rt.isConstructor`, `Proto.isCtor`/`protoKind`; the prototype property
   not configurable, read-only for classes and built-ins).
@@ -149,6 +150,7 @@ neither side sees the other's later writes.
 | engine, with `for_of_next`'s stack offset | 25287 | 60.4% |
 | engine, with [[Construct]], `prototype`, static private methods | 26548 | 63.4% |
 | engine, with built-ins' properties not enumerable | 26699 | 63.8% |
+| engine, with async generators, `for await`, async `yield*` | 30329 | 72.4% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -372,6 +374,12 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: async generators (a queue of requests; `next`/`return`/`throw`
+  return promises; the body runs on the async functions' machinery, an
+  await suspending it, a yield settling the head request), `for await`
+  (GetIterator with the async hint, CreateAsyncFromSyncIterator), an
+  async generator's `yield*`; their prototypes. The IR had no
+  `for_await_of_start` (1984 tests) (72.4%).
 - Dec 16: built-ins' properties as ECMA-262 18 has them: statics and
   `Math`/`JSON`/`Reflect` members not enumerable; `Math`'s and `Number`'s
   constants and the well-known symbols not writable or configurable;
