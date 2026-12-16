@@ -223,6 +223,7 @@ class ProxyRt {
 		var o = Heap.newObj(Rt.objProto);
 		Heap.objToDict(o);
 		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+		Heap.markSlabHasExt(o);
 		Rt.objSetOwn(o, symProxyState, stVal);
 		return { proxy: Val.ofObj(o), state: stVal };
 	}

@@ -538,7 +538,11 @@ class Rt {
 		}
 		// (a new data property keeps its object shaped; a read-only one flags it, so writes take the slow path)
 		if ((attrs & Val.A_ACCESSOR) == 0 && attrs != 0 && objGetOwnRaw(o, key) == Val.HOLE() && Heap.objAddAttrs(o, key, val, attrs)) {
-			if ((attrs & Val.A_READONLY) != 0) Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+			if ((attrs & Val.A_READONLY) != 0) {
+				// (a flagged object is listed with its slab, as every one is: a minor sweep finalizes it)
+				Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+				Heap.markSlabHasExt(o);
+			}
 			return;
 		}
 		if ((attrs & (Val.A_READONLY | Val.A_ACCESSOR)) != 0 && Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
