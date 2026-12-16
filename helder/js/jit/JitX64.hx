@@ -529,6 +529,28 @@ class JitX64 {
 		a.jcc(CC.E, excLabel);
 	}
 
+	// ptrReg = a Str*, flagsReg = its STR_FLAGS: continues with ptrReg a flat Latin-1 string (for a rope, its
+	// flat copy, made by the H_STR_FLAT stub the first time), else (UTF-16) jumps to slow. Clobbers R11.
+	function emitStrLatin1(ptrReg:Int, flagsReg:Int, slow:Int) {
+		var ropeL = a.newLabel(), back = a.newLabel();
+		a.testRI(4, flagsReg, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE); a.jcc(CC.NE, ropeL);
+		a.bind(back);
+		addCold(() -> {
+			var flatL = a.newLabel();
+			a.bind(ropeL);
+			a.testRI(4, flagsReg, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+			a.load(8, Asm.R11, mem(ptrReg, Val.STR_ROPE_R));
+			a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, flatL);
+			a.movRR(8, Asm.R11, ptrReg);
+			a.callM(mem(R_HELP, JitA64.H_STR_FLAT * 8));
+			a.movRR(8, ptrReg, Asm.R11);
+			a.jmp(back);
+			a.bind(flatL);
+			a.load(8, ptrReg, mem(ptrReg, Val.STR_ROPE_L));
+			a.jmp(back);
+		});
+	}
+
 	function addCold(fn:Void -> Void) {
 		var capFpr = [fprShadowVreg[0], fprShadowVreg[1], fprShadowVreg[2], fprShadowVreg[3]];
 		cold.push(() -> {
@@ -3329,7 +3351,7 @@ class JitX64 {
 		a.load(4, Asm.R9, mem(Asm.RCX, Val.STR_HASH));
 		a.testRR(4, Asm.R9, Asm.R9); a.jcc(CC.E, slow);
 		a.load(4, Asm.RAX, mem(Asm.RCX, Val.STR_FLAGS));
-		a.testRI(4, Asm.RAX, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+		a.testRI(4, Asm.RAX, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE); a.jcc(CC.NE, slow);
 		a.load(8, Asm.R8, mem(Asm.R8, Val.OBJ_SHAPE)); // R8 = Dict*
 		a.load(4, Asm.R10, mem(Asm.R8, Val.DICT_MASK));
 		a.load(8, Asm.R8, mem(Asm.R8, Val.DICT_ENTRIES));
@@ -3417,7 +3439,7 @@ class JitX64 {
 		a.load(4, Asm.R9, mem(Asm.RCX, Val.STR_HASH));
 		a.testRR(4, Asm.R9, Asm.R9); a.jcc(CC.E, slow);
 		a.load(4, Asm.RAX, mem(Asm.RCX, Val.STR_FLAGS));
-		a.testRI(4, Asm.RAX, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+		a.testRI(4, Asm.RAX, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE); a.jcc(CC.NE, slow);
 		a.load(8, Asm.R8, mem(Asm.R8, Val.OBJ_SHAPE)); // R8 = Dict*
 		a.load(4, Asm.R10, mem(Asm.R8, Val.DICT_MASK));
 		a.load(8, Asm.R8, mem(Asm.R8, Val.DICT_ENTRIES));
@@ -4185,7 +4207,7 @@ class JitX64 {
 				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
 				untagPtr(Asm.R8, Asm.RAX);
 				a.load(4, Asm.R9, mem(Asm.R8, Val.STR_FLAGS));
-				a.testRI(4, Asm.R9, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+				emitStrLatin1(Asm.R8, Asm.R9, slow);
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.aluRM(Asm.CMP, 4, Asm.RCX, mem(Asm.R8, Val.STR_LEN)); a.jcc(CC.AE, slow);
 				a.movzx8(Asm.RAX, mem(Asm.R8, Val.STR_DATA, Asm.RCX, 1));
@@ -4296,7 +4318,7 @@ class JitX64 {
 				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
 				untagPtr(Asm.R8, Asm.RAX);
 				a.load(4, Asm.R9, mem(Asm.R8, Val.STR_FLAGS));
-				a.testRI(4, Asm.R9, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+				emitStrLatin1(Asm.R8, Asm.R9, slow);
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.aluRM(Asm.CMP, 4, Asm.RCX, mem(Asm.R8, Val.STR_LEN)); a.jcc(CC.AE, slow);
 				a.movzx8(Asm.RCX, mem(Asm.R8, Val.STR_DATA, Asm.RCX, 1));
@@ -4512,7 +4534,7 @@ class JitX64 {
 				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
 				untagPtr(Asm.R8, Asm.RAX);
 				a.load(4, Asm.R9, mem(Asm.R8, Val.STR_FLAGS));
-				a.testRI(4, Asm.R9, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+				emitStrLatin1(Asm.R8, Asm.R9, slow);
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.aluRM(Asm.CMP, 4, Asm.RCX, mem(Asm.R8, Val.STR_LEN)); a.jcc(CC.AE, slow);
 				a.movzx8(Asm.RAX, mem(Asm.R8, Val.STR_DATA, Asm.RCX, 1));
@@ -4529,7 +4551,7 @@ class JitX64 {
 				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
 				untagPtr(Asm.R8, Asm.RAX);
 				a.load(4, Asm.R9, mem(Asm.R8, Val.STR_FLAGS));
-				a.testRI(4, Asm.R9, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
+				emitStrLatin1(Asm.R8, Asm.R9, slow);
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.aluRM(Asm.CMP, 4, Asm.RCX, mem(Asm.R8, Val.STR_LEN)); a.jcc(CC.AE, slow);
 				a.movzx8(Asm.RCX, mem(Asm.R8, Val.STR_DATA, Asm.RCX, 1));

@@ -42,6 +42,12 @@ class JitLeaf {
 			var sa = Val.asPtr(a), sb = Val.asPtr(b);
 			var la = Mem.getI32(sa, Val.STR_LEN);
 			if (la != Mem.getI32(sb, Val.STR_LEN)) return 0;
+			var fl = Mem.getI32(sa, Val.STR_FLAGS) | Mem.getI32(sb, Val.STR_FLAGS);
+			if ((fl & Val.STR_FLAG_ROPE) != 0) {
+				// a leaf: no flattening (it allocates); canonical encodings, so differing ones mean differing content
+				if (((Mem.getI32(sa, Val.STR_FLAGS) ^ Mem.getI32(sb, Val.STR_FLAGS)) & Val.STR_FLAG_UTF16) != 0) return 0;
+				return Heap.ropeEqNoGc(sa, sb) ? 1 : 0;
+			}
 			var u16a = (Mem.getI32(sa, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 			var u16b = (Mem.getI32(sb, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 			var da = sa.add(Val.STR_DATA), db = sb.add(Val.STR_DATA);
@@ -205,7 +211,8 @@ class JitA64 {
 	public static inline var H_TO_INT32_VAL        = 92; // (v) ToInt32(v) as a value (H_TO_INT32 returns a raw int, for Tier 1)
 	public static inline var H_GUARD_SLOT          = 93; // (obj*, PropIC, slot | mode << 24) -> 1/0: see hGuardSlot
 	public static inline var H_NEW_CTOR_OBJ        = 94; // (newTarget fn) the object `new` makes for it, its prototype made first if need be
-	public static inline var H_TOTAL               = 95;
+	public static inline var H_STR_FLAT            = 95; // stub: rope in R11 (x64) / x16 (ARM64) -> its flat copy there (Heap.ropeFlat); keeps every other register
+	public static inline var H_TOTAL               = 96;
 
 	// Tier 1 enters Tier 2 at a loop header once the loop has run this many times in one call
 	public static inline var OSR_T2_ITERS = 2000;
@@ -361,6 +368,72 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_DEOPT_INLINE * 8, Callback.addr(hDeoptInline));
 		Mem.setPtr(helpersTable, H_MAT_OBJ * 8, Callback.addr(hMatObj));
 		Mem.setPtr(helpersTable, H_WB_STUB * 8, Gc.wbStub);
+		if (strFlatStub.isNull()) strFlatStub = emitStrFlatStub();
+		Mem.setPtr(helpersTable, H_STR_FLAT * 8, strFlatStub);
+	}
+
+	static var strFlatStub:Ptr = Ptr.nil();
+
+	// H_STR_FLAT: flattens the rope in R11 (x64) / x16 (ARM64) and leaves its flat copy there, keeping every
+	// other register (all GPRs, the low halves of the FP registers), so that string fast paths can call it from
+	// their cold code like the write-barrier stub.
+	static function emitStrFlatStub():Ptr {
+		if (!JitMem.isAvailable()) return Ptr.nil();
+		var cb = Callback.addr(hStrFlat).toI64();
+		#if !helder_jit_x64
+		if (JitMem.isArm64()) {
+			var a = new hxmc.a64.Asm();
+			var SP = hxmc.a64.Asm.SP;
+			// x0..x15, x17, x30 (144 bytes) + d0..d7, d16..d31 (192 bytes)
+			a.pair(false, 0, 1, SP, -336, 1);
+			var r = 2;
+			while (r < 16) { a.pair(false, r, r + 1, SP, r * 8, 0); r += 2; }
+			a.pair(false, 17, 30, SP, 128, 0);
+			for (i in 0...8) a.b.u32(0xFD000000 | ((((144 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // str d(i)
+			for (i in 0...16) a.b.u32(0xFD000000 | ((((208 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | (16 + i)); // str d(16+i)
+			a.movR(true, 0, 16);
+			a.movz(true, 17, (cb & (0xFFFF : I64)).toInt(), 0);
+			a.movk(true, 17, ((cb >>> 16) & (0xFFFF : I64)).toInt(), 1);
+			a.movk(true, 17, ((cb >>> 32) & (0xFFFF : I64)).toInt(), 2);
+			a.movk(true, 17, ((cb >>> 48) & (0xFFFF : I64)).toInt(), 3);
+			a.blr(17);
+			a.movR(true, 16, 0);
+			for (i in 0...16) a.b.u32(0xFD400000 | ((((208 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | (16 + i)); // ldr d(16+i)
+			for (i in 0...8) a.b.u32(0xFD400000 | ((((144 + i * 8) >>> 3) & 0xFFF) << 10) | (31 << 5) | i); // ldr d(i)
+			a.pair(true, 17, 30, SP, 128, 0);
+			r = 14;
+			while (r >= 2) { a.pair(true, r, r + 1, SP, r * 8, 0); r -= 2; }
+			a.pair(true, 0, 1, SP, 336, 2);
+			a.ret();
+			a.finish(0, "strFlatStub");
+			return JitMem.emitRawBytes(a.b.b, a.b.len);
+		}
+		#end
+		#if !helder_jit_arm64
+		if (JitMem.isX64()) {
+			var a = new hxmc.x64.Asm();
+			var isWin = hxmc.Platform.os() == 2;
+			var gprs = [hxmc.x64.Asm.RAX, hxmc.x64.Asm.RCX, hxmc.x64.Asm.RDX, hxmc.x64.Asm.RSI, hxmc.x64.Asm.RDI, hxmc.x64.Asm.R8, hxmc.x64.Asm.R9, hxmc.x64.Asm.R10];
+			for (g in gprs) a.push(g);
+			// entered with RSP = 8 mod 16; 8 pushes keep that: 8 more bytes, XMM0..XMM15, Win64 shadow space
+			var xmmOff = isWin ? 32 : 0;
+			var spSub = 8 + 128 + xmmOff;
+			a.aluRI(hxmc.x64.Asm.SUB, 8, hxmc.x64.Asm.RSP, spSub);
+			for (i in 0...16) a.movsdMR(new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RSP, xmmOff + i * 8), i);
+			a.movRR(8, isWin ? hxmc.x64.Asm.RCX : hxmc.x64.Asm.RDI, hxmc.x64.Asm.R11);
+			a.movRI64(hxmc.x64.Asm.RAX, cb.toInt(), (cb >>> 32).toInt());
+			a.callR(hxmc.x64.Asm.RAX);
+			a.movRR(8, hxmc.x64.Asm.R11, hxmc.x64.Asm.RAX);
+			for (i in 0...16) a.movsdRM(i, new hxmc.x64.Asm.Mem(hxmc.x64.Asm.RSP, xmmOff + i * 8));
+			a.aluRI(hxmc.x64.Asm.ADD, 8, hxmc.x64.Asm.RSP, spSub);
+			var i = gprs.length - 1;
+			while (i >= 0) { a.pop(gprs[i]); i--; }
+			a.ret();
+			a.finish(0);
+			return JitMem.emitRawBytes(a.b.b, a.b.len);
+		}
+		#end
+		return Ptr.nil();
 	}
 
 	static function emitEntryTramp():Ptr {
@@ -578,6 +651,7 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
 	@:hxmc.callback @:hxmc.fast static function hPow(a:I64, b:I64):I64 { prof(5); return Val.ofNum(Math.pow(Rt.toNum(a), Rt.toNum(b))); }
 	@:hxmc.callback @:hxmc.fast static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
+	@:hxmc.callback @:hxmc.fast static function hStrFlat(s:Ptr):Ptr return Heap.ropeFlat(s);
 	@:hxmc.callback @:hxmc.fast static function hToInt32Val(v:I64):I64 {
 		var r = Rt.toInt32(v);
 		return Rt.hasExc ? Val.EXC() : Val.ofInt(r);
@@ -1461,6 +1535,28 @@ class JitA64 {
 			a.bcond(Asm.NE, epiLabel);
 			a.movI(false, 16, 0x7FFFFFFF, 0);
 			a.ldst(false, 4, false, false, 16, 29, osrSlot);
+			a.bLabel(back);
+		});
+	}
+
+	// x16 = a Str*, w17 = its STR_FLAGS: continues with x16 a flat Latin-1 string (for a rope, its flat copy,
+	// made by the H_STR_FLAT stub the first time), else (UTF-16) jumps to slow. Clobbers x17 and x30.
+	function emitStrLatin1(slow:Int) {
+		var ropeL = a.newLabel(), back = a.newLabel();
+		a.tbz(17, 4, ropeL, true); // STR_FLAG_ROPE
+		a.tbz(17, 1, slow, true); // STR_FLAG_UTF16
+		a.bind(back);
+		addCold(() -> {
+			var flatL = a.newLabel();
+			a.bind(ropeL);
+			a.tbz(17, 1, slow, true);
+			ldr64(17, 16, Val.STR_ROPE_R);
+			a.cbz(true, 17, flatL);
+			ldr64(17, R_HELP, H_STR_FLAT * 8);
+			a.blr(17);
+			a.bLabel(back);
+			a.bind(flatL);
+			ldr64(16, 16, Val.STR_ROPE_L);
 			a.bLabel(back);
 		});
 	}
@@ -4024,6 +4120,7 @@ class JitA64 {
 		a.ldst(true, 4, false, false, 3, 17, Val.STR_FLAGS);
 		a.logicR(1, false, 2, 2, 3);
 		a.tbz(2, 1, slow, true);
+		a.tbz(2, 4, slow, true); // STR_FLAG_ROPE
 		a.ldst(true, 4, false, false, 4, 16, Val.STR_LEN); // w4 = la
 		a.ldst(true, 4, false, false, 5, 17, Val.STR_LEN); // w5 = lb
 		a.cmpR(false, 4, 5);
@@ -4343,6 +4440,7 @@ class JitA64 {
 					a.ldst(true, 4, false, false, 3, 17, Val.STR_FLAGS);
 					a.logicR(1, false, 2, 2, 3);
 					a.tbz(2, 1, slow, true);
+					a.tbz(2, 4, slow, true); // STR_FLAG_ROPE
 					a.ldst(true, 4, false, false, 4, 16, Val.STR_LEN);
 					a.ldst(true, 4, false, false, 5, 17, Val.STR_LEN);
 					a.cmpR(false, 4, 5);
@@ -5179,7 +5277,7 @@ class JitA64 {
 			if (!kIdx) { a.cmpR(true, rIdx, R_TINT); a.bcond(Asm.LO, slow); }
 			a.logicI(0, true, 16, rArr, -1, 0xFFFF);
 			a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-			a.tbz(17, 1, slow, true);
+			emitStrLatin1(slow);
 			a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 			a.cmpR(false, rIdx, 17); a.bcond(Asm.HS, slow);
 			a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -5435,6 +5533,7 @@ class JitA64 {
 		a.cbz(false, 3, slow);
 		a.ldst(true, 4, false, false, 4, 2, Val.STR_FLAGS);
 		a.tbz(4, 1, slow, true); // UTF-16 -> slow
+		a.tbz(4, 4, slow, true); // rope (never hashed in place) -> slow
 		ldr64(4, 16, Val.OBJ_SHAPE); // x4 = Dict*
 		a.ldst(true, 4, false, false, 5, 4, Val.DICT_MASK);
 		ldr64(6, 4, Val.DICT_ENTRIES);
@@ -5527,6 +5626,7 @@ class JitA64 {
 		a.cbz(false, 4, slow);
 		a.ldst(true, 4, false, false, 5, 3, Val.STR_FLAGS);
 		a.tbz(5, 1, slow, true); // UTF-16 -> slow
+		a.tbz(5, 4, slow, true); // rope (never hashed in place) -> slow
 		ldr64(5, 16, Val.OBJ_SHAPE); // x5 = Dict*
 		a.ldst(true, 4, false, false, 6, 5, Val.DICT_MASK);
 		ldr64(7, 5, Val.DICT_ENTRIES);
@@ -6389,7 +6489,7 @@ class JitA64 {
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				a.tbz(17, 1, slow, true);
+				emitStrLatin1(slow);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -6414,7 +6514,7 @@ class JitA64 {
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				a.tbz(17, 1, slow, true);
+				emitStrLatin1(slow);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -6825,7 +6925,7 @@ class JitA64 {
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				a.tbz(17, 1, slow, true);
+				emitStrLatin1(slow);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -6846,7 +6946,7 @@ class JitA64 {
 				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				a.tbz(17, 1, slow, true);
+				emitStrLatin1(slow);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, 1, 17); a.bcond(Asm.HS, slow);
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);

@@ -3392,6 +3392,7 @@ class Rt {
 		if (n == 0) return Heap.emptyStr;
 		for (p in joinActive) if (p == a) return Heap.emptyStr;
 		joinActive.push(a);
+		sep = Heap.flat(sep);
 		var wide = Heap.strIsU16(sep);
 		var sepLen = Heap.strLen(sep);
 		var sepData = sep.add(Val.STR_DATA);
@@ -3430,7 +3431,7 @@ class Rt {
 			}
 			var el = Heap.arrGet(a, i);
 			if (el != Val.UNDEF() && el != Val.NULL() && el != Val.HOLE()) {
-				var s = toStrPtr(el);
+				var s = Heap.flat(toStrPtr(el));
 				if (hasExc) {
 					LibC.free(buf);
 					joinActive.pop();
@@ -3564,6 +3565,7 @@ class Rt {
 	static function jStr(s:Ptr) {
 		var len = Heap.strLen(s);
 		if (len == 0) return;
+		s = Heap.flat(s);
 		if (!jWide && Heap.strIsU16(s)) jWiden();
 		jEnsure(len);
 		if (jWide) {
@@ -3586,6 +3588,7 @@ class Rt {
 	}
 
 	static function jQuoteStr(s:Ptr) {
+		s = Heap.flat(s);
 		var len = Heap.strLen(s);
 		var isU16 = Heap.strIsU16(s);
 		if (!isU16 && !jWide) {
@@ -4040,6 +4043,8 @@ class Rt {
 		}
 		var start = 0;
 		var i = 0;
+		s = Heap.flat(s);
+		sep = Heap.flat(sep);
 		if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0 && (Mem.getI32(sep, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
 			var sBase = s.add(Val.STR_DATA);
 			var sepBase = sep.add(Val.STR_DATA);
@@ -4723,6 +4728,8 @@ class Rt {
 				if (from < 0) from = 0;
 				if (m == 0) return Val.ofInt(from <= n ? from : n);
 				if (m > n) return Val.ofInt(-1);
+				s = Heap.flat(s);
+				sub = Heap.flat(sub);
 				if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0 && (Mem.getI32(sub, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
 					var sBase = s.add(Val.STR_DATA);
 					var subBase = sub.add(Val.STR_DATA);
@@ -4815,6 +4822,8 @@ class Rt {
 				var start = 0;
 				var i = 0;
 				var pushed = 0;
+				s = Heap.flat(s);
+				sep = Heap.flat(sep);
 				if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0 && (Mem.getI32(sep, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) == 0) {
 					var sBase = s.add(Val.STR_DATA);
 					var sepBase = sep.add(Val.STR_DATA);
@@ -4882,7 +4891,7 @@ class Rt {
 				while (b > a && isJsWhitespace(Heap.strCodeAt(s, b - 1))) b--;
 				return Val.ofStr(Heap.strSlice(s, a, b - a));
 			case B_STR_TOLOWER:
-				var s = toStrPtr(self);
+				var s = Heap.flat(toStrPtr(self));
 				if (Heap.strIsU16(s)) return Val.ofStr(Heap.fromHx(Heap.toHx(s).toLowerCase()));
 				var n = Heap.strLen(s);
 				var sd = s.add(Val.STR_DATA);
@@ -4911,7 +4920,7 @@ class Rt {
 				}
 				return Val.ofStr(out);
 			case B_STR_TOUPPER:
-				var s = toStrPtr(self);
+				var s = Heap.flat(toStrPtr(self));
 				if (Heap.strIsU16(s)) return Val.ofStr(Heap.fromHx(Heap.toHx(s).toUpperCase()));
 				var n = Heap.strLen(s);
 				var sd = s.add(Val.STR_DATA);
@@ -5012,7 +5021,7 @@ class Rt {
 				}
 				return Val.ofStr(Heap.fromHx(out.toString()));
 			case B_STR_REPEAT:
-				var s = toStrPtr(self);
+				var s = Heap.flat(toStrPtr(self));
 				var cnt = toInt32(argAt(args, argc, 0));
 				if (cnt <= 0) return Val.ofStr(Heap.emptyStr);
 				var sl = Heap.strLen(s);
@@ -5447,7 +5456,7 @@ class Rt {
 				if (hasExc) return Val.EXC();
 				return Val.ofStr(jWide ? Heap.makeStrU16(jbuf, jpos) : Heap.makeStrBytes(jbuf, jpos));
 			case B_JSON_PARSE:
-				var s = toStrPtr(argAt(args, argc, 0));
+				var s = Heap.flat(toStrPtr(argAt(args, argc, 0)));
 				if (hasExc) return Val.EXC();
 				jpStr = s;
 				jpData = s.add(Val.STR_DATA);

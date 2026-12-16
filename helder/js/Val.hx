@@ -109,6 +109,12 @@ class Val {
 	public static inline var STR_FLAG_UTF16  = 2;
 	public static inline var STR_FLAG_SYMBOL = 4;
 	public static inline var STR_FLAG_PRIVATE = 8;
+	// Rope (cons string, GC_ROPE): [16]=left(Str*), [24]=right(Str*), length and STR_FLAG_UTF16 those of the whole.
+	// Flattened in place by Heap.flat: left = the flat copy, right = null. Never interned, never hashed in place,
+	// never shorter than Heap.ROPE_MIN. Readers of STR_DATA flatten first; JIT fast paths test STR_FLAG_ROPE.
+	public static inline var STR_FLAG_ROPE = 16;
+	public static inline var STR_ROPE_L = 16;
+	public static inline var STR_ROPE_R = 24;
 
 	// Sym (32 bytes, header layout [4]=hash, [8]=flags matches Str for Shape/Dict key compatibility):
 	// [0]=id(i32), [4]=hash(i32), [8]=flags(i32: STR_FLAG_SYMBOL | STR_FLAG_INTERN), [12]=pad(i32),
@@ -356,6 +362,7 @@ class Val {
 	public static inline var GC_UPVALS    = 7;
 	public static inline var GC_ITER      = 8;
 	public static inline var GC_SYM       = 9;
+	public static inline var GC_ROPE      = 10;
 	public static inline var GC_OBJ_ALLOC = OBJ_SIZE + GC_HDR; // 88
 	public static inline var GC_ARR_ALLOC = ARR_SIZE + GC_HDR; // 96
 	public static inline var GC_FN_ALLOC  = FN_SIZE + GC_HDR;  // 72
@@ -1039,22 +1046,147 @@ class Heap {
 		return p;
 	}
 	public static inline function strCodeAt(s:Ptr, i:Int):Int {
+		s = flat(s);
 		return strIsU16(s) ? Mem.getU16(s, Val.STR_DATA + i * 2) : Mem.getU8(s, Val.STR_DATA + i);
 	}
+
+	// ---- Ropes ----
+
+	// The shortest concatenation result made a rope; shorter ones are copied flat (so no rope is ever shorter).
+	// Measured: at 24 Splay costs +21% Ir (its short key strings become ropes), at 64 medium strings built once
+	// and then read (keys) cost up to +9%; 256 keeps the wins on long += loops at no cost on the suites.
+	public static inline var ROPE_MIN = 256;
+	// Longer results are copied flat, as before ropes (the allocation fails for them as it did then).
+	public static inline var ROPE_MAX = 0x1FFFFFE8;
+
+	public static inline function isRope(s:Ptr):Bool return (Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_ROPE) != 0;
+
+	// The flat string with s's content: s itself, or for a rope its flat copy (made on first use).
+	public static inline function flat(s:Ptr):Ptr return isRope(s) ? ropeFlat(s) : s;
+
+	// A rope of a and b (both non-empty, la + lb in [ROPE_MIN, ROPE_MAX]). A flattened rope child is replaced
+	// by its flat copy, so chains of flattened ropes do not build up.
+	static function makeRope(a:Ptr, b:Ptr, n:Int):Ptr {
+		if (isRope(a) && Mem.getPtr(a, Val.STR_ROPE_R).isNull()) a = Mem.getPtr(a, Val.STR_ROPE_L);
+		if (isRope(b) && Mem.getPtr(b, Val.STR_ROPE_R).isNull()) b = Mem.getPtr(b, Val.STR_ROPE_L);
+		var r = allocGc(Val.STR_DATA + 16, Val.GC_ROPE);
+		Mem.setI32(r, Val.STR_LEN, n);
+		Mem.setI32(r, Val.STR_HASH, 0);
+		Mem.setI32(r, Val.STR_FLAGS, Val.STR_FLAG_ROPE | ((Mem.getI32(a, Val.STR_FLAGS) | Mem.getI32(b, Val.STR_FLAGS)) & Val.STR_FLAG_UTF16));
+		Mem.setI32(r, 12, 0);
+		Mem.setPtr(r, Val.STR_ROPE_L, a);
+		Mem.setPtr(r, Val.STR_ROPE_R, b);
+		// allocGc can hand out an old block: then its young children must be remembered
+		writeBarrier(r);
+		return r;
+	}
+
+	// Copies flat string f (Latin-1 or UTF-16) to dst at code unit off; dst is UTF-16 when wide.
+	static inline function copyFlat(dst:Ptr, wide:Bool, off:Int, f:Ptr) {
+		var n = strLen(f);
+		var src = f.add(Val.STR_DATA);
+		if (!wide) LibC.memcpy(dst.add(off), src, (n : I64));
+		else if (strIsU16(f)) LibC.memcpy(dst.add(off * 2), src, (n * 2 : I64));
+		else for (i in 0...n) Mem.setI16(dst, (off + i) * 2, Mem.getU8(src, i));
+	}
+
+	// The node's flat content when it has one without walking: a flat string or a flattened rope; else null.
+	static inline function flatOrNull(s:Ptr):Ptr {
+		if (!isRope(s)) return s;
+		return Mem.getPtr(s, Val.STR_ROPE_R).isNull() ? Mem.getPtr(s, Val.STR_ROPE_L) : Ptr.nil();
+	}
+
+	// Flattens rope r in place (r stays a valid string: its left becomes the flat copy, its right null) and
+	// returns the copy. Iterative: a child that is already flat is copied at once and the walk goes on into
+	// the other one, so left- and right-leaning chains of any depth take no stack; only nodes whose children
+	// are both unflattened ropes push one entry on a heap stack.
+	@:noInline
+	public static function ropeFlat(r:Ptr):Ptr {
+		var done = flatOrNull(r);
+		if (!done.isNull()) return done;
+		var f = strIsU16(r) ? allocStrU16(strLen(r)) : allocStr(strLen(r));
+		ropeFill(r, f.add(Val.STR_DATA));
+		Mem.setPtr(r, Val.STR_ROPE_L, f);
+		Mem.setPtr(r, Val.STR_ROPE_R, Ptr.nil());
+		writeBarrier(r);
+		return f;
+	}
+
+	// Copies rope r's content to dst (in r's encoding). Allocates nothing on the GC heap.
+	static function ropeFill(r:Ptr, dst:Ptr) {
+		var wide = strIsU16(r);
+		var stk = Ptr.nil(), top = 0, cap = 0;
+		var node = r, off = 0;
+		while (true) {
+			var leaf = flatOrNull(node);
+			if (!leaf.isNull()) {
+				copyFlat(dst, wide, off, leaf);
+				if (top == 0) break;
+				top--;
+				node = Mem.getPtr(stk, top * 16);
+				off = Mem.getI32(stk, top * 16 + 8);
+				continue;
+			}
+			var l = Mem.getPtr(node, Val.STR_ROPE_L), rt = Mem.getPtr(node, Val.STR_ROPE_R);
+			var ll = strLen(l);
+			var rf = flatOrNull(rt);
+			if (!rf.isNull()) {
+				copyFlat(dst, wide, off + ll, rf);
+				node = l;
+				continue;
+			}
+			var lf = flatOrNull(l);
+			if (!lf.isNull()) {
+				copyFlat(dst, wide, off, lf);
+				node = rt;
+				off += ll;
+				continue;
+			}
+			if (top == cap) {
+				cap = cap == 0 ? 64 : cap * 2;
+				var ns = LibC.malloc((cap * 16 : I64));
+				if (top > 0) LibC.memcpy(ns, stk, (top * 16 : I64));
+				if (!stk.isNull()) LibC.free(stk);
+				stk = ns;
+			}
+			Mem.setPtr(stk, top * 16, rt);
+			Mem.setI32(stk, top * 16 + 8, off + ll);
+			top++;
+			node = l;
+		}
+		if (!stk.isNull()) LibC.free(stk);
+	}
+
+	// Content equality of two strings, at least one of them a rope, of the same length and encoding, without a
+	// GC allocation (for leaf JIT helpers): an unflattened rope is copied to a malloc'd buffer, not flattened.
+	public static function ropeEqNoGc(a:Ptr, b:Ptr):Bool {
+		var fa = flatOrNull(a), fb = flatOrNull(b);
+		var bytes = strIsU16(a) ? strLen(a) * 2 : strLen(a);
+		var pa = fa.isNull() ? LibC.malloc((bytes : I64)) : fa.add(Val.STR_DATA);
+		var pb = fb.isNull() ? LibC.malloc((bytes : I64)) : fb.add(Val.STR_DATA);
+		if (fa.isNull()) ropeFill(a, pa);
+		if (fb.isNull()) ropeFill(b, pb);
+		var eq = LibC.memcmp(pa, pb, (bytes : I64)) == 0;
+		if (fa.isNull()) LibC.free(pa);
+		if (fb.isNull()) LibC.free(pb);
+		return eq;
+	}
+
 	public static function strHash(s:Ptr):Int {
 		var h = Mem.getI32(s, Val.STR_HASH);
 		if (h != 0) return h;
+		if (isRope(s)) return strHash(ropeFlat(s)); // (a rope's own hash stays 0: the flat copy has it)
 		var len = Mem.getI32(s, Val.STR_LEN);
 		h = strIsU16(s) ? fnv1aU16(s.add(Val.STR_DATA), len) : fnv1a(s.add(Val.STR_DATA), len);
 		Mem.setI32(s, Val.STR_HASH, h);
 		return h;
 	}
-	public static inline function strData(s:Ptr):Ptr return s.add(Val.STR_DATA);
+	public static inline function strData(s:Ptr):Ptr return flat(s).add(Val.STR_DATA);
 
 	public static function strEq(a:Ptr, b:Ptr):Bool {
 		if (a == b) return true;
 		var fa = Mem.getI32(a, Val.STR_FLAGS), fb = Mem.getI32(b, Val.STR_FLAGS);
-		if (((fa | fb) & Val.STR_FLAG_SYMBOL) != 0) return false;
+		if (((fa | fb) & (Val.STR_FLAG_SYMBOL | Val.STR_FLAG_ROPE)) != 0) return ((fa | fb) & Val.STR_FLAG_SYMBOL) == 0 && ropeStrEq(a, b);
 		var la = strLen(a);
 		if (la != strLen(b)) return false;
 		// Both interned => pointer equality would have matched!
@@ -1077,12 +1209,18 @@ class Heap {
 		return true;
 	}
 
+	@:noInline
+	static function ropeStrEq(a:Ptr, b:Ptr):Bool return strLen(a) == strLen(b) && strEq(flat(a), flat(b));
+
+	@:noInline
+	static function ropeStrCmp(a:Ptr, b:Ptr):Int return strCmp(flat(a), flat(b));
+
 	public static function strCmp(a:Ptr, b:Ptr):Int {
 		if (a == b) return 0;
 		var la = strLen(a), lb = strLen(b);
 		var n = la < lb ? la : lb;
-		var ua = strIsU16(a), ub = strIsU16(b);
-		if (!ua && !ub) {
+		var fab = Mem.getI32(a, Val.STR_FLAGS) | Mem.getI32(b, Val.STR_FLAGS);
+		if ((fab & (Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE)) == 0) {
 			var pa = a.add(Val.STR_DATA), pb = b.add(Val.STR_DATA);
 			for (i in 0...n) {
 				var ca = Mem.getU8(pa, i), cb = Mem.getU8(pb, i);
@@ -1090,6 +1228,8 @@ class Heap {
 			}
 			return la - lb;
 		}
+		if ((fab & Val.STR_FLAG_ROPE) != 0) return ropeStrCmp(a, b);
+		var ua = strIsU16(a), ub = strIsU16(b);
 		var pa = a.add(Val.STR_DATA), pb = b.add(Val.STR_DATA);
 		for (i in 0...n) {
 			var ca = ua ? Mem.getU16(pa, i * 2) : Mem.getU8(pa, i);
@@ -1173,9 +1313,18 @@ class Heap {
 		return s;
 	}
 
+	// (start and len pass through statics, not registers, so that strSlice's common path keeps a small frame)
+	static var sliceStart = 0;
+	static var sliceLen = 0;
+	static function ropeSlice(s:Ptr):Ptr {
+		var f = ropeFlat(s);
+		return strSlice(f, sliceStart, sliceLen);
+	}
+
 	public static function strSlice(s:Ptr, start:Int, len:Int):Ptr {
 		if (len <= 0) return emptyStr;
 		if (start == 0 && len == strLen(s)) return s;
+		if (isRope(s)) { sliceStart = start; sliceLen = len; return ropeSlice(s); }
 		if (!strIsU16(s)) {
 			if (len == 1) {
 				var ch = Mem.getU8(s, Val.STR_DATA + start);
@@ -1284,6 +1433,7 @@ class Heap {
 
 	public static function internStr(s:Ptr):Ptr {
 		if ((Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0) return s;
+		if (isRope(s)) return internStr(ropeFlat(s));
 		if (strIsU16(s)) return internU16(s.add(Val.STR_DATA), strLen(s));
 		return internBytes(s.add(Val.STR_DATA), strLen(s));
 	}
@@ -1331,6 +1481,7 @@ class Heap {
 	public static function toHx(s:Ptr):String {
 		var len = strLen(s);
 		if (len == 0) return "";
+		if (isRope(s)) return toHx(ropeFlat(s));
 		if (!strIsU16(s)) {
 			var hs = hxmc.rt.Str.make1(len);
 			LibC.memcpy(hxmc.rt.Str.unitsAddr(hs), s.add(Val.STR_DATA), (len : I64));
@@ -1366,6 +1517,8 @@ class Heap {
 		if (la == 0) return b;
 		if (lb == 0) return a;
 		var n = la + lb;
+		if (n >= ROPE_MIN && n <= ROPE_MAX) return makeRope(a, b, n);
+		if (n >= ROPE_MIN) { a = flat(a); b = flat(b); } // (shorter: neither is a rope)
 		var ua = strIsU16(a), ub = strIsU16(b);
 		if (!ua && !ub) {
 			var s = allocStr(n);
@@ -1447,6 +1600,7 @@ class Heap {
 		var la = Mem.getI32(a, Val.STR_LEN);
 		var numLen = i32DigitLen(iv);
 		var total = la + numLen;
+		if (total >= ROPE_MIN) return concatStr(a, Rt.intToStrPtr(iv));
 		var s = allocStr(total);
 		var dst = s.add(Val.STR_DATA);
 		var pa = a.add(Val.STR_DATA);
@@ -1462,6 +1616,7 @@ class Heap {
 		var lb = Mem.getI32(b, Val.STR_LEN);
 		var numLen = i32DigitLen(iv);
 		var total = numLen + lb;
+		if (total >= ROPE_MIN) return concatStr(Rt.intToStrPtr(iv), b);
 		var s = allocStr(total);
 		var dst = s.add(Val.STR_DATA);
 		writeI32Ascii(dst, 0, numLen, iv);
@@ -1475,7 +1630,7 @@ class Heap {
 	static function strPieceLen(v:I64):Int {
 		if (Val.isStr(v)) {
 			var p = Val.asPtr(v);
-			return (Mem.getI32(p, Val.STR_FLAGS) & 2) != 0 ? -1 : Mem.getI32(p, Val.STR_LEN);
+			return (Mem.getI32(p, Val.STR_FLAGS) & (Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE)) != 0 ? -1 : Mem.getI32(p, Val.STR_LEN);
 		}
 		if (Val.isInt(v)) {
 			return i32DigitLen(Val.asInt(v));
@@ -1502,10 +1657,12 @@ class Heap {
 	public static function concatStr3(a:I64, b:I64, c:I64):Ptr {
 		if (Val.isStr(a) && Val.isStr(b) && Val.isStr(c)) {
 			var pa = Val.asPtr(a), pb = Val.asPtr(b), pc = Val.asPtr(c);
-			if (((Mem.getI32(pa, Val.STR_FLAGS) | Mem.getI32(pb, Val.STR_FLAGS) | Mem.getI32(pc, Val.STR_FLAGS)) & Val.STR_FLAG_UTF16) == 0) {
+			if (((Mem.getI32(pa, Val.STR_FLAGS) | Mem.getI32(pb, Val.STR_FLAGS) | Mem.getI32(pc, Val.STR_FLAGS)) & (Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE)) == 0) {
 				var la = Mem.getI32(pa, Val.STR_LEN);
 				var lb = Mem.getI32(pb, Val.STR_LEN);
 				var lc = Mem.getI32(pc, Val.STR_LEN);
+				// long results: two binary concatenations, which make ropes (the caller falls back to them)
+				if (la + lb + lc >= ROPE_MIN) return Ptr.nil();
 				var s = allocStr(la + lb + lc);
 				var dst = s.add(Val.STR_DATA);
 				copyBytesFast(dst, 0, pa.add(Val.STR_DATA), la);
@@ -1519,7 +1676,7 @@ class Heap {
 		var lb = strPieceLen(b);
 		if (lb < 0) return Ptr.nil();
 		var lc = strPieceLen(c);
-		if (lc < 0) return Ptr.nil();
+		if (lc < 0 || la + lb + lc >= ROPE_MIN) return Ptr.nil();
 		var s = allocStr(la + lb + lc);
 		var dst = s.add(Val.STR_DATA);
 		writeStrPiece(dst, 0, la, a);
@@ -1664,6 +1821,7 @@ class Heap {
 	}
 
 	public static function dictSet(d:Ptr, key:Ptr, val:I64) {
+		if (isRope(key)) { dictSet(d, ropeFlat(key), val); return; } // keys are stored flat (dictGet/dictDel take a rope)
 		writeBarrier(d);
 		var mask = Mem.getI32(d, Val.DICT_MASK);
 		var used = Mem.getI32(d, Val.DICT_USED);

@@ -444,6 +444,28 @@ class SsaA64 {
 		a.blr(16);
 	}
 
+	// x16 = a Str*, w17 = its STR_FLAGS: continues with x16 a flat Latin-1 string (for a rope, its flat copy, made
+	// by the H_STR_FLAT stub the first time), else (UTF-16) jumps to dl. Clobbers x17 and x30.
+	function emitStrLatin1(dl:Int) {
+		var ropeL = a.newLabel(), back = a.newLabel();
+		a.tbz(17, 4, ropeL, true); // STR_FLAG_ROPE
+		a.tbz(17, 1, dl, true); // STR_FLAG_UTF16 -> deopt
+		a.bind(back);
+		cold.push(() -> {
+			var flatL = a.newLabel();
+			a.bind(ropeL);
+			a.tbz(17, 1, dl, true);
+			ldr64(17, 16, Val.STR_ROPE_R);
+			a.cbz(true, 17, flatL);
+			ldr64(17, R_HELP, JitA64.H_STR_FLAT * 8);
+			a.blr(17);
+			a.bLabel(back);
+			a.bind(flatL);
+			ldr64(16, 16, Val.STR_ROPE_L);
+			a.bLabel(back);
+		});
+	}
+
 	function callHelperPreserveCaller(hid:Int) {
 		var nF = usedCallerFprs.length;
 		var bytes = (80 + nF * 8 + 15) & ~15;
@@ -1707,7 +1729,7 @@ class SsaA64 {
 				checkTag(rs, 3); a.bcond(Asm.NE, dl); // T_STR (-3)
 				a.logicI(0, true, 16, rs, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				a.tbz(17, 1, dl, true); // UTF-16 -> deopt
+				emitStrLatin1(dl);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, ri, 17); a.bcond(Asm.HS, dl); // OOB -> deopt
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);
@@ -1721,7 +1743,7 @@ class SsaA64 {
 				checkTag(rs, 3); a.bcond(Asm.NE, dl); // T_STR (-3)
 				a.logicI(0, true, 16, rs, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_FLAGS);
-				a.tbz(17, 1, dl, true); // UTF-16 -> deopt
+				emitStrLatin1(dl);
 				a.ldst(true, 4, false, false, 17, 16, Val.STR_LEN);
 				a.cmpR(false, ri, 17); a.bcond(Asm.HS, dl); // OOB -> deopt
 				a.addSubI(0, true, 16, 16, Val.STR_DATA);

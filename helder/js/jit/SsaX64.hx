@@ -483,6 +483,30 @@ class SsaX64 {
 		a.jmp(slow);
 	}
 
+	// RDX = a Str*: continues with RDX a flat Latin-1 string (for a rope, its flat copy, made by the H_STR_FLAT
+	// stub the first time), else (UTF-16) jumps to dl. Clobbers R11 and RAX.
+	function emitStrLatin1(dl:Int) {
+		var ropeL = a.newLabel(), back = a.newLabel();
+		a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
+		a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE); a.jcc(CC.NE, ropeL);
+		a.bind(back);
+		cold.push(() -> {
+			var flatL = a.newLabel();
+			a.bind(ropeL);
+			a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
+			a.load(8, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_ROPE_R));
+			a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, flatL);
+			a.movRR(8, Asm.R11, Asm.RDX);
+			loadHelpers(Asm.RAX);
+			a.callM(JitX64.mem(Asm.RAX, JitA64.H_STR_FLAT * 8));
+			a.movRR(8, Asm.RDX, Asm.R11);
+			a.jmp(back);
+			a.bind(flatL);
+			a.load(8, Asm.RDX, JitX64.mem(Asm.RDX, Val.STR_ROPE_L));
+			a.jmp(back);
+		});
+	}
+
 	function checkExc() {
 		aluRipConst(Asm.CMP, Asm.RAX, Val.EXC());
 		a.jcc(CC.E, excTarget());
@@ -1842,8 +1866,7 @@ class SsaX64 {
 				var dl = deoptLabels[ins.deoptId];
 				checkTag(rs, 3); a.jcc(CC.NE, dl);
 				untagPtr(Asm.RDX, rs);
-				a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
-				a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
+				emitStrLatin1(dl);
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
 				a.movzx8(Asm.RAX, JitX64.mem(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));
@@ -1855,8 +1878,7 @@ class SsaX64 {
 				var dl = deoptLabels[ins.deoptId];
 				checkTag(rs, 3); a.jcc(CC.NE, dl);
 				untagPtr(Asm.RDX, rs);
-				a.load(4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
-				a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, dl);
+				emitStrLatin1(dl);
 				a.movRR(4, Asm.RCX, Asm.RCX);
 				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(Asm.RDX, Val.STR_LEN)); a.jcc(CC.AE, dl);
 				a.movzx8(Asm.RCX, JitX64.mem(Asm.RDX, Val.STR_DATA, Asm.RCX, 1));

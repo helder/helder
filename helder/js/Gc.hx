@@ -395,9 +395,11 @@ class Gc {
 					if (m == 0) {
 						Mem.setI8(hdr, 5, 1);
 						markSlabHasMarked(p);
+						if (Mem.getU8(hdr, 4) == Val.GC_ROPE) pushGray(p);
 					}
 				} else if ((m & 1) == 0) {
 					Mem.setI8(hdr, 5, m | 1);
+					if (Mem.getU8(hdr, 4) == Val.GC_ROPE) pushGray(p);
 				}
 			} else {
 				markPtr(p);
@@ -451,9 +453,9 @@ class Gc {
 			var m = Mem.getU8(hdr, 5);
 			if ((m & 1) == 0) {
 				Mem.setI8(hdr, 5, m | 1);
-				// Leaf string: never push to markBuf
+				// Leaf string: never push to markBuf (a rope is not a leaf)
 				if (t == Val.T_ARR) markNewArrMajor(p);
-				else if (t != Val.T_STR) pushGray(p);
+				else if (t != Val.T_STR || Mem.getU8(hdr, 4) == Val.GC_ROPE) pushGray(p);
 			}
 		} else if (t == Val.T_SPEC && (v & Val.PTR_MASK()) > (5 : I64)) {
 			markPtrMajor(Val.asPtr(v));
@@ -761,6 +763,9 @@ class Gc {
 				if (!d.isNull()) markPtr(d);
 				var gk = Mem.getPtr(p, Val.SYM_GKEY);
 				if (!gk.isNull()) markPtr(gk);
+			case Val.GC_ROPE:
+				markPtr(Mem.getPtr(p, Val.STR_ROPE_L));
+				markPtr(Mem.getPtr(p, Val.STR_ROPE_R));
 			case _: // GC_STR is leaf
 		}
 	}
@@ -892,6 +897,8 @@ class Gc {
 			} else {
 				pushGray(tp);
 			}
+		} else if (Mem.getU8(tp, 4 - Val.GC_HDR) == Val.GC_ROPE) {
+			pushGray(tp);
 		}
 	}
 

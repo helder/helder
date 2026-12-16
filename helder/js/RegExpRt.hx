@@ -826,7 +826,7 @@ class RegExpRt {
 
 	public static function exec(self:I64, arg0:I64):I64 {
 		if (!isRegExp(self)) return Rt.throwError("TypeError", "Method RegExp.prototype.exec called on incompatible receiver");
-		var sPtr = Rt.toStrPtr(arg0);
+		var sPtr = Heap.flat(Rt.toStrPtr(arg0));
 		if (Rt.hasExc) return Val.EXC();
 		var o = Val.asPtr(self);
 		var e = getEntryPtr(o);
@@ -866,7 +866,7 @@ class RegExpRt {
 
 	public static function test(self:I64, arg0:I64):I64 {
 		if (!isRegExp(self)) return Rt.throwError("TypeError", "Method RegExp.prototype.test called on incompatible receiver");
-		var sPtr = Rt.toStrPtr(arg0);
+		var sPtr = Heap.flat(Rt.toStrPtr(arg0));
 		if (Rt.hasExc) return Val.EXC();
 		var o = Val.asPtr(self);
 		var e = getEntryPtr(o);
@@ -902,6 +902,7 @@ class RegExpRt {
 	}
 
 	public static function strMatch(sPtr:Ptr, rxArg:I64):I64 {
+		sPtr = Heap.flat(sPtr);
 		var rxVal = isRegExp(rxArg) ? rxArg : makeFromVals(rxArg, Val.UNDEF());
 		if (rxVal == Val.EXC()) return Val.EXC();
 		var o = Val.asPtr(rxVal);
@@ -943,6 +944,7 @@ class RegExpRt {
 	}
 
 	public static function strSearch(sPtr:Ptr, rxArg:I64):I64 {
+		sPtr = Heap.flat(sPtr);
 		var rxVal = isRegExp(rxArg) ? rxArg : makeFromVals(rxArg, Val.UNDEF());
 		if (rxVal == Val.EXC()) return Val.EXC();
 		var o = Val.asPtr(rxVal);
@@ -1069,13 +1071,14 @@ class RegExpRt {
 	}
 
 	public static function strReplace(sPtr:Ptr, rxVal:I64, repArg:I64):I64 {
+		sPtr = Heap.flat(sPtr);
 		var o = Val.asPtr(rxVal);
 		var e = getEntryPtr(o);
 		var comp = e.compiled;
 		var isFn = Val.isFn(repArg);
 		// Fast zero-StringBuf, zero-toHx Latin-1 replacement path (both global and non-global!)
 		if (!isFn && !Heap.strIsU16(sPtr)) {
-			var repPtr = Val.isStr(repArg) ? Val.asPtr(repArg) : Rt.toStrPtr(repArg);
+			var repPtr = Heap.flat(Val.isStr(repArg) ? Val.asPtr(repArg) : Rt.toStrPtr(repArg));
 			if (Rt.hasExc) return Val.EXC();
 			if (!Heap.strIsU16(repPtr)) {
 				var repLen = Heap.strLen(repPtr);
@@ -1377,6 +1380,7 @@ class RegExpRt {
 	}
 
 	public static function strSplit(sPtr:Ptr, rxVal:I64, lim:Int):I64 {
+		sPtr = Heap.flat(sPtr);
 		var out = Heap.newArr(0, Val.ARR_INLINE_VAL_CAP, Val.ELEM_VAL, Rt.arrProto);
 		if (lim == 0) return Val.ofArr(out);
 		var o = Val.asPtr(rxVal);
