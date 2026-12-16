@@ -3333,7 +3333,8 @@ class SsaX64 {
 				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
 				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, notInt); // kind != ELEM_INT(0)
 				getGprIn(ins.b, Asm.RDX);
-				cmpTint(Asm.RDX); a.jcc(CC.B, slow);
+				var firstPush = a.newLabel();
+				cmpTint(Asm.RDX); a.jcc(CC.B, firstPush);
 				a.load(8, Asm.R11, JitX64.mem(Asm.RCX, Val.ARR_DATA));
 				a.movRR(4, Asm.RAX, Asm.RAX);
 				a.store(4, JitX64.mem(Asm.R11, 0, Asm.RAX, 4), Asm.RDX);
@@ -3361,6 +3362,25 @@ class SsaX64 {
 				a.bind(done);
 				putGpr(ins.id, Asm.RAX);
 				cold.push(() -> {
+					// The first element of an empty int array in its inline storage, not an int: the array takes
+					// that element's kind (Heap.arrPush's transition). RCX = Arr*, RAX = len, RDX = value, R11 = data.
+					a.bind(firstPush);
+					a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.NE, slow);
+					a.lea(8, Asm.RAX, JitX64.mem(Asm.RCX, Val.ARR_INLINE));
+					a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11); a.jcc(CC.NE, slow);
+					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_CAP), Val.ARR_INLINE_VAL_CAP);
+					a.store(8, JitX64.mem(Asm.RAX, 0), Asm.RDX);
+					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_LEN), 1);
+					var isVal = a.newLabel();
+					aluRipConst(Asm.CMP, Asm.RDX, Val.TAG_MIN()); a.jcc(CC.AE, isVal);
+					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_KIND), Val.ELEM_DBL);
+					a.movRI(4, Asm.RAX, 1);
+					a.jmp(done);
+					a.bind(isVal);
+					a.storeI(4, JitX64.mem(Asm.RCX, Val.ARR_KIND), Val.ELEM_VAL);
+					a.movRI(4, Asm.RAX, 1);
+					emitWb(Asm.RCX, ins.b);
+					a.jmp(done);
 					a.bind(slow);
 					var saved = saveCallerRegs();
 					getGprIn(ins.a, Asm.RAX);

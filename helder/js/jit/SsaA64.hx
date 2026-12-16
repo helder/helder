@@ -3068,8 +3068,9 @@ class SsaA64 {
 				a.ldst(true, 4, false, false, 3, 16, Val.ARR_KIND);
 				ldr64(4, 16, Val.ARR_DATA);
 				a.cbz(false, 3, notInt, true); // kind != ELEM_INT(0)
+				var firstPush = a.newLabel();
 				cmpTint(valR);
-				a.bcond(Asm.LO, slow);
+				a.bcond(Asm.LO, firstPush);
 				a.ldstR(false, 4, false, false, valR, 4, 2, true, 6);
 				a.addSubI(0, false, d, 2, 1);
 				a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
@@ -3093,6 +3094,31 @@ class SsaA64 {
 				a.bind(done);
 				putGpr(ins.id, d);
 				cold.push(() -> {
+					// The first element of an empty int array in its inline storage, not an int: the array takes
+					// that element's kind (Heap.arrPush's transition). x16 = Arr*, w2 = len, x4 = data.
+					a.bind(firstPush);
+					a.cbz(false, 2, slow, true);
+					a.addSubI(0, true, 17, 16, Val.ARR_INLINE);
+					a.cmpR(true, 4, 17);
+					a.bcond(Asm.NE, slow);
+					a.movI(false, 3, Val.ARR_INLINE_VAL_CAP, 0);
+					a.ldst(false, 4, false, false, 3, 16, Val.ARR_CAP);
+					a.ldst(false, 8, false, true, valR, 17, 0);
+					var isVal = a.newLabel();
+					cmpTmin(valR);
+					a.bcond(Asm.HS, isVal);
+					a.movI(false, 3, Val.ELEM_DBL, 0);
+					a.ldst(false, 4, false, false, 3, 16, Val.ARR_KIND);
+					a.movI(false, d, 1, 0);
+					a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
+					a.bLabel(done);
+					a.bind(isVal);
+					a.movI(false, 3, Val.ELEM_VAL, 0);
+					a.ldst(false, 4, false, false, 3, 16, Val.ARR_KIND);
+					a.movI(false, d, 1, 0);
+					a.ldst(false, 4, false, false, d, 16, Val.ARR_LEN);
+					emitWb(16, ins.b);
+					a.bLabel(done);
 					a.bind(slow);
 					getGprIn(ins.a, 0);
 					getGprIn(ins.b, 1);
