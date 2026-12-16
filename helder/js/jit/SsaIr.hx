@@ -131,7 +131,7 @@ class SsaOp {
 	public static inline var STORE_ARR_F64   = 69; // a = data*(PTR), b = idx(I32), c = F64
 	public static inline var STORE_ARR_VAL   = 70; // a = data*(PTR), b = idx(I32), c = VAL
 	public static inline var LOAD_GLOB       = 71; // imm = slotIdx, deoptId -> VAL (deopt on HOLE)
-	public static inline var STORE_GLOB      = 72; // a = VAL, imm = slotIdx
+	public static inline var STORE_GLOB      = 72; // a = VAL, imm = slotIdx, deoptId (deopt unless the write state is GLOB_MANY)
 	public static inline var GET_PROP_IC     = 73; // a = VAL, imm = picIdx -> VAL (calls helper)
 	public static inline var SET_PROP_IC     = 74; // a = VAL, b = VAL, imm = picIdx (calls helper)
 	public static inline var GET_ELEM_IC     = 75; // a = VAL, b = VAL, imm = eicIdx -> VAL (calls helper)
@@ -2497,7 +2497,7 @@ class SsaBuilder {
 
 					case IrOp.SET_GLOB:
 						var sg = fn.addInst(b, SsaOp.STORE_GLOB, SsaRep.VAL);
-						sg.a = boxIfNeeded(readVal(ra)); sg.imm = c;
+						sg.a = boxIfNeeded(readVal(ra)); sg.imm = c; sg.deoptId = deoptAt(pc);
 
 					case IrOp.GET_UPVAL:
 						var lu = fn.addInst(b, SsaOp.LOAD_UPVAL, SsaRep.VAL);

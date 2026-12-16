@@ -337,8 +337,12 @@ class Ir {
 	public static var globalNameMap:Map<String, Int> = new Map();
 	public static var globalStrs:Array<Ptr> = []; // each slot's name, interned (Val.STR_GLOBAL: slot + 1); roots
 	// what reading or writing the slot as a binding must do beyond the slot (Rt.globalObj's attributes):
-	// GLOB_ACCESSOR (the property is an accessor: the slot is HOLE), GLOB_READONLY; 0 for a plain data property
-	public static var globalSpecial:Array<Int> = [];
+	// GLOB_ACCESSOR (the property is an accessor: the slot is HOLE), GLOB_READONLY; 0 for a plain data property.
+	// GLOB_ACCESSOR and GLOB_READONLY are kept in the high nibble of the global's write-state byte (below), so
+	// that compiled code tests them and the write state with one compare: a store is plain only where the byte
+	// is GLOB_MANY. The other bits are in globalAttrs.
+	public static var globalSpecial(default, never):GlobalSpecial = new GlobalSpecial();
+	public static var globalAttrs:Array<Int> = []; // each global's GLOB_HIDDEN | GLOB_PERMANENT
 	public static inline var GLOB_ACCESSOR = 1;
 	public static inline var GLOB_READONLY = 2;
 	// (not a binding's concern, the rest of a data property's attributes, kept here rather than in Rt's side
@@ -365,7 +369,7 @@ class Ir {
 	public static inline var GLOB_STATE_OFF = -9; // + -id
 
 	public static inline function globalState(id:Int):Int {
-		return Mem.getU8(globals, GLOB_STATE_OFF - id);
+		return Mem.getU8(globals, GLOB_STATE_OFF - id) & 15;
 	}
 
 	public static inline function globalEpoch():Int {
@@ -382,7 +386,7 @@ class Ir {
 
 	// Optimized code being compiled folds global `id` (in GLOB_ONCE or GLOB_ASSUMED) to its current value.
 	public static inline function assumeGlobal(id:Int) {
-		Mem.setI8(globals, GLOB_STATE_OFF - id, GLOB_ASSUMED);
+		Mem.setI8(globals, GLOB_STATE_OFF - id, (Mem.getU8(globals, GLOB_STATE_OFF - id) & 0xF0) | GLOB_ASSUMED);
 	}
 
 	// Every proto epoch bump bumps the globals epoch too, so optimized code checks the globals epoch alone
@@ -392,9 +396,9 @@ class Ir {
 	}
 
 	public static inline function noteGlobalWrite(id:Int) {
-		var st = Mem.getU8(globals, GLOB_STATE_OFF - id);
+		var b = Mem.getU8(globals, GLOB_STATE_OFF - id), st = b & 15;
 		if (st == GLOB_ASSUMED) Mem.setI32(globals, GLOB_EPOCH_OFF, Mem.getI32(globals, GLOB_EPOCH_OFF) + 1);
-		if (st != GLOB_MANY) Mem.setI8(globals, GLOB_STATE_OFF - id, st == GLOB_UNWRITTEN ? GLOB_ONCE : GLOB_MANY);
+		if (st != GLOB_MANY) Mem.setI8(globals, GLOB_STATE_OFF - id, (b & 0xF0) | (st == GLOB_UNWRITTEN ? GLOB_ONCE : GLOB_MANY));
 	}
 
 	static function allocGlobals(cap:Int):Ptr {
@@ -415,7 +419,7 @@ class Ir {
 		globalDeclared = [];
 		globalNameMap = new Map();
 		globalStrs = [];
-		globalSpecial = [];
+		globalAttrs = [];
 		globalCap = 4096;
 		globals = allocGlobals(globalCap);
 	}
@@ -445,7 +449,7 @@ class Ir {
 		var str = Heap.internHx(name);
 		Mem.setI32(str, Val.STR_GLOBAL, id + 1);
 		globalStrs.push(str);
-		globalSpecial.push(0);
+		globalAttrs.push(0);
 		globalNameMap.set(name, id);
 		return id;
 	}
@@ -1801,5 +1805,22 @@ class Ir {
 		p.ctorInlineN = (p.isDerivedCtor || hasThisCall || thisSetProps > 4) ? 8 : (thisSetProps > 0 && thisSetProps <= 2 ? 2 : 4);
 
 		return p;
+	}
+}
+
+// Ir.globalSpecial: global id's attribute bits: GLOB_ACCESSOR and GLOB_READONLY in the high nibble of its
+// write-state byte, GLOB_HIDDEN and GLOB_PERMANENT in Ir.globalAttrs
+@:hxmc.unsafe(gc)
+abstract GlobalSpecial(Int) {
+	public inline function new() this = 0;
+
+	@:arrayAccess inline function get(id:Int):Int
+		return (Mem.getU8(Ir.globals, Ir.GLOB_STATE_OFF - id) >> 4) | Ir.globalAttrs[id];
+
+	@:arrayAccess inline function set(id:Int, bits:Int):Int {
+		var binding = bits & (Ir.GLOB_ACCESSOR | Ir.GLOB_READONLY);
+		Mem.setI8(Ir.globals, Ir.GLOB_STATE_OFF - id, (Mem.getU8(Ir.globals, Ir.GLOB_STATE_OFF - id) & 15) | (binding << 4));
+		Ir.globalAttrs[id] = bits & ~(Ir.GLOB_ACCESSOR | Ir.GLOB_READONLY);
+		return bits;
 	}
 }

@@ -59,16 +59,6 @@ class JitX64 {
 	inline function slotFn():Int return slotBase;
 	inline function slotGlob():Int return slotBase - 8;
 
-	// After an inline store to global c, with the globals base in `base`: its write state (Ir.globalState)
-	// becomes GLOB_MANY, bumping the globals epoch first if optimized code assumed it constant.
-	public static function markGlobStored(a:Asm, base:Int, c:Int) {
-		var skip = a.newLabel();
-		a.aluMI(Asm.CMP, 1, mem(base, Ir.GLOB_STATE_OFF - c), Ir.GLOB_ASSUMED);
-		a.jcc(CC.NE, skip);
-		a.aluMI(Asm.ADD, 4, mem(base, Ir.GLOB_EPOCH_OFF), 1);
-		a.bind(skip);
-		a.storeI(1, mem(base, Ir.GLOB_STATE_OFF - c), Ir.GLOB_MANY);
-	}
 	inline function slotTmp0():Int return slotBase - 16;
 	inline function slotTmp1():Int return slotBase - 24;
 	inline function slotTmp2():Int return slotBase - 32;
@@ -1265,35 +1255,43 @@ class JitX64 {
 			case IrOp.SWITCH_INT:
 				emitSwitchInt(ra, c);
 
-			case IrOp.GET_GLOB:
-				var undefL = a.newLabel();
+			case IrOp.GET_GLOB | IrOp.GET_GLOB_UNDEF:
+				var slow = a.newLabel(), done = a.newLabel();
 				a.load(8, Asm.RCX, mem(Asm.RBP, slotGlob()));
 				a.load(8, Asm.RAX, mem(Asm.RCX, c * 8));
 				movI64(Asm.RDX, Val.HOLE());
 				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
-				a.jcc(CC.E, undefL);
+				a.jcc(CC.E, slow);
+				a.bind(done);
 				storeV(ra, Asm.RAX);
+				var forTypeof = op == IrOp.GET_GLOB_UNDEF ? 1 : 0;
 				addCold(() -> {
-					a.bind(undefL);
+					// (an accessor of the global object: its getter; else a ReferenceError, or undefined for typeof)
+					a.bind(slow);
 					a.movRI(4, argReg(0), c);
-					callHelper(JitA64.H_REF_ERR);
-					a.jmp(excLabel);
+					a.movRI(4, argReg(1), forTypeof);
+					callHelper(JitA64.H_GLOB_GET); checkExc();
+					a.jmp(done);
 				});
 
-			case IrOp.GET_GLOB_UNDEF:
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotGlob()));
-				a.load(8, Asm.RAX, mem(Asm.RCX, c * 8));
-				movI64(Asm.RDX, Val.HOLE());
-				movI64(Asm.R8, Val.UNDEF());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
-				a.cmovRR(CC.E, 8, Asm.RAX, Asm.R8);
-				storeV(ra, Asm.RAX);
-
 			case IrOp.SET_GLOB:
+				// inline only where the write state is GLOB_MANY (no attribute bits): else hGlobSet
+				var slow = a.newLabel(), done = a.newLabel();
 				loadV(Asm.RAX, ra);
 				a.load(8, Asm.RCX, mem(Asm.RBP, slotGlob()));
+				a.aluMI(Asm.CMP, 1, mem(Asm.RCX, Ir.GLOB_STATE_OFF - c), Ir.GLOB_MANY);
+				a.jcc(CC.NE, slow);
 				a.store(8, mem(Asm.RCX, c * 8), Asm.RAX);
-				markGlobStored(a, Asm.RCX, c);
+				a.bind(done);
+				var strict = p.strict ? 1 : 0;
+				addCold(() -> {
+					a.bind(slow);
+					a.movRR(8, argReg(1), Asm.RAX);
+					a.movRI(4, argReg(0), c);
+					a.movRI(4, argReg(2), strict);
+					callHelper(JitA64.H_GLOB_SET); checkExc();
+					a.jmp(done);
+				});
 
 			case IrOp.GLOBAL_DECL:
 				flushPin();
@@ -1303,6 +1301,7 @@ class JitX64 {
 				a.load(8, argReg(3), mem(Asm.RBP, slotFn()));
 				callHelper(JitA64.H_GLOB_DECL);
 				reloadPin();
+				checkExc();
 
 			case IrOp.GET_PROP:
 				if (!skipProp[pc]) emitGetPropIC(ra, rb, c);
@@ -1363,8 +1362,7 @@ class JitX64 {
 				loadV(argReg(0), ra);
 				loadV(argReg(1), rb);
 				loadV(argReg(2), c);
-				movPtr(argReg(3), Ptr.nil());
-				callHelper(JitA64.H_SET_ELEM); checkExc();
+				callHelper(JitA64.H_DEF_ELEM); checkExc();
 
 			case IrOp.APPEND_ARR:
 				loadV(argReg(0), ra);
