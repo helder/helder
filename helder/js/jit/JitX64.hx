@@ -965,6 +965,8 @@ class JitX64 {
 				addCold(() -> {
 					a.bind(slow);
 					loadV(argReg(0), ra);
+					callHelper(JitA64.H_TO_NUM); checkExc(); // ++x is ToNumber(x) + 1, never a string concat
+					a.movRR(8, argReg(0), Asm.RAX);
 					movI64(argReg(1), Val.ofInt(1));
 					callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB); checkExc();
 					a.jmp(done);

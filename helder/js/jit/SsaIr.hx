@@ -1433,7 +1433,17 @@ class SsaBuilder {
 
 					case IrOp.INC | IrOp.DEC:
 						var va = readVal(ra);
-						if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
+						if (p.hasDeoptedPc(pc)) {
+							// generic once the number paths deopted: ToNumber(x) +/- 1
+							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
+							var one = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+							one.imm64 = Val.ofInt(1);
+							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							bh.a = tn.id; bh.b = one.id;
+							bh.imm = op == IrOp.INC ? JitA64.H_ADD : JitA64.H_SUB;
+							cur[ra] = bh.id;
+						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
 							var one = fn.addInst(b, SsaOp.CONST_F64, SsaRep.F64);
 							one.imm64 = Val.ofDbl(1.0);
@@ -1541,7 +1551,15 @@ class SsaBuilder {
 
 					case IrOp.NEG:
 						var va = readVal(rb);
-						if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
+						if (p.hasDeoptedPc(pc)) {
+							// generic once the number paths deopted: ToNumber(x), negated as a double
+							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
+							var fa = ensureF64(tn.id, pc);
+							var r = fn.addInst(b, SsaOp.NEG_F64, SsaRep.F64);
+							r.a = fa;
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
 							var r = fn.addInst(b, SsaOp.NEG_F64, SsaRep.F64);
 							r.a = fa;

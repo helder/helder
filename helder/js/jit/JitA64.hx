@@ -2349,6 +2349,7 @@ class JitA64 {
 					a.bind(slow);
 					loadV(0, rb);
 					callHelper(H_TO_NUM);
+					checkExc();
 					a.pair(false, 0, 1, Asm.SP, -16, 1);
 					movI64(1, Val.ofInt(isInc ? 1 : -1));
 					callHelper(H_ADD);
@@ -2483,11 +2484,18 @@ class JitA64 {
 					storeV(ra, 0);
 					setKnownInt(ra, false);
 					addCold(() -> {
+						// -x is ToNumber(x) with the sign flipped (0 - x would give +0 for a zero)
 						a.bind(slow);
-						movI64(0, Val.ofDbl(0.0));
-						if (r1 != 1) a.movR(true, 1, r1);
-						callHelper(H_SUB);
+						loadV(0, rb);
+						callHelper(H_TO_NUM);
 						checkExc();
+						var sDbl = a.newLabel();
+						a.cmpR(true, 0, R_TINT);
+						a.bcond(Asm.LO, sDbl);
+						a.scvtf(false, Asm.D0, 0);
+						a.fmovToGpr(0, Asm.D0);
+						a.bind(sDbl);
+						a.logicI(2, true, 0, 0, 0, 0x80000000);
 						a.bLabel(done);
 					});
 				}
@@ -3195,6 +3203,7 @@ class JitA64 {
 		addCold(() -> {
 			a.bind(slow);
 			callHelper(H_TO_NUM);
+			checkExc();
 			a.bLabel(done);
 		});
 	}
@@ -3443,19 +3452,19 @@ class JitA64 {
 			a.bcond(Asm.LO, slow);
 			a.scvtf(false, Asm.D0, r1);
 			a.bLabel(gotA);
+			// ToNumber(x), then negated at gotA (0 - x would give +0 for a zero)
 			a.bind(slow);
-			movI64(0, Val.ofDbl(0.0));
-			loadV(1, rb);
-			callHelper(H_SUB);
+			loadV(0, rb);
+			callHelper(H_TO_NUM);
 			checkExc();
 			var sIsInt = a.newLabel();
 			a.cmpR(true, 0, R_TINT);
 			a.bcond(Asm.HS, sIsInt);
-			a.fmovFromGpr(dDst, 0);
-			a.bLabel(done);
+			a.fmovFromGpr(Asm.D0, 0);
+			a.bLabel(gotA);
 			a.bind(sIsInt);
-			a.scvtf(false, dDst, 0);
-			a.bLabel(done);
+			a.scvtf(false, Asm.D0, 0);
+			a.bLabel(gotA);
 		});
 	}
 
