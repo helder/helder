@@ -151,6 +151,7 @@ neither side sees the other's later writes.
 | engine, with [[Construct]], `prototype`, static private methods | 26548 | 63.4% |
 | engine, with built-ins' properties not enumerable | 26699 | 63.8% |
 | engine, with async generators, `for await`, async `yield*` | 30329 | 72.4% |
+| engine, with Array's iteration methods by the spec, HasProperty | 31115 | 74.3% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -374,6 +375,20 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: Array.prototype's iteration methods (forEach, map, filter, some,
+  every, find*, reduce*, indexOf, lastIndexOf, includes, at) by the spec in
+  `ArrayRt.hx`, ported from `Arrays.hx` (ToObject, LengthOfArrayLike,
+  HasProperty/Get, ArraySpeciesCreate, CreateDataPropertyOrThrow), with
+  dense-array fast paths; %TypedArray%'s with their own ids
+  (ValidateTypedArray, TypedArraySpeciesCreate). `Rt.hasProperty`, which
+  the `in` operator now uses (through prototypes that are arrays,
+  functions or proxies; a host object's own items; a primitive a TypeError, now that both JIT tiers check after IN_OP). `@@species` getters;
+  `constructor` on the eleven built-in prototypes that had none;
+  `new Array` and subclasses honour newTarget. A built-in whose
+  properties became a dictionary (an accessor) has them marked as a
+  prototype's, so that reads are cached by value per epoch. Gaps: an array index defined with attributes other
+  than the defaults stays in the side properties (dictionary elements
+  are to come); `Array.from`/`of` ignore `this` (74.3%).
 - Dec 16: async generators (a queue of requests; `next`/`return`/`throw`
   return promises; the body runs on the async functions' machinery, an
   await suspending it, a yield settling the head request), `for await`

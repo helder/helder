@@ -1202,7 +1202,7 @@ class JitX64 {
 
 			case IrOp.IN_OP:
 				loadV(argReg(0), rb); loadV(argReg(1), c);
-				callHelper(JitA64.H_IN_OP);
+				callHelper(JitA64.H_IN_OP); checkExc();
 				storeV(ra, Asm.RAX);
 
 			case IrOp.INSTANCEOF:

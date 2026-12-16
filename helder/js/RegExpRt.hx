@@ -141,6 +141,7 @@ class RegExpRt {
 
 		var rxCtor = Rt.makeNativeFn(Rt.B_RX_CTOR, 2);
 		Rt.defineCtorProto(rxCtor, regExpProto);
+		Rt.defineSpecies(rxCtor);
 		Rt.objSetOwn(Val.asPtr(regExpProto), Rt.sConstructor, rxCtor);
 		Rt.markNonEnum(regExpProto, Rt.sConstructor);
 		Ir.setGlobal("RegExp", rxCtor);
