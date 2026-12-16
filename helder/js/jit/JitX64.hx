@@ -41,6 +41,17 @@ class JitX64 {
 	var slotBase:Int = -48;
 	inline function slotFn():Int return slotBase;
 	inline function slotGlob():Int return slotBase - 8;
+
+	// After an inline store to global c, with the globals base in `base`: its write state (Ir.globalState)
+	// becomes GLOB_MANY, bumping the globals epoch first if optimized code assumed it constant.
+	public static function markGlobStored(a:Asm, base:Int, c:Int) {
+		var skip = a.newLabel();
+		a.aluMI(Asm.CMP, 1, new M(base, Ir.GLOB_STATE_OFF - c), Ir.GLOB_ASSUMED);
+		a.jcc(CC.NE, skip);
+		a.aluMI(Asm.ADD, 4, new M(base, Ir.GLOB_EPOCH_OFF), 1);
+		a.bind(skip);
+		a.storeI(1, new M(base, Ir.GLOB_STATE_OFF - c), Ir.GLOB_MANY);
+	}
 	inline function slotTmp0():Int return slotBase - 16;
 	inline function slotTmp1():Int return slotBase - 24;
 	inline function slotTmp2():Int return slotBase - 32;
@@ -1150,6 +1161,7 @@ class JitX64 {
 				loadV(Asm.RAX, ra);
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
 				a.store(8, new M(Asm.RCX, c * 8), Asm.RAX);
+				markGlobStored(a, Asm.RCX, c);
 
 			case IrOp.GLOBAL_DECL:
 				flushPin();

@@ -257,6 +257,7 @@ class SsaInline {
 			nd.retVreg = cd.parentDeoptId >= 0 ? cd.retVreg : callIns.callDstVreg;
 			nd.isCtor = cd.parentDeoptId >= 0 ? cd.isCtor : isCtor;
 			nd.ctorThisValId = cd.parentDeoptId >= 0 ? mapVal(cd.ctorThisValId) : ctorThisVal;
+			nd.weak = cd.weak;
 			deoptMap[cd.id] = ndId;
 		}
 		function mapDeopt(id:Int):Int return (id >= 0 && id < deoptMap.length) ? deoptMap[id] : -1;
@@ -298,6 +299,7 @@ class SsaInline {
 				ni.deoptId = mapDeopt(ci.deoptId);
 				ni.callPreDeopt = mapDeopt(ci.callPreDeopt);
 				ni.callPostDeopt = mapDeopt(ci.callPostDeopt);
+				ni.epochDeopt = mapDeopt(ci.epochDeopt);
 				if (ci.args != null) {
 					ni.args = [for (a in ci.args) mapVal(a)];
 				}

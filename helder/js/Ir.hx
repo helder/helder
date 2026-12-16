@@ -318,8 +318,50 @@ class Ir {
 	public static var globalDeclared:Array<Int> = []; // -1=undeclared, 0=var, 1=func, 2=let, 3=const
 	public static var globalNameMap:Map<String, Int> = new Map();
 	public static var globalStrs:Array<Ptr> = [];
-	public static var globals:Ptr = Ptr.nil(); // Val[globalCap]
+	public static var globals:Ptr = Ptr.nil(); // Val[globalCap], preceded by one write-state byte per global
 	public static var globalCap:Int = 0;
+
+	// Below the value array: the globals epoch (I32 at globals[-8]) and one write-state byte per global
+	// (globals[-9 - id]): GLOB_UNWRITTEN, GLOB_ONCE, GLOB_MANY (sticky), or GLOB_ASSUMED: written once and
+	// folded to its value by optimized code, which checks the epoch is unchanged (SsaOp.GUARD_GLOB_EPOCH).
+	// Every write steps the state (noteGlobalWrite; code the JIT tiers compile does the same inline), and a
+	// write to an assumed global bumps the epoch first.
+	public static inline var GLOB_UNWRITTEN = 0;
+	public static inline var GLOB_ONCE = 1;
+	public static inline var GLOB_MANY = 2;
+	public static inline var GLOB_ASSUMED = 3;
+	public static inline var GLOB_EPOCH_OFF = -8;
+	public static inline var GLOB_STATE_OFF = -9; // + -id
+
+	public static inline function globalState(id:Int):Int {
+		return Mem.getU8(globals, GLOB_STATE_OFF - id);
+	}
+
+	public static inline function globalEpoch():Int {
+		return Mem.getI32(globals, GLOB_EPOCH_OFF);
+	}
+
+	// Optimized code being compiled folds global `id` (in GLOB_ONCE or GLOB_ASSUMED) to its current value.
+	public static inline function assumeGlobal(id:Int) {
+		Mem.setI8(globals, GLOB_STATE_OFF - id, GLOB_ASSUMED);
+	}
+
+	public static inline function noteGlobalWrite(id:Int) {
+		var st = Mem.getU8(globals, GLOB_STATE_OFF - id);
+		if (st == GLOB_ASSUMED) Mem.setI32(globals, GLOB_EPOCH_OFF, Mem.getI32(globals, GLOB_EPOCH_OFF) + 1);
+		if (st != GLOB_MANY) Mem.setI8(globals, GLOB_STATE_OFF - id, st == GLOB_UNWRITTEN ? GLOB_ONCE : GLOB_MANY);
+	}
+
+	static function allocGlobals(cap:Int):Ptr {
+		var block = LibC.malloc(((8 + cap + cap * 8) : I64));
+		var g = block.add(8 + cap);
+		Mem.setI32(g, GLOB_EPOCH_OFF, 1);
+		for (i in 0...cap) {
+			Mem.setI8(g, GLOB_STATE_OFF - i, GLOB_UNWRITTEN);
+			Mem.setI64(g, i * 8, Val.HOLE());
+		}
+		return g;
+	}
 
 	public static function initGlobals() {
 		protos = [];
@@ -328,8 +370,7 @@ class Ir {
 		globalNameMap = new Map();
 		globalStrs = [];
 		globalCap = 4096;
-		globals = LibC.malloc((globalCap * 8 : I64));
-		for (i in 0...globalCap) Mem.setI64(globals, i * 8, Val.HOLE());
+		globals = allocGlobals(globalCap);
 	}
 
 	public static function internGlobal(name:String):Int {
@@ -338,10 +379,13 @@ class Ir {
 		var id = globalNames.length;
 		if (id >= globalCap) {
 			var ncap = globalCap * 2;
-			var ng = LibC.malloc((ncap * 8 : I64));
-			for (i in 0...globalCap) Mem.setI64(ng, i * 8, Mem.getI64(globals, i * 8));
-			for (i in globalCap...ncap) Mem.setI64(ng, i * 8, Val.HOLE());
-			LibC.free(globals);
+			var ng = allocGlobals(ncap);
+			Mem.setI32(ng, GLOB_EPOCH_OFF, Mem.getI32(globals, GLOB_EPOCH_OFF));
+			for (i in 0...globalCap) {
+				Mem.setI8(ng, GLOB_STATE_OFF - i, Mem.getU8(globals, GLOB_STATE_OFF - i));
+				Mem.setI64(ng, i * 8, Mem.getI64(globals, i * 8));
+			}
+			LibC.free(globals.add(-8 - globalCap));
 			globals = ng;
 			globalCap = ncap;
 			if (!JitA64.helpersTable.isNull()) {
@@ -357,6 +401,7 @@ class Ir {
 
 	public static inline function setGlobal(name:String, val:I64):Int {
 		var id = internGlobal(name);
+		noteGlobalWrite(id);
 		Mem.setI64(globals, id * 8, val);
 		return id;
 	}
@@ -366,6 +411,7 @@ class Ir {
 	}
 
 	public static inline function setGlobalSlot(id:Int, val:I64) {
+		noteGlobalWrite(id);
 		Mem.setI64(globals, id * 8, val);
 	}
 

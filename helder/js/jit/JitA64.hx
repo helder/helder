@@ -750,6 +750,7 @@ class JitA64 {
 		for (e in p.globalDecls[declIdx]) {
 			Ir.globalDeclared[e.slot] = e.kind;
 			if (e.kind == 1 && e.childProtoId >= 0) {
+				Ir.noteGlobalWrite(e.slot);
 				Mem.setI64(Ir.globals, e.slot * 8, Vm.makeClosure(e.childProtoId, p, regs, upvals));
 			} else if (Mem.getI64(Ir.globals, e.slot * 8) == Val.HOLE()) {
 				Mem.setI64(Ir.globals, e.slot * 8, Val.UNDEF());
@@ -1301,6 +1302,32 @@ class JitA64 {
 		else { a.movI(true, 16, bytes, 0); a.addSubR(0, true, Asm.SP, Asm.SP, 16); }
 	}
 	function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
+
+	// x17 = &write-state byte of global c (Ir.globalState) from the globals base in `base`
+	static function globStateAddr(a:Asm, base:Int, c:Int) {
+		var k = c - Ir.GLOB_STATE_OFF;
+		if (k < 4096) a.addSubI(2, true, 17, base, k);
+		else { a.movI(true, 17, k, 0); a.addSubR(2, true, 17, base, 17); }
+	}
+
+	// After an inline store to global c, with the globals base in x16: its write state becomes GLOB_MANY,
+	// bumping the globals epoch first if optimized code assumed it constant. reloadBase puts the base back in x16.
+	// Clobbers x16, x17.
+	public static function markGlobStored(a:Asm, c:Int, reloadBase:Void->Void) {
+		var skip = a.newLabel();
+		globStateAddr(a, 16, c);
+		a.ldst(true, 1, false, false, 16, 17, 0);
+		a.cmpI(false, 16, Ir.GLOB_ASSUMED);
+		a.bcond(Asm.NE, skip);
+		reloadBase();
+		a.ldst(true, 4, false, false, 17, 16, Ir.GLOB_EPOCH_OFF);
+		a.addSubI(0, false, 17, 17, 1);
+		a.ldst(false, 4, false, false, 17, 16, Ir.GLOB_EPOCH_OFF);
+		globStateAddr(a, 16, c);
+		a.bind(skip);
+		a.movI(false, 16, Ir.GLOB_MANY, 0);
+		a.ldst(false, 1, false, false, 16, 17, 0);
+	}
 	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
 
 	// Load/store with arbitrary signed offset from base reg (handles offsets outside ldst range via scratch x15)
@@ -2757,6 +2784,8 @@ class JitA64 {
 				var r1 = regOf(ra, 0);
 				if (usesGlob) str64(r1, R_GLOB, c * 8)
 				else { ldr64(16, R_HELP, H_CONST_GLOBALS * 8); str64(r1, 16, c * 8); }
+				if (usesGlob) a.movR(true, 16, R_GLOB);
+				markGlobStored(a, c, () -> if (usesGlob) a.movR(true, 16, R_GLOB) else ldr64(16, R_HELP, H_CONST_GLOBALS * 8));
 
 			case IrOp.GLOBAL_DECL:
 				flushPins();

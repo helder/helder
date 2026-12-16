@@ -124,7 +124,7 @@ class Bridge {
 		vmRoots = nextRoots;
 		// Clear user-added globals & lexical declarations from previous document
 		for (i in baseGlobalCount...Ir.globalNames.length) {
-			Mem.setI64(Ir.globals, i * 8, Val.HOLE());
+			Ir.setGlobalSlot(i, Val.HOLE());
 			Ir.globalDeclared[i] = -1;
 		}
 		// Immediately sweep unreachable DOM host wrappers so previous Document/Elements can be freed

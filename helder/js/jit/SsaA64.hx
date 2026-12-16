@@ -46,7 +46,7 @@ class SsaA64 {
 		for (bid in ssa.rpo) {
 			for (ins in ssa.blocks[bid].insts) {
 				if (ins.dead) continue;
-				if (ins.op == SsaOp.LOAD_GLOB || ins.op == SsaOp.STORE_GLOB || SsaOp.clobbersCallerRegsInst(ssa, ins)) {
+				if (ins.op == SsaOp.LOAD_GLOB || ins.op == SsaOp.STORE_GLOB || ins.op == SsaOp.GUARD_GLOB_EPOCH || SsaOp.clobbersCallerRegsInst(ssa, ins)) {
 					canUseGlobReg = false; break;
 				}
 			}
@@ -1781,6 +1781,14 @@ class SsaA64 {
 			case SsaOp.STORE_GLOB:
 				var rv = getGpr(ins.a, 0);
 				str64(rv, R_GLOB, ins.imm * 8);
+				a.movR(true, 16, R_GLOB);
+				JitA64.markGlobStored(a, ins.imm, () -> a.movR(true, 16, R_GLOB));
+
+			case SsaOp.GUARD_GLOB_EPOCH:
+				a.ldst(true, 4, false, false, 16, R_GLOB, Ir.GLOB_EPOCH_OFF);
+				if (ins.imm < 4096) a.cmpI(false, 16, ins.imm);
+				else { a.movI(false, 17, ins.imm, 0); a.cmpR(false, 16, 17); }
+				a.bcond(Asm.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
 			case SsaOp.GET_PROP_POLY:

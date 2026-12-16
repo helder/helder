@@ -845,6 +845,7 @@ class Vm {
 					Mem.setI64(regs, a * 8, v == Val.HOLE() ? Val.UNDEF() : v);
 
 				case IrOp.SET_GLOB:
+					Ir.noteGlobalWrite(c);
 					Mem.setI64(globals, c * 8, Mem.getI64(regs, a * 8));
 
 				case IrOp.GLOBAL_DECL:
@@ -852,6 +853,7 @@ class Vm {
 					for (e in entries) {
 						Ir.globalDeclared[e.slot] = e.kind;
 						if (e.kind == 1 && e.childProtoId >= 0) {
+							Ir.noteGlobalWrite(e.slot);
 							Mem.setI64(globals, e.slot * 8, makeClosure(e.childProtoId, p, regs, upvals));
 						} else if (e.kind == 0) {
 							if (Mem.getI64(globals, e.slot * 8) == Val.HOLE()) Mem.setI64(globals, e.slot * 8, Val.UNDEF());

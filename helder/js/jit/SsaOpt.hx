@@ -40,6 +40,7 @@ class SsaOpt {
 			if (b.termB >= 0) uses[b.termB]++;
 		}
 		for (d in fn.deopts) {
+			if (d.weak) continue; // fused-away values are marked dead, which runGvn's deoptAlive sees
 			for (dv in d.vals) if (dv >= 0) uses[dv]++;
 			if (d.fnValId >= 0) uses[d.fnValId]++;
 			if (d.ctorThisValId >= 0) uses[d.ctorThisValId]++;
@@ -1380,6 +1381,10 @@ class SsaOpt {
 								eligible = (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
+							case SsaOp.GUARD_GLOB_EPOCH:
+								eligible = (L.killMask & KILL_GLOB) == 0;
+								needsGuardDeopt = true;
+
 							case SsaOp.GUARD_ARR:
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_ARR_META) == 0;
 								needsGuardDeopt = true;
@@ -1573,6 +1578,47 @@ class SsaOpt {
 			return km;
 		}
 
+		// Epoch guards (GUARD_EPOCH, GUARD_GLOB_EPOCH) check state only a call can change, so they are keyed on
+		// globEp. Each globEp value starts at one point that dominates all code carrying it: after a call, or at a
+		// block entry. Where that point has a deopt snapshot (after a call that was not inlined, or a loop header's
+		// entry), the epoch's first guard moves there and covers its whole region, every branch arm included.
+		var epAnchor:Map<Int, {blk:Int, after:Int, call:SsaInst, deopt:Int}> = new Map();
+		var epGuards:Map<String, Bool> = new Map(); // never undone: globEp values are unique
+		var epMoves:Array<{blk:Int, after:Int, g:SsaInst}> = [];
+		// A stored snapshot (callPostDeopt, epochDeopt) may name values passes have since removed (SRA does not
+		// rewrite epochDeopt): use it only if every value along its chain is still there.
+		function liveVal(v:Int):Bool return v < 0 || !fn.insts[resolve(v)].dead;
+		function deoptAlive(did:Int):Bool {
+			while (did >= 0) {
+				var d = fn.deopts[did];
+				for (v in d.vals) if (!liveVal(v)) return false;
+				if (!liveVal(d.fnValId) || !liveVal(d.ctorThisValId)) return false;
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					if (!liveVal(vo.ntValId)) return false;
+					for (v in vo.fieldVals) if (!liveVal(v)) return false;
+				}
+				did = d.parentDeoptId;
+			}
+			return true;
+		}
+		function postCallDeopt(ci:SsaInst):Int {
+			if (!deoptAlive(ci.callPostDeopt)) return -1;
+			var pd = fn.deopts[ci.callPostDeopt];
+			var vr = pd.vregs.copy(), vl = pd.vals.copy();
+			if (pd.retVreg >= 0) return -1;
+			if (ci.callDstVreg >= 0) { vr.push(ci.callDstVreg); vl.push(ci.id); }
+			var ndId = fn.addDeopt(pd.pc, vr, vl);
+			var nd = fn.deopts[ndId];
+			nd.protoId = pd.protoId;
+			nd.fnValId = pd.fnValId;
+			nd.parentDeoptId = pd.parentDeoptId;
+			nd.retVreg = pd.retVreg;
+			nd.isCtor = pd.isCtor;
+			nd.ctorThisValId = pd.ctorThisValId;
+			nd.virtObjs = pd.virtObjs != null ? pd.virtObjs.copy() : null;
+			return ndId;
+		}
+
 		var localShape:Map<Int, Int> = new Map();
 		var localPtr:Map<Int, Int> = new Map();
 		var ptrToObj:Map<Int, Int> = new Map();
@@ -1606,6 +1652,8 @@ class SsaOpt {
 		}
 		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int) {
 			var b = fn.blocks[bid];
+			var inGlobEp = globEp;
+			var helperEp = -1; // the epoch a helper (not a call) in this block started, until its op ends
 			var mapMark = undoKeys.length;
 			var slotMark = undoSlotK.length;
 			var guardMark = undoGuardK.length;
@@ -1678,6 +1726,8 @@ class SsaOpt {
 				}
 			}
 
+			if (globEp != inGlobEp && b.entryDeoptId >= 0) epAnchor.set(globEp, {blk: bid, after: -1, call: null, deopt: b.entryDeoptId});
+
 			for (ins in b.insts) {
 				if (ins.dead) continue;
 				if (ins.a >= 0) ins.a = resolve(ins.a);
@@ -1688,6 +1738,11 @@ class SsaOpt {
 				}
 
 				var op = ins.op;
+
+				// The end of the bytecode op whose helper just started this epoch: anchor the epoch here. (Only that
+				// epoch: an anchor must dominate all code carrying its epoch, so it can only be where the epoch starts.)
+				if (ins.epochDeopt >= 0 && globEp == helperEp && !SsaOp.isCall(op) && deoptAlive(ins.epochDeopt))
+					epAnchor.set(globEp, {blk: bid, after: ins.id, call: null, deopt: ins.epochDeopt});
 
 				// Constant folding for I32 pure ops
 				if (ins.a >= 0 && ins.b >= 0 && fn.insts[ins.a].op == SsaOp.CONST_I32 && fn.insts[ins.b].op == SsaOp.CONST_I32) {
@@ -1939,8 +1994,23 @@ class SsaOpt {
 						noResultGuard = true;
 					case SsaOp.GUARD_ARR:
 						key = "ga:" + arrEp + ":" + ins.a + ":" + ins.imm;
-					case SsaOp.GUARD_EPOCH:
-						key = "ge:" + shapeEp + ":" + ins.imm;
+					case SsaOp.GUARD_EPOCH | SsaOp.GUARD_GLOB_EPOCH:
+						var ek = (op == SsaOp.GUARD_EPOCH ? "ge:" : "gg:") + globEp + ":" + ins.imm;
+						if (epGuards.exists(ek)) {
+							ins.dead = true;
+							anyDead = true;
+							continue;
+						}
+						var an = epAnchor.get(globEp);
+						if (an != null && an.deopt == -2 && an.call != null) an.deopt = postCallDeopt(an.call);
+						if (an != null && an.deopt >= 0) {
+							ins.deoptId = an.deopt;
+							fn.deopts[an.deopt].weak = false;
+							epMoves.push({blk: an.blk, after: an.after, g: ins});
+							epGuards.set(ek, true);
+							continue;
+						}
+						key = ek;
 						noResultGuard = true;
 					case SsaOp.GUARD_BOUNDS:
 						if (ins.imm == 0) {
@@ -2060,6 +2130,13 @@ class SsaOpt {
 							arrEp = ++nextEpoch;
 							elemEp = ++nextEpoch;
 							globEp = ++nextEpoch;
+							if ((op == SsaOp.CALL_IC || op == SsaOp.CALL_NEW_IC) && ins.callPostDeopt >= 0) {
+								epAnchor.set(globEp, {blk: bid, after: ins.id, call: ins, deopt: -2});
+							} else if (ins.epochDeopt >= 0 && deoptAlive(ins.epochDeopt)) {
+								epAnchor.set(globEp, {blk: bid, after: ins.id, call: null, deopt: ins.epochDeopt});
+							} else {
+								helperEp = globEp;
+							}
 							upvalEp = ++nextEpoch;
 							baseSlotEp = ++nextEpoch;
 							var keys = [for (k in slotEp.keys()) k];
@@ -2082,7 +2159,44 @@ class SsaOpt {
 			restoreLocalTo(locMark);
 		}
 
+		if (fn.blocks[0].entryDeoptId >= 0) epAnchor.set(0, {blk: 0, after: -1, call: null, deopt: fn.blocks[0].entryDeoptId});
 		dfs(0, 0, 0, 0, 0, 0, 0);
+
+		if (epMoves.length > 0) {
+			var moved = new Map<Int, Bool>();
+			var atStart = new Map<Int, Array<SsaInst>>();
+			var after = new Map<Int, Array<SsaInst>>();
+			for (m in epMoves) {
+				moved.set(m.g.id, true);
+				var tbl = m.after < 0 ? atStart : after;
+				var k = m.after < 0 ? m.blk : m.after;
+				if (!tbl.exists(k)) tbl.set(k, []);
+				tbl.get(k).push(m.g);
+				m.g.blk = m.blk;
+			}
+			for (bid in fn.rpo) {
+				var b = fn.blocks[bid];
+				var nl:Array<SsaInst> = [];
+				var changed = false;
+				var startAt = 0;
+				if (atStart.exists(bid)) {
+					// (after the PARAMs the entry snapshot reads)
+					while (startAt < b.insts.length && (b.insts[startAt].dead || b.insts[startAt].op == SsaOp.PARAM)) nl.push(b.insts[startAt++]);
+					for (g in atStart.get(bid)) nl.push(g);
+					changed = true;
+				}
+				for (si in startAt...b.insts.length) {
+					var ins = b.insts[si];
+					if (moved.exists(ins.id)) {
+						changed = true;
+						continue;
+					}
+					nl.push(ins);
+					if (after.exists(ins.id)) { for (g in after.get(ins.id)) nl.push(g); changed = true; }
+				}
+				if (changed) b.insts = nl;
+			}
+		}
 
 		if (anySubst) {
 			// Apply remaining substitutions to Phis & deopt snapshots!

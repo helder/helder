@@ -1858,6 +1858,12 @@ class SsaX64 {
 				var rv = getGpr(ins.a, Asm.RAX);
 				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
 				a.store(8, new M(Asm.RCX, ins.imm * 8), rv);
+				JitX64.markGlobStored(a, Asm.RCX, ins.imm);
+
+			case SsaOp.GUARD_GLOB_EPOCH:
+				a.load(8, Asm.RCX, new M(Asm.RBP, slotGlob()));
+				a.aluMI(Asm.CMP, 4, new M(Asm.RCX, Ir.GLOB_EPOCH_OFF), ins.imm);
+				a.jcc(CC.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
 			case SsaOp.GET_PROP_POLY:

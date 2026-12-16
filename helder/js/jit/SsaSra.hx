@@ -334,6 +334,40 @@ class SsaSra {
 		return anyReplaced;
 	}
 
+	// The snapshots instructions actually use (deoptId, call snapshots, block entry and terminator), parents included.
+	// SsaInst.epochDeopt is not among them: it is only a place SsaOpt.runGvn may move an epoch guard to, so it must not
+	// stop a replacement; dropEpochDeopts forgets those naming a replaced object instead.
+	static function usedDeopts(fn:SsaFunc):Map<Int, Bool> {
+		var live = new Map<Int, Bool>();
+		function mark(did:Int) {
+			while (did >= 0 && !live.exists(did)) { live.set(did, true); did = fn.deopts[did].parentDeoptId; }
+		}
+		for (bid in fn.rpo) {
+			var b = fn.blocks[bid];
+			mark(b.entryDeoptId);
+			mark(b.termDeopt);
+			for (ins in b.insts) if (!ins.dead) { mark(ins.deoptId); mark(ins.callPreDeopt); mark(ins.callPostDeopt); }
+		}
+		return live;
+	}
+
+	static function dropEpochDeopts(fn:SsaFunc, gone:Int->Bool) {
+		function refs(did:Int):Bool {
+			while (did >= 0) {
+				var d = fn.deopts[did];
+				if (gone(d.fnValId) || gone(d.ctorThisValId)) return true;
+				for (v in d.vals) if (gone(v)) return true;
+				if (d.virtObjs != null) for (vo in d.virtObjs) {
+					if (gone(vo.ntValId)) return true;
+					for (v in vo.fieldVals) if (gone(v)) return true;
+				}
+				did = d.parentDeoptId;
+			}
+			return false;
+		}
+		for (ins in fn.insts) if (ins.epochDeopt >= 0 && refs(ins.epochDeopt)) ins.epochDeopt = -1;
+	}
+
 	static function replacePhiCluster(fn:SsaFunc, idom:Array<Int>, clPhis:Array<SsaInst>, clAllocs:Array<Int>, guardToCand:Map<Int, Int>):Bool {
 		// 1. Summarize every allocation in the cluster (must be immutable after its defBlk, identical final shape!)
 		var inCluster:Map<Int, Bool> = new Map();
@@ -493,7 +527,9 @@ class SsaSra {
 		// Check all surviving deopts in fn for references to cluster members
 		var deadGuardSet:Map<Int, Bool> = new Map();
 		for (g in deadGuards) deadGuardSet.set(g, true);
+		var liveD = usedDeopts(fn);
 		for (did in 0...fn.deopts.length) {
+			if (!liveD.exists(did)) continue;
 			var d = fn.deopts[did];
 			// Skip if already recorded as an in-defBlk alloc deopt
 			for (cid in inCluster.keys()) {
@@ -588,6 +624,7 @@ class SsaSra {
 			}
 		}
 
+		dropEpochDeopts(fn, v -> inCluster.exists(v) || (guardToCand.exists(v) && inCluster.exists(guardToCand.get(v))));
 		if (anySubst) SsaBuilder.replaceAll(fn, subst);
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
@@ -1045,6 +1082,7 @@ class SsaSra {
 			b.insts = keep;
 		}
 
+		dropEpochDeopts(fn, isRef);
 		if (SsaBuilder.trace) {
 			Sys.stderr().writeString('[ssa-sra] eliminated ${isCtor ? "ctor" : "obj"}#${aid} in ${fn.p.name}#${fn.p.id} (loads=${Lambda.count(loadRepl)}, stores=${deadStores.length}, deopts=${Lambda.count(deoptSnaps)})\n');
 		}

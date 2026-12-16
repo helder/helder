@@ -169,6 +169,7 @@ class SsaOp {
 	public static inline var NEW_CELL_H           = 128; // a = init(VAL) -> VAL(cell) (inline bump, cold H_NEW_CELL)
 	public static inline var LOAD_CELL            = 129; // a = cell(VAL) -> VAL
 	public static inline var STORE_CELL           = 130; // a = cell(VAL), b = VAL (write barrier)
+	public static inline var GUARD_GLOB_EPOCH     = 132; // imm = Ir.globalEpoch() when compiled, deoptId: deopt if a global this code assumed constant was written
 	public static inline var CLOSURE_H            = 131; // imm = child protoId, args = cells(VAL) of its local captures in closureVars order -> VAL(fn)
 
 	public static inline function isRematConst(op:Int):Bool {
@@ -216,7 +217,7 @@ class SsaOp {
 	public static function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == STORE_CELL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
-			|| op == GUARD_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
+			|| op == GUARD_EPOCH || op == GUARD_GLOB_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY || op == LOAD_ARR_INT_HOLEY_I32
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
 			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC
@@ -225,7 +226,7 @@ class SsaOp {
 	}
 
 	public static function hasResult(op:Int):Bool {
-		return op != NOP && op != GUARD_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
+		return op != NOP && op != GUARD_EPOCH && op != GUARD_GLOB_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
 			&& op != GUARD_CTOR_PROTO && op != GUARD_STR && op != GUARD_PROTO_OBJ && op != GUARD_FN_PLAIN && op != GUARD_ARR_PLAIN
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != STORE_CELL && op != SET_PROP_IC && op != SET_ELEM_IC;
@@ -266,6 +267,7 @@ class SsaInst {
 	public var callDstVreg:Int = -1;
 	public var callPreDeopt:Int = -1;
 	public var callPostDeopt:Int = -1;
+	public var epochDeopt:Int = -1; // the state just after this instruction's bytecode op ran a helper that may run JS
 	public var icProto:Proto = null;
 	public var inlineDepth:Int = 0;
 
@@ -305,6 +307,9 @@ class SsaDeopt {
 	public var vregs:Array<Int>;
 	public var vals:Array<Int>;
 	public var used:Bool = false;
+	// Not a use of its values (yet): an SsaInst.epochDeopt that SsaOpt.runGvn has not put on a guard. Passes that count
+	// uses skip it; passes that rewrite values must still rewrite it.
+	public var weak:Bool = false;
 	// Inlined frame chaining (Slice 3)
 	public var protoId:Int = -1;
 	public var fnValId:Int = -1;
@@ -1015,6 +1020,9 @@ class SsaBuilder {
 			// Record block-entry deopt snapshot on loop headers / merge blocks for sound LICM guard hoisting!
 			if (b.isLoopHeader && b.startPc < n) {
 				b.entryDeoptId = deoptAt(b.startPc);
+			} else if (bid == 0 && b.startPc < n) {
+				// (the function's entry state: where SsaOpt.runGvn puts the first epoch guard)
+				b.entryDeoptId = deoptAt(b.startPc);
 			}
 
 			function readVal(v:Int):Int {
@@ -1103,6 +1111,7 @@ class SsaBuilder {
 				return ins0.rep == SsaRep.F64 || ins0.op == SsaOp.BOX_F64 || (ins0.op == SsaOp.CONST_VAL && Val.isDbl(ins0.imm64));
 			}
 
+			var opFirstIns = fn.insts.length;
 			for (pc in b.startPc...b.endPc) {
 				var w0 = Mem.getI32(ins, pc * 8);
 				var c  = Mem.getI32(ins, pc * 8 + 4);
@@ -1110,6 +1119,25 @@ class SsaBuilder {
 				var ra = (w0 >>> 8) & 0xFFF;
 				var rb = (w0 >>> 20) & 0xFFF;
 				cachedDeoptPc = -1;
+				// The previous op ran a helper that may run JS (an IC miss, valueOf...): note the state after it
+				// on its last instruction, for SsaOpt.runGvn's epoch guards (calls have callPostDeopt).
+				if (fn.insts.length > opFirstIns) {
+					var mayRunJs = false;
+					for (k in opFirstIns...fn.insts.length) {
+						var ki = fn.insts[k];
+						if (SsaOp.isCall(ki.op) && ki.op != SsaOp.CALL_IC && ki.op != SsaOp.CALL_NEW_IC) { mayRunJs = true; break; }
+					}
+					var last = fn.insts[fn.insts.length - 1];
+					if (mayRunJs && last.blk == b.id) {
+						// a fresh snapshot (not deoptAt's cached one, which a guard of this op may use)
+						var lpc = liveInPc[pc];
+						var vr:Array<Int> = [], vl:Array<Int> = [];
+						for (v in 0...nreg) if (lpc[v] && cur[v] >= 0) { vr.push(v); vl.push(cur[v]); }
+						last.epochDeopt = fn.addDeopt(pc, vr, vl);
+						fn.deopts[last.epochDeopt].weak = true;
+					}
+				}
+				opFirstIns = fn.insts.length;
 
 				switch op {
 					case IrOp.NOP | IrOp.LOOP:
@@ -1950,6 +1978,23 @@ class SsaBuilder {
 						var curV = Mem.getI64(Ir.globals, c * 8);
 						if (decl == 3 && curV != Val.HOLE() && curV != Val.UNDEF()) {
 							// Initialized `const` global: cannot be reassigned or deleted!
+							if (Val.isInt(curV)) {
+								var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
+								ci.imm = Val.asInt(curV);
+								cur[ra] = boxIfNeeded(ci.id);
+							} else {
+								if (Val.isPtr(curV)) Gc.jitPinnedVals.push(curV);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = curV;
+								cur[ra] = cv.id;
+							}
+						} else if (decl >= 0 && curV != Val.HOLE() && curV != Val.UNDEF()
+							&& (Ir.globalState(c) == Ir.GLOB_ONCE || Ir.globalState(c) == Ir.GLOB_ASSUMED)) {
+							// Declared global written exactly once so far (a function declaration, or `var x = ...` run once):
+							// use its value. Writing it again bumps the globals epoch, which this code checks.
+							Ir.assumeGlobal(c);
+							var gg = fn.addInst(b, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL);
+							gg.imm = Ir.globalEpoch(); gg.deoptId = deoptAt(pc);
 							if (Val.isInt(curV)) {
 								var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
 								ci.imm = Val.asInt(curV);
