@@ -194,11 +194,11 @@ rate above, the old runtime's.
 | built-ins/Array | 1624 | 3058 | 53.1% | 0 | 25 |
 | built-ins/ArrayBuffer | 50 | 182 | 27.5% | 0 | 39 |
 | built-ins/ArrayIteratorPrototype | 20 | 27 | 74.1% | 0 | 0 |
-| built-ins/AsyncFromSyncIteratorPrototype | 0 | 38 | 0.0% | 0 | 0 |
+| built-ins/AsyncFromSyncIteratorPrototype | 32 | 38 | 84.2% | 0 | 0 |
 | built-ins/AsyncFunction | 11 | 17 | 64.7% | 0 | 1 |
 | built-ins/AsyncGeneratorFunction | 9 | 21 | 42.9% | 0 | 2 |
-| built-ins/AsyncGeneratorPrototype | 0 | 48 | 0.0% | 0 | 0 |
-| built-ins/AsyncIteratorPrototype | 0 | 4 | 0.0% | 0 | 9 |
+| built-ins/AsyncGeneratorPrototype | 29 | 48 | 60.4% | 0 | 0 |
+| built-ins/AsyncIteratorPrototype | 3 | 4 | 75.0% | 0 | 9 |
 | built-ins/BigInt | 0 | 76 | 0.0% | 0 | 1 |
 | built-ins/Boolean | 40 | 50 | 80.0% | 0 | 1 |
 | built-ins/DataView | 223 | 509 | 43.8% | 0 | 51 |
@@ -255,7 +255,7 @@ rate above, the old runtime's.
 | language/directive-prologue | 51 | 62 | 82.3% | 0 | 0 |
 | language/eval-code | 121 | 346 | 35.0% | 0 | 1 |
 | language/export | 0 | 3 | 0.0% | 0 | 0 |
-| language/expressions | 7905 | 10725 | 73.7% | 0 | 431 |
+| language/expressions | 9342 | 10725 | 87.1% | 0 | 431 |
 | language/function-code | 211 | 217 | 97.2% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
 | language/global-code | 35 | 42 | 83.3% | 0 | 0 |
@@ -271,8 +271,8 @@ rate above, the old runtime's.
 | language/rest-parameters | 9 | 11 | 81.8% | 0 | 0 |
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
-| language/statements | 6386 | 9176 | 69.6% | 0 | 223 |
+| language/statements | 8515 | 9176 | 92.8% | 0 | 223 |
 | language/types | 98 | 111 | 88.3% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 26699 | 41871 | 63.8% | | |
+| all | 30329 | 41871 | 72.4% | | |
 <!-- /engine-counts -->

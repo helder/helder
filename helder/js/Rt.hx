@@ -2156,8 +2156,8 @@ class Rt {
 		var kind = pid >= 0 && pid < Ir.protos.length ? Ir.protos[pid].protoKind : Ir.PROTO_NONE;
 		if (kind == Ir.PROTO_NONE) return Val.UNDEF();
 		if (kind == Ir.PROTO_GENERATOR || kind == Ir.PROTO_ASYNC_GENERATOR) {
-			// (no constructor property. Async generators' objects are, for now, generators': their own prototype is to come)
-			cp = Val.ofObj(Heap.newObj(PromiseRt.genProto));
+			// (no constructor property)
+			cp = Val.ofObj(Heap.newObj(kind == Ir.PROTO_GENERATOR ? PromiseRt.genProto : PromiseRt.asyncGenProto));
 		} else {
 			var po = Heap.newObj(objProto);
 			objSetOwn(po, sConstructor, Val.ofFn(f));
@@ -3907,6 +3907,16 @@ class Rt {
 		return builtinIterNext(it);
 	}
 
+	// IteratorClose with a normal completion, on an iterator object: its return method's result must be an object
+	public static function iteratorCloseObj(iterObj:I64):Void {
+		var retFn = getProp(iterObj, sReturn);
+		if (hasExc || retFn == Val.UNDEF() || retFn == Val.NULL()) return;
+		if (!Val.isFn(retFn)) { throwError("TypeError", "Iterator .return is not a function"); return; }
+		var r = callJsFn(retFn, iterObj, Ptr.nil(), 0);
+		if (r == Val.EXC() || hasExc) return;
+		if (!Val.isObj(r) && !Val.isArr(r) && !Val.isFn(r)) throwError("TypeError", "Iterator result is not an object");
+	}
+
 	public static function iteratorClose(itVal:I64):I64 {
 		if (!Val.isCell(itVal)) return Val.UNDEF();
 		var it = Val.asPtr(itVal);
@@ -4957,6 +4967,7 @@ class Rt {
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
 		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
+		if (bid >= PromiseRt.B_ASYNC_ITER_SELF && bid <= PromiseRt.B_AFS_CLOSE) return PromiseRt.callAsyncIterBuiltin(bid, self, args, argc);
 		if (bid == Host.B_HOST_CALL || bid == Host.B_DYN_IMPORT) return Host.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_CONSOLE_LOG | B_CONSOLE_ERR:

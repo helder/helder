@@ -222,6 +222,8 @@ class PromiseRt {
 
 	// Hooks for async/await & generator resume (wired by Vm.init)
 	public static var onAsyncResume:(I64, I64, Int) -> Void = null;
+	// AsyncGeneratorEnqueue (Vm's: it runs the body): (state, mode 0 next/1 return/2 throw, value) -> promise
+	public static var onAsyncGenEnqueue:(I64, Int, I64) -> I64 = null;
 	public static var onGenResume:(I64, I64, Int) -> I64 = null;
 
 	public static inline var STATE_PENDING   = 0;
@@ -300,6 +302,8 @@ class PromiseRt {
 		Ir.setGlobal("setImmediate", Rt.nativeFn("setImmediate", B_SET_IMMEDIATE, 1));
 		Ir.setGlobal("clearImmediate", Rt.nativeFn("clearImmediate", B_CLEAR_TIMER, 1));
 
+		initAsyncIteration();
+
 		// Generator.prototype (inherits from IteratorPrototype so [Symbol.iterator]() returns this)
 		genProto = Val.ofObj(Heap.newObj(Rt.iterProto));
 		inline function defG(name:String, bid:Int, arity:Int) {
@@ -316,6 +320,183 @@ class PromiseRt {
 
 	// a generator object for a generator function's call: inheriting its prototype property where that is an
 	// object, else %GeneratorPrototype% (OrdinaryCreateFromConstructor)
+	// ---- Async iteration: %AsyncIteratorPrototype% (27.1.3), AsyncGenerator objects (27.6), and
+	// %AsyncFromSyncIteratorPrototype% (27.1.6), what for await and yield* make of a sync iterator ----
+	public static inline var B_ASYNC_ITER_SELF = 291;
+	public static inline var B_AGEN_NEXT       = 292;
+	public static inline var B_AGEN_RETURN     = 293;
+	public static inline var B_AGEN_THROW      = 294;
+	public static inline var B_AFS_NEXT        = 295;
+	public static inline var B_AFS_RETURN      = 296;
+	public static inline var B_AFS_THROW       = 297;
+	public static inline var B_AFS_UNWRAP      = 298; // (bound to done: a value as an iterator result)
+	public static inline var B_AFS_CLOSE       = 299; // (bound to the sync iterator: closes it, then rethrows)
+
+	public static var asyncIterProto:I64 = (0 : I64);
+	public static var asyncGenProto:I64 = (0 : I64);
+	static var afsProto:I64 = (0 : I64);
+	static var symAsyncGenState:Ptr = Ptr.nil();
+	static var symAfsState:Ptr = Ptr.nil();
+
+	static function initAsyncIteration() {
+		symAsyncGenState = Heap.newSym(Heap.internHx("#asyncgen"), Ptr.nil(), true);
+		symAfsState = Heap.newSym(Heap.internHx("#asyncfromsync"), Ptr.nil(), true);
+		asyncIterProto = Val.ofObj(Heap.newObj(Rt.objProto));
+		var self = Rt.makeNativeFn(B_ASYNC_ITER_SELF, 0);
+		Rt.setNativeName(self, "[Symbol.asyncIterator]");
+		Rt.defBuiltin(asyncIterProto, Rt.symAsyncIterator, self);
+		Heap.markProto(asyncIterProto);
+
+		asyncGenProto = Val.ofObj(Heap.newObj(asyncIterProto));
+		Rt.defBuiltin(asyncGenProto, Heap.internHx("next"), Rt.nativeFn("next", B_AGEN_NEXT, 1));
+		Rt.defBuiltin(asyncGenProto, Rt.sReturn, Rt.nativeFn("return", B_AGEN_RETURN, 1));
+		Rt.defBuiltin(asyncGenProto, Heap.internHx("throw"), Rt.nativeFn("throw", B_AGEN_THROW, 1));
+		Rt.defToStringTag(asyncGenProto, "AsyncGenerator");
+		Heap.markProto(asyncGenProto);
+
+		afsProto = Val.ofObj(Heap.newObj(asyncIterProto));
+		Rt.defBuiltin(afsProto, Heap.internHx("next"), Rt.nativeFn("next", B_AFS_NEXT, 1));
+		Rt.defBuiltin(afsProto, Rt.sReturn, Rt.nativeFn("return", B_AFS_RETURN, 1));
+		Rt.defBuiltin(afsProto, Heap.internHx("throw"), Rt.nativeFn("throw", B_AFS_THROW, 1));
+		Heap.markProto(afsProto);
+	}
+
+	// an async generator object for an async generator function's call (its prototype property's object, else
+	// %AsyncGeneratorPrototype%)
+	public static function makeAsyncGenObj(stateVal:I64, fnVal:I64):I64 {
+		var pv = Rt.getProp(fnVal, Rt.sPrototype);
+		if (Rt.hasExc) return Val.EXC();
+		var o = Heap.newObj(Val.isObj(pv) || Val.isArr(pv) || Val.isFn(pv) ? pv : asyncGenProto);
+		Rt.objSetOwn(o, symAsyncGenState, stateVal);
+		return Val.ofObj(o);
+	}
+
+	// CreateAsyncFromSyncIterator: the async iterator over a sync one (its object and next method)
+	public static function makeAsyncFromSyncIterator(syncIter:I64, syncNext:I64):I64 {
+		var o = Heap.newObj(afsProto);
+		var st = Heap.newArr(2, 2, Val.ELEM_VAL, Rt.arrProto);
+		Heap.arrSet(st, 0, syncIter);
+		Heap.arrSet(st, 1, syncNext);
+		Rt.objSetOwn(o, symAfsState, Val.ofArr(st));
+		return Val.ofObj(o);
+	}
+
+	static function rejected(reason:I64):I64 {
+		var p = makePromise();
+		rejectPromise(p, reason);
+		return p;
+	}
+
+	static inline function takeExc():I64 {
+		var e = Rt.excVal;
+		Rt.hasExc = false;
+		Rt.excVal = Val.UNDEF();
+		return e;
+	}
+
+	static inline function isObjLike(v:I64):Bool return Val.isObj(v) || Val.isArr(v) || Val.isFn(v);
+
+	// GetMethod: undefined or null is none (undefined), anything else must be callable
+	static function getMethod(o:I64, key:Ptr):I64 {
+		var m = Rt.getProp(o, key);
+		if (Rt.hasExc) return Val.EXC();
+		if (m == Val.UNDEF() || m == Val.NULL()) return Val.UNDEF();
+		if (!Val.isFn(m)) return Rt.throwError("TypeError", Heap.toHx(key) + " is not a function");
+		return m;
+	}
+
+	// AsyncFromSyncIteratorContinuation: the result's value awaited, then as an iterator result with its done;
+	// a rejected value closes the sync iterator where closeOnRejection and not done
+	static function afsContinuation(result:I64, syncIter:I64, closeOnRejection:Bool):I64 {
+		var done = Rt.truthy(Rt.getProp(result, Rt.sDone));
+		if (Rt.hasExc) return rejected(takeExc());
+		var value = Rt.getProp(result, Rt.sValue);
+		if (Rt.hasExc) return rejected(takeExc());
+		var wrapper = promResolveVal(value);
+		if (Rt.hasExc) {
+			var e = takeExc();
+			if (!done && closeOnRejection) {
+				Rt.iteratorCloseObj(syncIter);
+				if (Rt.hasExc) takeExc();
+			}
+			return rejected(e);
+		}
+		var onFul = Rt.makeBoundNative(B_AFS_UNWRAP, 1, Val.ofBool(done));
+		var onRej = !done && closeOnRejection ? Rt.makeBoundNative(B_AFS_CLOSE, 1, syncIter) : Val.UNDEF();
+		return promiseThen(wrapper, onFul, onRej);
+	}
+
+	public static function callAsyncIterBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
+		inline function argAt(i:Int):I64 return i < argc ? Mem.getI64(args, i * 8) : Val.UNDEF();
+		switch bid {
+			case B_ASYNC_ITER_SELF:
+				return self;
+			case B_AGEN_NEXT | B_AGEN_RETURN | B_AGEN_THROW:
+				// (AsyncGeneratorValidate: a rejected promise, not a throw, for another receiver)
+				var st = Val.isObj(self) ? Rt.objGetOwn(Val.asPtr(self), symAsyncGenState) : Val.HOLE();
+				if (!Val.isArr(st)) {
+					Rt.throwError("TypeError", "AsyncGenerator method called on incompatible receiver");
+					return rejected(takeExc());
+				}
+				return onAsyncGenEnqueue(st, bid == B_AGEN_NEXT ? 0 : bid == B_AGEN_RETURN ? 1 : 2, argAt(0));
+			case B_AFS_NEXT | B_AFS_RETURN | B_AFS_THROW:
+				var stv = Val.isObj(self) ? Rt.objGetOwn(Val.asPtr(self), symAfsState) : Val.HOLE();
+				if (!Val.isArr(stv)) {
+					Rt.throwError("TypeError", "not an async-from-sync iterator");
+					return rejected(takeExc());
+				}
+				var syncIter = Heap.arrGet(Val.asPtr(stv), 0);
+				var result:I64;
+				var a1 = Mem.stack(8);
+				Mem.setI64(a1, 0, argAt(0));
+				if (bid == B_AFS_NEXT) {
+					result = Rt.callJsFn(Heap.arrGet(Val.asPtr(stv), 1), syncIter, a1, argc > 0 ? 1 : 0);
+					if (result == Val.EXC() || Rt.hasExc) return rejected(takeExc());
+					if (!isObjLike(result)) {
+						Rt.throwError("TypeError", "Iterator result " + Rt.describeFn(result) + " is not an object");
+						return rejected(takeExc());
+					}
+					return afsContinuation(result, syncIter, true);
+				}
+				var m = getMethod(syncIter, bid == B_AFS_RETURN ? Rt.sReturn : Heap.internHx("throw"));
+				if (m == Val.EXC() || Rt.hasExc) return rejected(takeExc());
+				if (m == Val.UNDEF()) {
+					if (bid == B_AFS_RETURN) {
+						var p = makePromise();
+						resolvePromise(p, iterResult(argAt(0), true));
+						return p;
+					}
+					// (no throw method: the sync iterator is closed, and the protocol was broken)
+					Rt.iteratorCloseObj(syncIter);
+					if (Rt.hasExc) return rejected(takeExc());
+					Rt.throwError("TypeError", "The iterator does not provide a 'throw' method");
+					return rejected(takeExc());
+				}
+				result = Rt.callJsFn(m, syncIter, a1, argc > 0 ? 1 : 0);
+				if (result == Val.EXC() || Rt.hasExc) return rejected(takeExc());
+				if (!isObjLike(result)) {
+					Rt.throwError("TypeError", "Iterator result is not an object");
+					return rejected(takeExc());
+				}
+				return afsContinuation(result, syncIter, bid == B_AFS_THROW);
+			case B_AFS_UNWRAP:
+				return iterResult(argAt(0), Mem.getI64(Rt.curBuiltinFn, Val.FN_HOME) == Val.TRUE());
+			case B_AFS_CLOSE:
+				Rt.iteratorCloseObj(Mem.getI64(Rt.curBuiltinFn, Val.FN_HOME));
+				if (Rt.hasExc) return Val.EXC();
+				return Rt.throwExc(argAt(0));
+			case _:
+				return Rt.throwError("Error", "unknown builtin " + bid);
+		}
+	}
+
+	public static function iterResult(val:I64, done:Bool):I64 {
+		var o = Heap.newObj(Rt.objProto);
+		Rt.objSetOwn(o, Rt.sValue, val);
+		Rt.objSetOwn(o, Rt.sDone, Val.ofBool(done));
+		return Val.ofObj(o);
+	}
+
 	public static function makeGenObj(stateVal:I64, fnVal:I64):I64 {
 		var pv = Rt.getProp(fnVal, Rt.sPrototype);
 		if (Rt.hasExc) return Val.EXC();
@@ -327,6 +508,8 @@ class PromiseRt {
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
 		markVal(promiseProto);
 		markVal(genProto);
+		markVal(asyncIterProto); markVal(asyncGenProto); markVal(afsProto);
+		markPtr(symAsyncGenState); markPtr(symAfsState);
 		markPtr(symPromState);
 		markPtr(symGenState);
 		markPtr(sThen); markPtr(sStatus); markPtr(sReason);
