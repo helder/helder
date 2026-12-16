@@ -191,9 +191,25 @@ The design (V8's: attributes are the object's own):
 - The side tables and `hasAnyAccessor` are deleted; the slow paths test
   each object's header bit and its key's bits on the way up the chain.
 
-Stages, each green: keys masked wherever read (`Val`'s shapes and
-dictionaries, `Gc`, `Rt`), no behaviour change; the attribute API over the
-bits; then the built-ins' accessors, `%TypedArray%` first.
+Stages, each green: room for the attributes (done, Dec 16); the attribute
+API over them, the side tables and `hasAnyAccessor` deleted (done, Dec
+16); then the built-ins' accessors, `%TypedArray%` first.
+
+As built (it differs from the first sketch above where measuring said
+so): a shape's attributes are its `SH_ATTRS` byte, not bits of
+`SH_KEY` (masking every key compared in `shapeFind` cost up to +1%); a
+dictionary's are a lazily made byte per entry (`DICT_ATTRS`), not bits of
+the entry's key (masking every probe cost text_stats +0.35%); an
+accessor's value is a closure cell holding its pair, so reads recognise
+it by its tag and need no attribute lookup. A `[[Set]]` of a new key asks
+the prototype chain only when some object of it is flagged (header bit
+0), cached per prototype and `protoEpoch`.
+
+Known gaps this does not close: a failed write, delete or add (read-only,
+not configurable, not extensible) is silently ignored in strict code
+instead of a TypeError (the VM's set paths do not know the site's
+strictness); arrays' and functions' integrity (freeze/seal) and
+attributes on array elements.
 
 ## Compiled TypeScript on the engine
 
@@ -339,5 +355,8 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 16: attributes in the object model (stages 1-2): the side tables
+  and `hasAnyAccessor` deleted; SetIntegrityLevel/TestIntegrityLevel per
+  property. Startup -8.9% instructions, automata RSS -21%.
 - Dec 16: `apps/jit3` is `apps/js` (`bin/helder-js`), `apps/jit2`'s corpus
   moved into it; `apps/js/test` matches node 24 on all 240 runs.

@@ -380,15 +380,13 @@ class Rt {
 		return Val.EXC();
 	}
 
-	// Non-enumerable property registry, property descriptors (getters/setters/writable/configurable),
-	// and object extensibility/seal/freeze flags.
-	// Bit 0 of the GC header flags ([p - 2]) marks objects that have entries in any of these maps
-	// for O(1) fast skip on plain objects and O(1) GC cleanup in clearNonEnum.
-	static var nonEnumMap:Map<String, Map<String, Bool>> = new Map();
-	static var propDescMap:Map<String, Map<String, PropDesc>> = new Map();
-	static var objFlagsMap:Map<String, Int> = new Map(); // 1=nonExt, 2=sealed, 4=frozen
+	// ---- Attributes ----
+	// A property's attributes are its object's own (Val.A_*): the SH_ATTRS byte of the shape that added it
+	// (A_HIDDEN, A_PERMANENT), a dictionary entry's byte (any), a global slot's Ir.globalSpecial (the same
+	// bits). An accessor's value is a cell holding its [getter, setter] pair: no property's value is a cell
+	// otherwise, so reading knows an accessor by its tag. An accessor or a read-only property makes its object
+	// a dictionary with its header bit 0 set, which sends inline caches and the JIT's fast paths here.
 	static var brandSyms:Map<String, Ptr> = new Map();
-	public static var hasAnyAccessor:Bool = false;
 
 	public static function brandSymFor(homeVal:I64, create:Bool):Ptr {
 		if (!Val.isPtr(homeVal)) return Ptr.nil();
@@ -399,10 +397,6 @@ class Rt {
 		var sym = Heap.newSym(Heap.internHx("#brand"), Ptr.nil(), true);
 		brandSyms.set(k, sym);
 		return sym;
-	}
-
-	static inline function descKey(key:Ptr):String {
-		return Heap.isSymPtr(key) ? ("@" + Mem.getI32(key, Val.SYM_ID)) : ("$" + Heap.toHx(key));
 	}
 
 	static function objBackingPtr(objVal:I64):Ptr {
@@ -422,6 +416,188 @@ class Rt {
 		return Ptr.nil();
 	}
 
+	// a present own property's attributes (0 where it has none, or where the object does not have the key)
+	public static function ownAttrs(o:Ptr, key:Ptr):Int {
+		if (o == globalPtr) {
+			var g = globalSlotOf(key);
+			if (g >= 0) return Ir.globalSpecial[g];
+		}
+		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) {
+			var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
+			// (no shape of the chain has attributes: none, whether the key is there or not)
+			if ((Mem.getU8(sh, Val.SH_ATTRS) & Val.A_CHAIN) == 0) return 0;
+			var a = Heap.shapeAttrs(sh, key);
+			return a < 0 ? 0 : a;
+		}
+		return Heap.dictAttrs(Mem.getPtr(o, Val.OBJ_SHAPE), key);
+	}
+
+	// a present own property given these attributes (its value unchanged; an accessor's is set by defineOwnRaw)
+	static function setOwnAttrs(o:Ptr, key:Ptr, attrs:Int) {
+		if (o == globalPtr) {
+			var g = globalSlotFor(key);
+			if (g >= 0) {
+				Ir.globalSpecial[g] = attrs;
+				return;
+			}
+		}
+		var slow = (attrs & (Val.A_READONLY | Val.A_ACCESSOR)) != 0;
+		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) {
+			if (!slow && Heap.objReattrLast(o, key, attrs)) return;
+			Heap.objToDict(o);
+		}
+		var d = Mem.getPtr(o, Val.OBJ_SHAPE);
+		if (Heap.parseSmallIdx(key) >= 0 && attrs != 0) {
+			// (an index key with attributes is an entry; the object takes the slow paths for its elements)
+			Heap.objKeysToDict(o);
+			if (Heap.dictFind(d, key) < 0) Heap.dictSet(d, key, objGetOwnRaw(o, key));
+			slow = true;
+		}
+		Heap.dictSetAttrs(d, key, attrs);
+		if (slow) {
+			Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
+			Heap.markSlabHasExt(o);
+		}
+		if (Heap.isProtoObj(o)) Heap.bumpEpoch();
+	}
+
+	// an own property set to a value and attributes at once (an accessor's value its pair, accessorPair)
+	public static function defineOwnRaw(o:Ptr, key:Ptr, val:I64, attrs:Int) {
+		if (o == globalPtr) {
+			var g = globalSlotFor(key);
+			if (g >= 0) {
+				// (a global accessor's pair is its dictionary's entry; its slot HOLE, so a binding takes the slow path)
+				var gd = Mem.getPtr(o, Val.OBJ_SHAPE);
+				if ((attrs & Val.A_ACCESSOR) != 0) {
+					Heap.dictSet(gd, key, val);
+					Ir.setGlobalSlot(g, Val.HOLE());
+				} else {
+					Heap.dictDel(gd, key);
+					Ir.setGlobalSlot(g, val);
+				}
+				Ir.globalSpecial[g] = attrs;
+				return;
+			}
+		}
+		if ((attrs & (Val.A_READONLY | Val.A_ACCESSOR)) == 0 && attrs != 0 && objGetOwnRaw(o, key) == Val.HOLE() && Heap.objAddAttrs(o, key, val, attrs)) return;
+		if ((attrs & (Val.A_READONLY | Val.A_ACCESSOR)) != 0 && Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
+		objSetOwnRaw(o, key, val);
+		var prev = ownAttrs(o, key);
+		if (prev != attrs) setOwnAttrs(o, key, attrs);
+	}
+
+	// a descriptor's attributes as bits
+	public static inline function attrsOf(isAcc:Bool, writable:Bool, enumerable:Bool, configurable:Bool):Int {
+		return (enumerable ? 0 : Val.A_HIDDEN) | (configurable ? 0 : Val.A_PERMANENT) | (isAcc ? Val.A_ACCESSOR : writable ? 0 : Val.A_READONLY);
+	}
+
+	// an accessor's value: a cell holding [getter, setter]
+	public static function accessorPair(getter:I64, setter:I64):I64 {
+		var pair = Heap.newArr(2, 2, Val.ELEM_VAL, Val.NULL());
+		Heap.arrSet(pair, 0, getter);
+		Heap.arrSet(pair, 1, setter);
+		return Val.ofCell(Heap.newCell(Val.ofArr(pair)));
+	}
+	public static inline function pairGetter(cell:I64):I64 return Heap.arrGet(Val.asPtr(Mem.getI64(Val.asPtr(cell), 0)), 0);
+	public static inline function pairSetter(cell:I64):I64 return Heap.arrGet(Val.asPtr(Mem.getI64(Val.asPtr(cell), 0)), 1);
+
+	// an accessor's [[Get]]: its getter called on the receiver, undefined without one
+	public static function callGetter(cell:I64, recv:I64):I64 {
+		var g = pairGetter(cell);
+		return Val.isFn(g) ? callJsFn(g, recv, Ptr.nil(), 0) : Val.UNDEF();
+	}
+
+	// an accessor's [[Set]]: its setter called on the receiver; without one, nothing (the value, as an ignored
+	// assignment gives it)
+	public static function callSetter(cell:I64, recv:I64, val:I64):I64 {
+		var st = pairSetter(cell);
+		if (!Val.isFn(st)) return val;
+		var a1 = Mem.stack(8);
+		Mem.setI64(a1, 0, val);
+		var r = callJsFn(st, recv, a1, 1);
+		return r == Val.EXC() ? Val.EXC() : val;
+	}
+
+	// SetIntegrityLevel (ECMA-262 7.3.15): not extensible, every own property not configurable and, frozen, every
+	// data property read-only. DF_SEALED/DF_FROZEN record it, so TestIntegrityLevel answers at once.
+	static function setIntegrityLevel(o:Ptr, frozen:Bool) {
+		setObjFlags(o, getObjFlags(o) | Val.DF_NOT_EXTENSIBLE | Val.DF_SEALED | (frozen ? Val.DF_FROZEN : 0));
+		var keys = getOwnKeysArr(Val.ofObj(o), true);
+		var syms = getOwnSymsArr(Val.ofObj(o));
+		for (list in [keys, syms]) {
+			var d = Mem.getPtr(list, Val.ARR_DATA);
+			for (i in 0...Mem.getI32(list, Val.ARR_LEN)) {
+				var k = Val.asPtr(Mem.getI64(d, i * 8));
+				var at = ownAttrs(o, k);
+				var na = at | Val.A_PERMANENT | (frozen && (at & Val.A_ACCESSOR) == 0 ? Val.A_READONLY : 0);
+				if (na != at) setOwnAttrs(o, k, na);
+			}
+		}
+	}
+
+	// TestIntegrityLevel (7.3.16)
+	static function testIntegrityLevel(o:Ptr, frozen:Bool):Bool {
+		var flags = getObjFlags(o);
+		if ((flags & Val.DF_NOT_EXTENSIBLE) == 0) return false;
+		if ((flags & (frozen ? Val.DF_FROZEN : Val.DF_SEALED)) != 0) return true;
+		var keys = getOwnKeysArr(Val.ofObj(o), true);
+		var syms = getOwnSymsArr(Val.ofObj(o));
+		for (list in [keys, syms]) {
+			var d = Mem.getPtr(list, Val.ARR_DATA);
+			for (i in 0...Mem.getI32(list, Val.ARR_LEN)) {
+				var at = ownAttrs(o, Val.asPtr(Mem.getI64(d, i * 8)));
+				if ((at & Val.A_PERMANENT) == 0) return false;
+				if (frozen && (at & Val.A_ACCESSOR) == 0 && (at & Val.A_READONLY) == 0) return false;
+			}
+		}
+		return true;
+	}
+
+	// whether a prototype chain has a flagged object (header bit 0: an accessor, a read-only property, a host
+	// or exotic object): only then can an inherited property change what a [[Set]] does
+	public static inline function chainFlagged(pv:I64):Bool {
+		return pv == chainFlaggedProto && Heap.protoEpoch == chainFlaggedEpoch ? chainFlaggedResult : chainFlaggedWalk(pv);
+	}
+	// (the last chain asked about: a prototype's attributes, flags and links change only with protoEpoch)
+	static var chainFlaggedProto:I64 = (0 : I64);
+	static var chainFlaggedEpoch = -1;
+	static var chainFlaggedResult = false;
+
+	static function chainFlaggedWalk(pv:I64):Bool {
+		var c = pv;
+		var found = false;
+		while (Val.isObj(c)) {
+			var p = Val.asPtr(c);
+			if ((Mem.getU16(p, -2) & 1) != 0) {
+				found = true;
+				break;
+			}
+			c = Mem.getI64(p, Val.OBJ_PROTO);
+		}
+		chainFlaggedProto = pv;
+		chainFlaggedEpoch = Heap.protoEpoch;
+		chainFlaggedResult = found;
+		return found;
+	}
+
+	// OrdinarySet where the receiver lacks the key: the first prototype that has it decides. Its setter (the
+	// value or EXC), a read-only property (the value, nothing set), else HOLE: the receiver gets an own property.
+	static function inheritedSet(pv:I64, key:Ptr, recv:I64, val:I64):I64 {
+		if (!chainFlagged(pv)) return Val.HOLE();
+		var curVal = pv;
+		while (Val.isObj(curVal)) {
+			var cur = Val.asPtr(curVal);
+			var r = objGetOwnRaw(cur, key);
+			if (r != Val.HOLE()) {
+				if ((Mem.getU16(cur, -2) & 1) == 0) return Val.HOLE();
+				if (Val.isCell(r)) return callSetter(r, recv, val);
+				return (ownAttrs(cur, key) & Val.A_READONLY) != 0 ? val : Val.HOLE();
+			}
+			curVal = Mem.getI64(cur, Val.OBJ_PROTO);
+		}
+		return Val.HOLE();
+	}
+
 	public static function markNonEnum(objVal:I64, key:Ptr) {
 		var p:Ptr;
 		if (Val.isObj(objVal)) p = Val.asPtr(objVal);
@@ -432,124 +608,73 @@ class Rt {
 			p = Mem.getPtr(Val.asPtr(objVal), Val.ARR_PROPS);
 			if (p.isNull()) return;
 		} else return;
-		if (p == globalPtr) {
-			var g = globalSlotOf(key);
-			if (g >= 0) {
-				Ir.globalSpecial[g] |= Ir.GLOB_HIDDEN;
-				return;
-			}
-		}
-		Mem.setI16(p, -2, Mem.getU16(p, -2) | 1);
-		Heap.markSlabHasExt(p);
-		var addr = Std.string(p.toI64());
-		var sub = nonEnumMap.get(addr);
-		if (sub == null) {
-			sub = new Map();
-			nonEnumMap.set(addr, sub);
-		}
-		sub.set(descKey(key), true);
+		if (objGetOwnRaw(p, key) == Val.HOLE()) return;
+		var a = ownAttrs(p, key);
+		if ((a & Val.A_HIDDEN) == 0) setOwnAttrs(p, key, a | Val.A_HIDDEN);
 	}
 
 	static function unmarkNonEnum(p:Ptr, key:Ptr) {
-		if ((Mem.getU16(p, -2) & 1) == 0) return;
-		if (p == globalPtr) {
-			var g = globalSlotOf(key);
-			if (g >= 0) {
-				Ir.globalSpecial[g] &= ~Ir.GLOB_HIDDEN;
-				return;
-			}
+		var a = ownAttrs(p, key);
+		if ((a & Val.A_HIDDEN) != 0) setOwnAttrs(p, key, a & ~Val.A_HIDDEN);
+	}
+
+	// a property's descriptor, from its attributes (null: a plain data property, all true)
+	static function getPropDesc(o:Ptr, key:Ptr):PropDesc {
+		var a = ownAttrs(o, key);
+		if (a == 0) return null;
+		if ((a & Val.A_ACCESSOR) != 0) {
+			var cell = objGetOwnRaw(o, key);
+			var g = Val.isCell(cell) ? pairGetter(cell) : Val.UNDEF();
+			var st = Val.isCell(cell) ? pairSetter(cell) : Val.UNDEF();
+			return new PropDesc(true, g, st, false, (a & Val.A_HIDDEN) == 0, (a & Val.A_PERMANENT) == 0);
 		}
-		var sub = nonEnumMap.get(Std.string(p.toI64()));
-		if (sub != null) sub.remove(descKey(key));
+		return new PropDesc(false, Val.UNDEF(), Val.UNDEF(), (a & Val.A_READONLY) == 0, (a & Val.A_HIDDEN) == 0, (a & Val.A_PERMANENT) == 0);
 	}
 
-	static inline function getPropDesc(o:Ptr, key:Ptr):PropDesc {
-		if ((Mem.getU16(o, -2) & 1) == 0) return null;
-		var gs = o == globalPtr ? globalSlotOf(key) : -1;
-		if (gs >= 0 && (Ir.globalSpecial[gs] & Ir.GLOB_ACCESSOR) == 0) return globalDataDesc(gs);
-		var sub = propDescMap.get(Std.string(o.toI64()));
-		return sub != null ? sub.get(descKey(key)) : null;
-	}
-
+	// a property's attributes as a descriptor gives them, on a present key (the value, or the accessor's pair,
+	// set by the caller where it changes)
 	static function setPropDesc(o:Ptr, key:Ptr, d:PropDesc) {
-		var gs = o == globalPtr ? globalSlotFor(key) : -1;
-		if (gs >= 0 && !d.isAcc) {
-			// (a data property of the global object: its attributes are its slot's bits)
-			var sub = propDescMap.get(Std.string(o.toI64()));
-			if (sub != null) sub.remove(descKey(key));
-			Ir.globalSpecial[gs] = (d.writable ? 0 : Ir.GLOB_READONLY) | (d.enumerable ? 0 : Ir.GLOB_HIDDEN) | (d.configurable ? 0 : Ir.GLOB_PERMANENT);
-			return;
-		}
-		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
-		Heap.markSlabHasExt(o);
-		if ((d.isAcc || !d.writable || !d.configurable) && Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) {
-			Heap.objToDict(o);
-		}
-		var addr = Std.string(o.toI64());
-		var sub = propDescMap.get(addr);
-		if (sub == null) {
-			sub = new Map();
-			propDescMap.set(addr, sub);
-		}
-		sub.set(descKey(key), d);
-		if (!d.enumerable) {
-			var ne = nonEnumMap.get(addr);
-			if (ne == null) { ne = new Map(); nonEnumMap.set(addr, ne); }
-			ne.set(descKey(key), true);
-		} else {
-			unmarkNonEnum(o, key);
-		}
-		// (the global object's read-only data properties need no flag: its header bit sends it to the slow paths)
-		if (d.isAcc || !d.writable && o != globalPtr) hasAnyAccessor = true;
-		if (Heap.isProtoObj(o)) Heap.bumpEpoch();
-		if (gs >= 0) {
-			// (an accessor of the global object: its slot HOLE, reads and writes of the binding take the slow path)
-			Ir.globalSpecial[gs] = Ir.GLOB_ACCESSOR | (d.enumerable ? 0 : Ir.GLOB_HIDDEN) | (d.configurable ? 0 : Ir.GLOB_PERMANENT);
-			Ir.setGlobalSlot(gs, Val.HOLE());
-		}
+		var attrs = (d.enumerable ? 0 : Val.A_HIDDEN) | (d.configurable ? 0 : Val.A_PERMANENT)
+			| (d.isAcc ? Val.A_ACCESSOR : d.writable ? 0 : Val.A_READONLY);
+		if (d.isAcc) defineOwnRaw(o, key, accessorPair(d.get, d.set), attrs);
+		else setOwnAttrs(o, key, attrs);
 	}
 
-	// a data property's attributes on the global object, from its slot's bits (null: all true but enumerability,
-	// which isNonEnum reads)
-	static function globalDataDesc(g:Int):PropDesc {
-		var bits = Ir.globalSpecial[g];
-		if ((bits & (Ir.GLOB_READONLY | Ir.GLOB_PERMANENT)) == 0) return null;
-		return new PropDesc(false, Val.UNDEF(), Val.UNDEF(), (bits & Ir.GLOB_READONLY) == 0, (bits & Ir.GLOB_HIDDEN) == 0, (bits & Ir.GLOB_PERMANENT) == 0);
-	}
-
+	// Object.preventExtensions/seal/freeze's state (Val.DF_*): a dictionary's, 0 for a shaped object
 	public static inline function getObjFlags(o:Ptr):Int {
-		if ((Mem.getU16(o, -2) & 1) == 0) return 0;
-		var f = objFlagsMap.get(Std.string(o.toI64()));
-		return f == null ? 0 : f;
+		return Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0 ? 0 : Mem.getI32(Mem.getPtr(o, Val.OBJ_SHAPE), Val.DICT_FLAGS) & 7;
 	}
 
 	public static function setObjFlags(o:Ptr, flags:Int) {
+		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
+		var d = Mem.getPtr(o, Val.OBJ_SHAPE);
+		Mem.setI32(d, Val.DICT_FLAGS, (Mem.getI32(d, Val.DICT_FLAGS) & ~7) | (flags & 7));
+		// (not extensible: the slow paths decide adds)
 		Mem.setI16(o, -2, Mem.getU16(o, -2) | 1);
 		Heap.markSlabHasExt(o);
-		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
-		objFlagsMap.set(Std.string(o.toI64()), flags);
 		if (Heap.isProtoObj(o)) Heap.bumpEpoch();
 	}
 
+	// whether a prototype chain has an accessor (or, for a write, a read-only property) where key is first found
 	static function protoHasAccessor(pv:I64, key:Ptr):Bool {
+		if (!chainFlagged(pv)) return false;
 		var curVal = pv;
 		while (Val.isObj(curVal)) {
 			var cur = Val.asPtr(curVal);
-			var d = getPropDesc(cur, key);
-			if (d != null) return d.isAcc;
-			if (objGetOwn(cur, key) != Val.HOLE()) return false;
+			var r = objGetOwnRaw(cur, key);
+			if (r != Val.HOLE()) return Val.isCell(r);
 			curVal = Mem.getI64(cur, Val.OBJ_PROTO);
 		}
 		return false;
 	}
 
 	static function protoHasAccessorOrRO(pv:I64, key:Ptr):Bool {
+		if (!chainFlagged(pv)) return false;
 		var curVal = pv;
 		while (Val.isObj(curVal)) {
 			var cur = Val.asPtr(curVal);
-			var d = getPropDesc(cur, key);
-			if (d != null) return d.isAcc || !d.writable;
-			if (objGetOwn(cur, key) != Val.HOLE()) return false;
+			var r = objGetOwnRaw(cur, key);
+			if (r != Val.HOLE()) return Val.isCell(r) || (Mem.getU16(cur, -2) & 1) != 0 && (ownAttrs(cur, key) & Val.A_READONLY) != 0;
 			curVal = Mem.getI64(cur, Val.OBJ_PROTO);
 		}
 		return false;
@@ -574,8 +699,7 @@ class Rt {
 		var g = (prev != null && prev.isAcc) ? prev.get : Val.UNDEF();
 		var s = (prev != null && prev.isAcc) ? prev.set : Val.UNDEF();
 		if (kind == 1) g = fnVal else s = fnVal;
-		setPropDesc(o, key, new PropDesc(true, g, s, false, en, true));
-		objSetOwn(o, key, Val.UNDEF());
+		defineOwnRaw(o, key, accessorPair(g, s), Val.A_ACCESSOR | (en ? 0 : Val.A_HIDDEN));
 	}
 
 	public static function defineMethodComp(objVal:I64, keyVal:I64, fnVal:I64, flags:Int):I64 {
@@ -588,8 +712,7 @@ class Rt {
 	public static function defineAccessorFast(objVal:I64, key:Ptr, getVal:I64, setVal:I64, en:Bool, cf:Bool):Void {
 		var o = objBackingPtr(objVal);
 		if (o.isNull()) return;
-		setPropDesc(o, key, new PropDesc(true, getVal, setVal, false, en, cf));
-		objSetOwn(o, key, Val.UNDEF());
+		defineOwnRaw(o, key, accessorPair(getVal, setVal), Val.A_ACCESSOR | (en ? 0 : Val.A_HIDDEN) | (cf ? 0 : Val.A_PERMANENT));
 	}
 
 	// ToPropertyDescriptor (ECMA-262 6.2.6.5): each field's presence (HasProperty), then its value (Get), in the
@@ -690,14 +813,8 @@ class Rt {
 		var flags = getObjFlags(o);
 		if (!exists) {
 			if ((flags & 1) != 0) return throwError("TypeError", "Cannot define property on non-extensible object");
-			if (isAccDesc) {
-				setPropDesc(o, key, new PropDesc(true, gVal, sVal, false, eVal, cVal));
-				objSetOwn(o, key, Val.UNDEF());
-			} else {
-				var d = new PropDesc(false, Val.UNDEF(), Val.UNDEF(), wVal, eVal, cVal);
-				setPropDesc(o, key, d);
-				objSetOwn(o, key, vVal);
-			}
+			if (isAccDesc) defineOwnRaw(o, key, accessorPair(gVal, sVal), attrsOf(true, false, eVal, cVal));
+			else defineOwnRaw(o, key, vVal, attrsOf(false, wVal, eVal, cVal));
 			return objVal;
 		}
 		var prev = getPropDesc(o, key);
@@ -726,15 +843,13 @@ class Rt {
 		if (isAccDesc) {
 			var newG = hasGet ? gVal : (prevIsAcc ? prevG : Val.UNDEF());
 			var newS = hasSet ? sVal : (prevIsAcc ? prevS : Val.UNDEF());
-			setPropDesc(o, key, new PropDesc(true, newG, newS, false, newE, newC));
-			objSetOwn(o, key, Val.UNDEF());
+			defineOwnRaw(o, key, accessorPair(newG, newS), attrsOf(true, false, newE, newC));
 		} else if (isDataDesc || !prevIsAcc) {
 			var newW = hasW ? wVal : (prevIsAcc ? false : prevW);
 			var newV = hasVal ? vVal : (prevIsAcc ? Val.UNDEF() : curVal);
-			setPropDesc(o, key, new PropDesc(false, Val.UNDEF(), Val.UNDEF(), newW, newE, newC));
-			objSetOwn(o, key, newV);
+			defineOwnRaw(o, key, newV, attrsOf(false, newW, newE, newC));
 		} else {
-			setPropDesc(o, key, new PropDesc(true, prevG, prevS, false, newE, newC));
+			defineOwnRaw(o, key, accessorPair(prevG, prevS), attrsOf(true, false, newE, newC));
 		}
 		return objVal;
 	}
@@ -881,23 +996,15 @@ class Rt {
 		return ov == null ? Math.NaN : ov;
 	}
 
-	public static inline function isNonEnum(objPtr:Ptr, key:Ptr):Bool {
-		var fl = Mem.getU16(objPtr, -2);
-		if ((fl & RegExpRt.OBJ_FLAG_REGEXP) != 0 && key == RegExpRt.sLastIndex) return true;
-		if ((fl & 1) == 0) return false;
-		var h = objPtr == globalPtr ? globalHidden(key) : -1;
-		if (h >= 0) return h == 1;
-		var sub = nonEnumMap.get(Std.string(objPtr.toI64()));
-		return sub != null && sub.exists(descKey(key));
+	public static function isNonEnum(objPtr:Ptr, key:Ptr):Bool {
+		if ((Mem.getU16(objPtr, -2) & RegExpRt.OBJ_FLAG_REGEXP) != 0 && key == RegExpRt.sLastIndex) return true;
+		return (ownAttrs(objPtr, key) & Val.A_HIDDEN) != 0;
 	}
 
-	public static function clearNonEnum(objPtr:Ptr) {
+	// an object the collector found dead, flagged (header bit 0, a date): what refers to it from outside
+	public static function sweptObject(objPtr:Ptr) {
 		var fl = Mem.getU16(objPtr, -2);
 		if ((fl & 1) != 0) {
-			var addr = Std.string(objPtr.toI64());
-			nonEnumMap.remove(addr);
-			propDescMap.remove(addr);
-			objFlagsMap.remove(addr);
 			if (ProxyRt.hasWeak) ProxyRt.onSweepDeadKey(objPtr);
 			Host.onSweepDeadObj(objPtr);
 			RegExpRt.onSweepDeadObj(objPtr);
@@ -915,6 +1022,8 @@ class Rt {
 	static var objProtoHasEnum:Bool = false;
 
 	public static function traceRoots(markVal:I64->Void, markPtr:Ptr->Void) {
+		// (a collection can free the prototype the chain cache names, and reuse its address)
+		chainFlaggedEpoch = -1;
 		if (globalObj != (0 : I64)) markVal(globalObj);
 		if (globalThisVal != (0 : I64)) markVal(globalThisVal);
 		for (s in Ir.globalStrs) markPtr(s);
@@ -944,16 +1053,6 @@ class Rt {
 		markPtr(symSearch); markPtr(symSplit); markPtr(symUnscopables);
 		markPtr(symIterState);
 		for (sp in symReg) markPtr(sp);
-		if (hasAnyAccessor) {
-			for (sub in propDescMap) {
-				for (d in sub) {
-					if (d.isAcc) {
-						markVal(d.get);
-						markVal(d.set);
-					}
-				}
-			}
-		}
 		for (sym in brandSyms) if (!sym.isNull()) markPtr(sym);
 		RegExpRt.traceRoots(markVal, markPtr);
 		PromiseRt.traceRoots(markVal, markPtr);
@@ -987,10 +1086,8 @@ class Rt {
 
 	public static function throwError(name:String, msg:String):I64 {
 		var o = Heap.newObj(errProtoFor(name));
-		objSetOwn(o, sName, Val.ofStr(Heap.internHx(name)));
-		objSetOwn(o, sMessage, Val.ofStr(Heap.fromHx(msg)));
-		markNonEnum(Val.ofObj(o), sName);
-		markNonEnum(Val.ofObj(o), sMessage);
+		defineOwnRaw(o, sName, Val.ofStr(Heap.internHx(name)), Val.A_HIDDEN);
+		defineOwnRaw(o, sMessage, Val.ofStr(Heap.fromHx(msg)), Val.A_HIDDEN);
 		return throwExc(Val.ofObj(o));
 	}
 
@@ -1000,10 +1097,11 @@ class Rt {
 		var holder = bid == B_ARR_PUSH || bid == B_ARR_POP ? arrProto
 			: bid == B_STR_CHARCODEAT || bid == B_STR_CHARAT || bid == B_STR_SUBSTRING ? strProto
 			: bid == B_ARR_ISARRAY ? arrCtorVal : (0 : I64);
-		// with an accessor anywhere, a lookup could run user code: do not fuse
-		if (holder == (0 : I64) || hasAnyAccessor || ProxyRt.hasAnyProxy) return false;
-		var v = getProp(holder, key);
-		if (hasExc) { hasExc = false; return false; }
+		if (holder == (0 : I64) || ProxyRt.hasAnyProxy) return false;
+		// (the holder's own data property: an accessor there would run code, so it is not the builtin)
+		var hp = Val.isObj(holder) ? Val.asPtr(holder) : Val.isFn(holder) ? Mem.getPtr(Val.asPtr(holder), Val.FN_PROPS) : Ptr.nil();
+		if (hp.isNull()) return false;
+		var v = objGetOwnRaw(hp, key);
 		return Val.isFn(v) && Mem.getI32(Val.asPtr(v), Val.FN_PROTO_ID) == -(bid + 1);
 	}
 
@@ -1020,7 +1118,7 @@ class Rt {
 
 	public static function init() {
 		Heap.init();
-		Heap.onSweepDeadObj = clearNonEnum;
+		Heap.onSweepDeadObj = sweptObject;
 		Ir.initGlobals();
 		hasExc = false;
 		excVal = Val.UNDEF();
@@ -1552,12 +1650,6 @@ class Rt {
 		return Ir.internGlobal(name);
 	}
 
-	// whether a slot-backed property of the global object is not enumerable (1) or is (0); -1: not a slot's
-	static function globalHidden(key:Ptr):Int {
-		var g = globalSlotOf(key);
-		return g < 0 ? -1 : (Ir.globalSpecial[g] & Ir.GLOB_HIDDEN) != 0 ? 1 : 0;
-	}
-
 	static function initGlobalObject() {
 		var o = Heap.newObj(objProto);
 		Heap.objToDict(o);
@@ -1581,9 +1673,7 @@ class Rt {
 		Ir.setGlobalSlot(g, Val.HOLE());
 		Ir.globalSpecial[g] = 0;
 		var key = Ir.globalStrs[g];
-		var sub = propDescMap.get(Std.string(globalPtr.toI64()));
-		if (sub != null) sub.remove(descKey(key));
-		unmarkNonEnum(globalPtr, key);
+		Heap.dictDel(Mem.getPtr(globalPtr, Val.OBJ_SHAPE), key);
 	}
 
 	// GlobalDeclarationInstantiation (ECMA-262 16.1.7) steps 3-8, before any binding is made: a lexical name
@@ -1670,7 +1760,26 @@ class Rt {
 
 	// ---- Property Operations & Polymorphic Inline Caches ----
 
+	// an own property's value (undefined for an accessor; HOLE where the object does not have it)
 	public static function objGetOwn(o:Ptr, key:Ptr):I64 {
+		var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+		if (sid == 0) {
+			if (Heap.objHasElems(o)) {
+				var idx = Heap.parseSmallIdx(key);
+				if (idx >= 0) {
+					var er = Heap.objGetElemFast(o, idx);
+					if (er != Val.HOLE()) return er;
+				}
+			}
+			var r = o == globalPtr ? objGetOwnRaw(o, key) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key);
+			return Val.isCell(r) ? Val.UNDEF() : r;
+		}
+		var slot = Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), key);
+		return slot >= 0 ? Heap.objGetSlot(o, slot) : Val.HOLE();
+	}
+
+	// an own property's value as stored: an accessor's is its pair (a cell)
+	public static function objGetOwnRaw(o:Ptr, key:Ptr):I64 {
 		var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 		if (sid == 0) {
 			if (Heap.objHasElems(o)) {
@@ -1684,7 +1793,8 @@ class Rt {
 				var g = globalSlotOf(key);
 				if (g >= 0) {
 					var v = Mem.getI64(Ir.globals, g * 8);
-					return v == Val.HOLE() && (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0 ? Val.UNDEF() : v;
+					// (an accessor's pair is the global object's dictionary entry; its slot HOLE)
+					return v == Val.HOLE() && (Ir.globalSpecial[g] & Ir.GLOB_ACCESSOR) != 0 ? Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key) : v;
 				}
 			}
 			return Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key);
@@ -1694,10 +1804,12 @@ class Rt {
 		return Heap.objGetSlot(o, slot);
 	}
 
+	public static inline function objSetOwnRaw(o:Ptr, key:Ptr, val:I64):Int return objSetOwn(o, key, val);
+
 	public static function objSetOwn(o:Ptr, key:Ptr, val:I64):Int {
 		var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 		if (sid == 0) {
-			if (!Heap.isProtoObj(o)) {
+			if (!Heap.isProtoObj(o) && (Mem.getI32(Mem.getPtr(o, Val.OBJ_SHAPE), Val.DICT_FLAGS) & Val.DF_KEYS_IN_DICT) == 0) {
 				var idx = Heap.parseSmallIdx(key);
 				if (idx >= 0) {
 					Heap.objSetElemFast(o, idx, val);
@@ -1908,14 +2020,8 @@ class Rt {
 				}
 			}
 			while (true) {
-				if (hasAnyAccessor) {
-					var d = getPropDesc(cur, key);
-					if (d != null && d.isAcc) {
-						return Val.isFn(d.get) ? callJsFn(d.get, recv, Ptr.nil(), 0) : Val.UNDEF();
-					}
-				}
-				var r = objGetOwn(cur, key);
-				if (r != Val.HOLE()) return r;
+				var r = objGetOwnRaw(cur, key);
+				if (r != Val.HOLE()) return Val.isCell(r) ? callGetter(r, recv) : r;
 				if (key == sProto && Val.ofObj(cur) == objProto) return getPrototypeOf(recv);
 				if ((Mem.getU16(cur, -2) & RegExpRt.OBJ_FLAG_REGEXP) != 0) {
 					var rr = RegExpRt.getBuiltinProp(cur, key);
@@ -1948,12 +2054,8 @@ class Rt {
 			if (idx >= 0) return Heap.arrGet(a, idx);
 			var pr = Mem.getPtr(a, Val.ARR_PROPS);
 			if (!pr.isNull()) {
-				if (hasAnyAccessor) {
-					var d = getPropDesc(pr, key);
-					if (d != null && d.isAcc) return Val.isFn(d.get) ? callJsFn(d.get, recv, Ptr.nil(), 0) : Val.UNDEF();
-				}
-				var r = objGetOwn(pr, key);
-				if (r != Val.HOLE()) return r;
+				var r = objGetOwnRaw(pr, key);
+				if (r != Val.HOLE()) return Val.isCell(r) ? callGetter(r, recv) : r;
 			}
 			var pv = Mem.getI64(a, Val.ARR_PROTO);
 			return (Val.isObj(pv) || Val.isArr(pv) || Val.isFn(pv)) ? getPropWithRecv(pv, recv, key) : Val.UNDEF();
@@ -1968,12 +2070,8 @@ class Rt {
 			if (key == sLength) return Val.ofInt(Mem.getI32(f, Val.FN_ARITY));
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			if (!pr.isNull()) {
-				if (hasAnyAccessor) {
-					var d = getPropDesc(pr, key);
-					if (d != null && d.isAcc) return Val.isFn(d.get) ? callJsFn(d.get, recv, Ptr.nil(), 0) : Val.UNDEF();
-				}
-				var r = objGetOwn(pr, key);
-				if (r != Val.HOLE()) return r;
+				var r = objGetOwnRaw(pr, key);
+				if (r != Val.HOLE()) return Val.isCell(r) ? callGetter(r, recv) : r;
 			}
 			var fp = fnProtoOf(f);
 			return fp == Val.NULL() ? Val.UNDEF() : getPropWithRecv(fp, recv, key);
@@ -2004,46 +2102,21 @@ class Rt {
 		var t = Val.tagOf(v);
 		if (t == Val.T_OBJ) {
 			var o = Val.asPtr(v);
-			if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
-				var d = getPropDesc(o, key);
-				if (d != null) {
-					if (d.isAcc) {
-						if (Val.isFn(d.set)) {
-							var a1 = Mem.stack(8);
-							Mem.setI64(a1, 0, val);
-							var r = callJsFn(d.set, v, a1, 1);
-							if (r == Val.EXC()) return Val.EXC();
-						}
-						return val;
-					}
-					if (!d.writable) return val;
-				} else if (objGetOwn(o, key) == Val.HOLE()) {
-					if (hasAnyAccessor) {
-						var curVal = Mem.getI64(o, Val.OBJ_PROTO);
-						while (Val.isObj(curVal)) {
-							var cur = Val.asPtr(curVal);
-							var pd = getPropDesc(cur, key);
-							if (pd != null) {
-								if (pd.isAcc) {
-									if (Val.isFn(pd.set)) {
-										var a1 = Mem.stack(8);
-										Mem.setI64(a1, 0, val);
-										var r = callJsFn(pd.set, v, a1, 1);
-										if (r == Val.EXC()) return Val.EXC();
-									}
-									return val;
-								}
-								if (!pd.writable) return val;
-								break;
-							}
-							if (objGetOwn(cur, key) != Val.HOLE()) break;
-							curVal = Mem.getI64(cur, Val.OBJ_PROTO);
-						}
-					}
-					if ((getObjFlags(o) & 1) != 0) return val; // non-extensible
-				} else {
-					if ((getObjFlags(o) & 4) != 0) return val; // frozen
+			var flagged = (Mem.getU16(o, -2) & 1) != 0;
+			// (neither the object nor its chain flagged: a plain own write or add)
+			var own = flagged || chainFlagged(Mem.getI64(o, Val.OBJ_PROTO)) ? objGetOwnRaw(o, key) : (0 : I64);
+			if (own == (0 : I64)) {
+			} else if (own != Val.HOLE()) {
+				// (an accessor or a read-only property: only on a flagged object)
+				if (flagged) {
+					if (Val.isCell(own)) return callSetter(own, v, val);
+					if ((ownAttrs(o, key) & Val.A_READONLY) != 0) return val;
 				}
+			} else {
+				// (the first prototype with the key decides: its setter, a read-only property, else a new own one)
+				var inherited = inheritedSet(Mem.getI64(o, Val.OBJ_PROTO), key, v, val);
+				if (inherited != Val.HOLE()) return inherited;
+				if (flagged && (getObjFlags(o) & Val.DF_NOT_EXTENSIBLE) != 0) return val;
 			}
 			objSetOwn(o, key, val);
 			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
@@ -2256,7 +2329,7 @@ class Rt {
 						if (rr != Val.HOLE()) return rr;
 					}
 					var pv = Mem.getI64(o, Val.OBJ_PROTO);
-					if (hasAnyAccessor && Val.isObj(pv) && protoHasAccessor(pv, key)) {
+					if (Val.isObj(pv) && protoHasAccessor(pv, key)) {
 						return getPropWithRecv(pv, v, key);
 					}
 					res = Val.isObj(pv) ? getPropWithRecv(pv, v, key) : Val.UNDEF();
@@ -2298,7 +2371,7 @@ class Rt {
 			} else if (Heap.isProtoObj(o)) {
 				var rsh = Mem.getPtr(o, Val.OBJ_OVERFLOW);
 				var res = getProp(v, key);
-				if (hasAnyAccessor && protoHasAccessor(v, key)) return res;
+				if (protoHasAccessor(v, key)) return res;
 				if (res != Val.EXC() && !rsh.isNull()) {
 					var pws = -100000000 - Mem.getI32(rsh, Val.SH_ID);
 					var cnt = Mem.getI32(ic, Val.PIC_COUNT);
@@ -2541,7 +2614,7 @@ class Rt {
 			var o = Val.asPtr(v);
 			var oldSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 			if (oldSid != 0) {
-				if (hasAnyAccessor && Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), key) < 0 && protoHasAccessorOrRO(Mem.getI64(o, Val.OBJ_PROTO), key)) {
+				if (Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), key) < 0 && protoHasAccessorOrRO(Mem.getI64(o, Val.OBJ_PROTO), key)) {
 					return setProp(v, key, val);
 				}
 				var sl = objSetOwn(o, key, val);
@@ -2633,7 +2706,7 @@ class Rt {
 						if (hr != Val.HOLE()) return hr;
 					}
 				}
-				if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
+				if ((Mem.getU16(o, -2) & 1) != 0) {
 					var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
 					if (hasExc) return Val.EXC();
 					return getProp(obj, Heap.internStr(ks));
@@ -2658,7 +2731,7 @@ class Rt {
 				var pv = Mem.getI64(o, Val.OBJ_PROTO);
 				if (pv == objProto) {
 					var pr = Heap.dictGet(Mem.getPtr(Val.asPtr(objProto), Val.OBJ_SHAPE), ks);
-					return pr != Val.HOLE() ? pr : Val.UNDEF();
+					return pr == Val.HOLE() ? Val.UNDEF() : Val.isCell(pr) ? callGetter(pr, obj) : pr;
 				}
 				return Val.isObj(pv) ? getPropWithRecv(pv, obj, Heap.internStr(ks)) : Val.UNDEF();
 			} else if (Val.isStr(key) || Val.isSym(key)) {
@@ -2666,10 +2739,6 @@ class Rt {
 				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
 				var sl = Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik);
 				if (sl >= 0) {
-					if (hasAnyAccessor && (Mem.getU16(o, -2) & 1) != 0) {
-						var d = getPropDesc(o, ik);
-						if (d != null && d.isAcc) return Val.isFn(d.get) ? callJsFn(d.get, obj, Ptr.nil(), 0) : Val.UNDEF();
-					}
 					if (!eic.isNull()) {
 						var oc = Mem.getI32(eic, Val.EIC_OCOUNT);
 						if (oc < Val.EIC_MAX_WAYS) {
@@ -2756,13 +2825,10 @@ class Rt {
 					var h = Host.getHostObj(obj);
 					if (h != null && Host.onIndexedSet(h, Val.asInt(key), val)) return val;
 				}
-				if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
-					var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
-					if (hasExc) return Val.EXC();
-					return setProp(obj, Heap.internStr(ks), val);
-				}
 				var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
+				// (an own accessor or read-only property, an inherited one for a new key: [[Set]]'s slow path)
+				if ((Mem.getU16(o, -2) & 1) != 0 || chainFlagged(Mem.getI64(o, Val.OBJ_PROTO))) return setProp(obj, Heap.internStr(ks), val);
 				if (!Heap.isProtoObj(o)) {
 					var si = Heap.parseSmallIdx(ks);
 					if (si >= 0) { Heap.objSetElemFast(o, si, val); return val; }
@@ -2773,7 +2839,7 @@ class Rt {
 			} else if (Val.isStr(key) || Val.isSym(key)) {
 				var ks = Val.asPtr(key);
 				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
-				if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
+				if ((Mem.getU16(o, -2) & 1) != 0 || chainFlagged(Mem.getI64(o, Val.OBJ_PROTO)) && Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik) < 0) {
 					return setProp(obj, ik, val);
 				}
 				var sl = objSetOwn(o, ik, val);
@@ -2813,19 +2879,13 @@ class Rt {
 			var ks = Val.isSym(key) ? Val.asPtr(key) : toStrPtr(key);
 			if (hasExc) return Val.EXC();
 			var ik = Heap.internStr(ks);
-			if ((Mem.getU16(o, -2) & 1) != 0) {
-				var d = getPropDesc(o, ik);
-				if (d != null && !d.configurable) return Val.FALSE();
-				if ((getObjFlags(o) & 2) != 0 && objGetOwn(o, ik) != Val.HOLE()) return Val.FALSE();
-				var sub = propDescMap.get(Std.string(o.toI64()));
-				if (sub != null) sub.remove(descKey(ik));
-				unmarkNonEnum(o, ik);
-			}
+			if ((ownAttrs(o, ik) & Val.A_PERMANENT) != 0) return Val.FALSE();
+			if ((getObjFlags(o) & Val.DF_SEALED) != 0 && objGetOwnRaw(o, ik) != Val.HOLE()) return Val.FALSE();
 			if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) {
 				if (Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik) < 0) return Val.TRUE();
 				Heap.objToDict(o);
 			}
-			if (Heap.objHasElems(o)) {
+			if (Heap.objHasElems(o) && (Mem.getI32(Mem.getPtr(o, Val.OBJ_SHAPE), Val.DICT_FLAGS) & Val.DF_KEYS_IN_DICT) == 0) {
 				var si = Heap.parseSmallIdx(ik);
 				if (si >= 0) {
 					if (si < Mem.getI32(o, Val.OBJ_CAP)) Mem.setI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), si * 8, Val.HOLE());
@@ -3594,7 +3654,8 @@ class Rt {
 		var cur = sh;
 		var pos = cnt - 1;
 		while (pos >= 0 && !cur.isNull()) {
-			raw[pos] = Mem.getPtr(cur, Val.SH_KEY);
+			// (a key the shape added not enumerable: not listed)
+			raw[pos] = (Mem.getU8(cur, Val.SH_ATTRS) & Val.A_HIDDEN) != 0 ? Ptr.nil() : Mem.getPtr(cur, Val.SH_KEY);
 			cur = Mem.getPtr(cur, Val.SH_PARENT);
 			pos--;
 		}
@@ -4237,6 +4298,11 @@ class Rt {
 					var k = Val.asPtr(Mem.getI64(kd, i * 8));
 					var rawVal = sid != 0 ? objGetOwn(o, k) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), k);
 					if (rawVal == Val.HOLE()) continue;
+					// (an accessor: its getter's value, as Get gives it)
+					if (Val.isCell(rawVal)) {
+						rawVal = callGetter(rawVal, v);
+						if (hasExc) { jsonActive.pop(); return; }
+					}
 					var val = jsonTransform(v, k, rawVal);
 					if (hasExc) { jsonActive.pop(); return; }
 					if (jsonIsOmitted(val)) continue;
@@ -5969,43 +6035,18 @@ class Rt {
 				var sd = Mem.getPtr(ec, Val.ARR_DATA), dd = Mem.getPtr(out, Val.ARR_DATA);
 				for (i in 0...n) Mem.setI64(dd, i * 8, Mem.getI64(sd, i * 8));
 				return Val.ofArr(out);
-			case B_OBJ_FREEZE:
+			case B_OBJ_FREEZE | B_OBJ_SEAL:
 				var a = argAt(args, argc, 0);
-				if (Val.isObj(a)) {
-					var o = Val.asPtr(a);
-					setObjFlags(o, getObjFlags(o) | 7);
-					var sub = propDescMap.get(Std.string(o.toI64()));
-					if (sub != null) {
-						for (d in sub) {
-							d.configurable = false;
-							if (!d.isAcc) d.writable = false;
-						}
-					}
-				}
-				return a;
-			case B_OBJ_SEAL:
-				var a = argAt(args, argc, 0);
-				if (Val.isObj(a)) {
-					var o = Val.asPtr(a);
-					setObjFlags(o, getObjFlags(o) | 3);
-					var sub = propDescMap.get(Std.string(o.toI64()));
-					if (sub != null) {
-						for (d in sub) d.configurable = false;
-					}
-				}
+				if (Val.isObj(a)) setIntegrityLevel(Val.asPtr(a), bid == B_OBJ_FREEZE);
 				return a;
 			case B_OBJ_PREVENTEXT:
 				var a = argAt(args, argc, 0);
 				if (Val.isObj(a)) setObjFlags(Val.asPtr(a), getObjFlags(Val.asPtr(a)) | 1);
 				return a;
-			case B_OBJ_ISFROZEN:
+			case B_OBJ_ISFROZEN | B_OBJ_ISSEALED:
 				var a = argAt(args, argc, 0);
 				if (!Val.isObj(a)) return Val.TRUE();
-				return Val.ofBool((getObjFlags(Val.asPtr(a)) & 4) != 0);
-			case B_OBJ_ISSEALED:
-				var a = argAt(args, argc, 0);
-				if (!Val.isObj(a)) return Val.TRUE();
-				return Val.ofBool((getObjFlags(Val.asPtr(a)) & 2) != 0);
+				return Val.ofBool(testIntegrityLevel(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
 			case B_OBJ_ISEXT:
 				var a = argAt(args, argc, 0);
 				if (Val.isArr(a) || Val.isFn(a)) return Val.TRUE();
@@ -6207,11 +6248,9 @@ class Rt {
 					case _: "Error";
 				};
 				var o = Heap.newObj(errProtoFor(ename));
-				objSetOwn(o, sName, Val.ofStr(Heap.internHx(ename)));
+				defineOwnRaw(o, sName, Val.ofStr(Heap.internHx(ename)), Val.A_HIDDEN);
 				var msg = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toStrPtr(argAt(args, argc, 0)) : Heap.emptyStr;
-				objSetOwn(o, sMessage, Val.ofStr(msg));
-				markNonEnum(Val.ofObj(o), sName);
-				markNonEnum(Val.ofObj(o), sMessage);
+				defineOwnRaw(o, sMessage, Val.ofStr(msg), Val.A_HIDDEN);
 				return Val.ofObj(o);
 
 			// ---- Function.prototype ----

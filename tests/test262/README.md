@@ -191,7 +191,7 @@ rate above, the old runtime's.
 | annexB/built-ins | 34 | 225 | 15.1% | 0 | 16 |
 | annexB/language | 466 | 819 | 56.9% | 0 | 26 |
 | built-ins/AggregateError | 0 | 24 | 0.0% | 0 | 1 |
-| built-ins/Array | 1326 | 3058 | 43.4% | 0 | 25 |
+| built-ins/Array | 1327 | 3058 | 43.4% | 0 | 25 |
 | built-ins/ArrayBuffer | 35 | 182 | 19.2% | 0 | 39 |
 | built-ins/ArrayIteratorPrototype | 16 | 27 | 59.3% | 0 | 0 |
 | built-ins/AsyncFromSyncIteratorPrototype | 0 | 38 | 0.0% | 0 | 0 |
@@ -210,14 +210,14 @@ rate above, the old runtime's.
 | built-ins/GeneratorPrototype | 38 | 61 | 62.3% | 0 | 0 |
 | built-ins/Infinity | 5 | 6 | 83.3% | 0 | 0 |
 | built-ins/Iterator | 0 | 408 | 0.0% | 0 | 276 |
-| built-ins/JSON | 56 | 164 | 34.1% | 0 | 2 |
+| built-ins/JSON | 57 | 164 | 34.8% | 0 | 2 |
 | built-ins/Map | 51 | 203 | 25.1% | 0 | 1 |
 | built-ins/MapIteratorPrototype | 1 | 11 | 9.1% | 0 | 0 |
 | built-ins/Math | 145 | 327 | 44.3% | 0 | 0 |
 | built-ins/NaN | 5 | 6 | 83.3% | 0 | 0 |
 | built-ins/NativeErrors | 20 | 88 | 22.7% | 0 | 6 |
 | built-ins/Number | 179 | 339 | 52.8% | 0 | 1 |
-| built-ins/Object | 1577 | 3409 | 46.3% | 0 | 2 |
+| built-ins/Object | 1580 | 3409 | 46.3% | 0 | 2 |
 | built-ins/Promise | 318 | 642 | 49.5% | 0 | 90 |
 | built-ins/Proxy | 104 | 274 | 38.0% | 0 | 37 |
 | built-ins/Reflect | 49 | 153 | 32.0% | 0 | 0 |
@@ -274,5 +274,5 @@ rate above, the old runtime's.
 | language/statements | 4025 | 9176 | 43.9% | 0 | 223 |
 | language/types | 89 | 111 | 80.2% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 18372 | 41871 | 43.9% | | |
+| all | 18377 | 41871 | 43.9% | | |
 <!-- /engine-counts -->

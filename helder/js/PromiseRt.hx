@@ -489,10 +489,8 @@ class PromiseRt {
 
 	static function makeTypeErrorVal(msg:String):I64 {
 		var o = Heap.newObj(Rt.typeErrProto);
-		Rt.objSetOwn(o, Rt.sName, Val.ofStr(Heap.internHx("TypeError")));
-		Rt.objSetOwn(o, Rt.sMessage, Val.ofStr(Heap.fromHx(msg)));
-		Rt.markNonEnum(Val.ofObj(o), Rt.sName);
-		Rt.markNonEnum(Val.ofObj(o), Rt.sMessage);
+		Rt.defineOwnRaw(o, Rt.sName, Val.ofStr(Heap.internHx("TypeError")), Val.A_HIDDEN);
+		Rt.defineOwnRaw(o, Rt.sMessage, Val.ofStr(Heap.fromHx(msg)), Val.A_HIDDEN);
 		return Val.ofObj(o);
 	}
 
