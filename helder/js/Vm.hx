@@ -73,7 +73,7 @@ class Vm {
 		}
 		regTop = 0;
 		Rt.callJsFn = callValue;
-		Rt.evalJsCode = evalCode;
+		Rt.evalJsCode = src -> evalCode(src);
 		PromiseRt.onAsyncResume = onAsyncResume;
 		PromiseRt.onGenResume = onGenResume;
 	}
@@ -160,9 +160,17 @@ class Vm {
 		return inst;
 	}
 
-	public static function evalCode(srcVal:I64):I64 {
+	// (HostEnsureCanCompileStrings: CSP's 'unsafe-eval' where a host has policies; the host sets it, as Eval.allows is on
+	// main's runtime. eval asks here; the Function constructor asks in Rt with its own source text, then passes checked)
+	public static var canCompileStrings:(source:String) -> Bool = null;
+
+	public static function refuseEval():I64
+		return Rt.throwError("EvalError", "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the Content Security Policy.");
+
+	public static function evalCode(srcVal:I64, checked:Bool = false):I64 {
 		if (!Val.isStr(srcVal)) return srcVal;
 		var src = Heap.toHx(Val.asPtr(srcVal));
+		if (!checked && canCompileStrings != null && !canCompileStrings(src)) return refuseEval();
 		var c = try helder.js.eval.Resolve.create(helder.js.eval.Parser.program(src, helder.js.eval.Parser.SCRIPT), src) catch (e:Dynamic) {
 			return Rt.throwError("SyntaxError", Std.string(e));
 		};

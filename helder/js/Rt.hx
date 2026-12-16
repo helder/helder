@@ -6074,8 +6074,10 @@ class Rt {
 					if (hasExc) return Val.EXC();
 					params.push(Heap.toHx(ps));
 				}
+				// (the text CSP is asked about: the function's source, as main's Functions.create gives it)
+				if (Vm.canCompileStrings != null && !Vm.canCompileStrings("function anonymous(" + params.join(",") + "\n) {\n" + body + "\n}")) return Vm.refuseEval();
 				var src = "(function anonymous(" + params.join(",") + "\n) {\n" + body + "\n})";
-				return evalJsCode != null ? evalJsCode(Val.ofStr(Heap.fromHx(src))) : Val.UNDEF();
+				return Vm.evalCode(Val.ofStr(Heap.fromHx(src)), true);
 
 			case B_EVAL:
 				var a0 = argAt(args, argc, 0);

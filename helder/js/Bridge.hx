@@ -72,6 +72,8 @@ class Bridge {
 		modFns = new haxe.ds.ObjectMap();
 		vmRoots = [];
 		Host.init(null, jit, mainStackPtr);
+		// (eval and the Function constructor ask CSP as main's runtime does: Eval.allows)
+		Vm.canCompileStrings = helder.js.eval.Eval.allows;
 		baseGlobalCount = Ir.globalNames.length;
 		Host.onTraceRoots = traceRoots;
 		Host.onIndexedGet = indexedGet;
