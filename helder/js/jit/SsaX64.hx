@@ -173,7 +173,6 @@ class SsaX64 {
 	// (nothing that could change a function's prototype): null otherwise
 	var ctorProtoGuard:SsaInst = null;
 	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
-	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with
 
 	inline function emitWb(objReg:Int, valId:Int = -1, objId:Int = -1, valReg:Int = -1)
 		SsaLower.writeBarrier(this, objReg, valId, objId, valReg);
@@ -324,6 +323,20 @@ class SsaX64 {
 		a.b.len -= 4;
 		a.labelRefs.push({at: a.b.len, label: poolLabel(JitA64.helpersTable.toI64())});
 		a.b.u32(0);
+	}
+
+	// to l if this code is invalid: its dependency cell (Deps, a constant address) is not 0
+	@:access(hxmc.x64.Asm)
+	function branchInvalid(l:Int) {
+		var p = fn.depsCell;
+		a.ripPlaceholder = true;
+		a.load(8, scratchVal, JitX64.mem(-1, 0));
+		a.ripPlaceholder = false;
+		a.b.len -= 4;
+		a.labelRefs.push({at: a.b.len, label: poolLabel(p.toI64())});
+		a.b.u32(0);
+		a.aluMI(Asm.CMP, 4, JitX64.mem(scratchVal, 0), 0);
+		a.jcc(CC.NE, l);
 	}
 
 	// r <op>= [rip + constant v] (op: Asm.SUB, Asm.CMP, ...), the way Asm.leaLabel refers to a label
@@ -1335,29 +1348,14 @@ class SsaX64 {
 				&& soleUseIsTerm(lastLive.id)) {
 				fusedBool = lastLive.id;
 			}
-			// Two adjacent epoch guards (globals and shapes) with one deopt: one 64-bit compare of both counters
-			epochMates = null;
-			var epochSkip:Map<Int, Bool> = null;
-			var prevLive:SsaInst = null;
-			for (ins in b.insts) {
-				if (ins.dead) continue;
-				if (prevLive != null && ins.op == SsaOp.GUARD_GLOB_EPOCH && prevLive.op == SsaOp.GUARD_GLOB_EPOCH && ins.imm2 != prevLive.imm2
-					&& ins.deoptId == prevLive.deoptId && (epochSkip == null || !epochSkip.exists(prevLive.id))) {
-					if (epochMates == null) { epochMates = new Map(); epochSkip = new Map(); }
-					epochMates.set(prevLive.id, ins);
-					epochSkip.set(ins.id, true);
-				}
-				prevLive = ins;
-			}
 			ctorProtoGuard = null;
 			for (ins in b.insts) {
 				if (ins.id == fusedGsId || ins.id == fusedBool) continue;
-				if (epochSkip != null && epochSkip.exists(ins.id)) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				var cpg = ctorProtoGuard;
 				switch ins.op {
 					case SsaOp.GUARD_CTOR_PROTO: ctorProtoGuard = ins;
-					case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.GUARD_FN_PID | SsaOp.GUARD_EPOCH | SsaOp.GUARD_GLOB_EPOCH | SsaOp.NOP:
+					case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.GUARD_FN_PID | SsaOp.GUARD_EPOCH | SsaOp.GUARD_DEPS | SsaOp.NOP:
 					case _: ctorProtoGuard = null;
 				}
 				if (ins.op == SsaOp.ALLOC_CTOR_OBJ) knownCtorProto = cpg != null && cpg.a == ins.a ? cpg.imm64 : (0 : I64);

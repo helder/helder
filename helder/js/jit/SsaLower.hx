@@ -81,7 +81,7 @@ class SsaLower {
 			case SsaOp.GUARD_ARR_PLAIN: guardArrPlain(g, ins);
 			case SsaOp.GUARD_STR: g.branchTag(NE, g.useReg(ins.a, SsaGen.scratchOp0), 3, g.deoptLabel(ins));
 			case SsaOp.GUARD_EPOCH: guardEpoch(g, ins);
-			case SsaOp.GUARD_GLOB_EPOCH: guardGlobEpoch(g, ins);
+			case SsaOp.GUARD_DEPS: g.branchInvalid(g.deoptLabel(ins));
 			case SsaOp.GUARD_SLOT: guardSlot(g, ins);
 			case SsaOp.GUARD_BOUNDS: guardBounds(g, ins);
 			case SsaOp.GUARD_RANGE: guardRange(g, ins);
@@ -346,21 +346,6 @@ class SsaLower {
 		for (i in 0...args.length) switch args[i] {
 			case I32(_) | I64(_): g.setArg(g.argReg(i), args[i], -1);
 			default:
-		}
-	}
-
-	// The globals epoch (imm2 == 0) or the shapes epoch (1) is still imm; with its mate (the other one,
-	// adjacent), both at once
-	static inline function guardGlobEpoch(g:SsaGen, ins:SsaInst) {
-		var mate = g.epochMates != null ? g.epochMates.get(ins.id) : null;
-		var deopt = g.deoptLabel(ins);
-		var gl = g.globalsReg();
-		if (mate != null) {
-			// the globals epoch at GLOB_EPOCH_OFF, the shapes epoch just above it
-			var ge = ins.imm2 == 1 ? mate.imm : ins.imm, se = ins.imm2 == 1 ? ins.imm : mate.imm;
-			g.branch64Imm(NE, gl, Ir.GLOB_EPOCH_OFF, ((se : I64) << 32) | ((ge : I64) & (((1 : I64) << 32) - 1)), deopt);
-		} else {
-			g.branch32(NE, gl, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF, ins.imm, deopt);
 		}
 	}
 

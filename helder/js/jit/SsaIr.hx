@@ -190,14 +190,15 @@ class SsaOp {
 	public static inline var NEW_CELL_H           = 128; // a = init(VAL) -> VAL(cell) (inline bump, cold H_NEW_CELL)
 	public static inline var LOAD_CELL            = 129; // a = cell(VAL) -> VAL
 	public static inline var STORE_CELL           = 130; // a = cell(VAL), b = VAL (write barrier)
-	public static inline var GUARD_GLOB_EPOCH     = 132; // imm = Ir.globalEpoch() when compiled, deoptId: deopt if a global this code assumed constant was written
+	// deoptId: deopt if something this code depends on (SsaFunc.depsCell: a global it folded, a stable shape, a
+	// field's type, the prototypes) changed since it was compiled
+	public static inline var GUARD_DEPS           = 132;
 	// a = VAL, imm = slot, imm2 = 0 (load) or 1 + the field type stores need (1: generic, 2: int32), imm64 = PropIC address
 	// -> PTR(Obj*) (deoptId): the object has the IC's key as an own data property at that slot, whatever its shape.
 	// For sites that see shape after shape with the key at one slot (constructors recreated per call give every call
 	// new shapes): compares the shape id with the IC's way 0, and on a miss asks hGuardSlot to check the new shape
 	// and make it way 0. See SsaBuilder.slotStableWay.
 	public static inline var GUARD_SLOT           = 133;
-		// (imm2 1: imm = Ir.shapeEpoch() when compiled: deopt if an object left a shape this code assumed stable)
 	public static inline var CLOSURE_H            = 131; // imm = child protoId, args = cells(VAL) of its local captures in closureVars order -> VAL(fn)
 	// ELEM_HOLEY_INT (or ELEM_INT|ELEM_HOLEY_INT) element access: Val.HOLE_I32 is a hole unless the array is ELEM_INT
 	public static inline var LOAD_ARR_I32_HOLEY   = 134; // a = data*(PTR), b = idx(I32), c = arr*(PTR), deoptId -> I32 (deopt on a hole)
@@ -295,7 +296,7 @@ class SsaOp {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
 			|| op == STORE_ARR_I32_HOLEY || op == LOAD_ARR_I32_HOLEY
 			|| op == STORE_GLOB || op == STORE_UPVAL || op == STORE_CELL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GUARD_SLOT || op == GET_PROP_POLY || op == GUARD_ARR
-			|| op == GUARD_EPOCH || op == GUARD_GLOB_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
+			|| op == GUARD_EPOCH || op == GUARD_DEPS || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY || op == LOAD_ARR_INT_HOLEY_I32
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
 			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC
@@ -304,7 +305,7 @@ class SsaOp {
 	}
 
 	public static function hasResult(op:Int):Bool {
-		return op != NOP && op != GUARD_EPOCH && op != GUARD_GLOB_EPOCH && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
+		return op != NOP && op != GUARD_EPOCH && op != GUARD_DEPS && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
 			&& op != GUARD_CTOR_PROTO && op != GUARD_STR && op != GUARD_PROTO_OBJ && op != GUARD_FN_PLAIN && op != GUARD_ARR_PLAIN
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY && op != STORE_ARR_I32_HOLEY
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != STORE_CELL && op != SET_PROP_IC && op != SET_ELEM_IC;
@@ -504,6 +505,10 @@ class SsaFunc {
 	// >= 0: an on-stack-replacement body, entered only at the loop header at this pc with every
 	// register live there read from the regs array (PARAM); -1: the function's own entry
 	public var osrPc:Int = -1;
+	// The code's invalidation word (Deps): what it assumed while compiled is recorded against it
+	public var depsCell:Ptr = Ptr.nil();
+	// No usable snapshot after a call that GUARD_DEPS placement relied on (SsaOpt): do not compile
+	public var depsBail:Bool = false;
 
 	public function new(p:Proto) {
 		this.p = p;
@@ -1082,6 +1087,16 @@ class SsaBuilder {
 	}
 
 	public static function build(p:Proto, osrPc:Int = -1):SsaFunc {
+		var cell = Deps.begin();
+		var fn = buildOpt(p, osrPc);
+		Deps.end();
+		if (fn == null || fn.depsBail) return null;
+		fn.depsCell = cell;
+		if (osrPc < 0) Deps.setCodeCell(p.id, cell);
+		return fn;
+	}
+
+	static function buildOpt(p:Proto, osrPc:Int):SsaFunc {
 		var fn = buildRaw(p, osrPc);
 		if (fn == null) return null;
 		// Slice 3: CFG-aware inlining -> Slice 4: Escape Analysis & SRA -> Slice 2: LICM/GVN/Guard/BCE -> Refine + DCE
@@ -2470,10 +2485,10 @@ class SsaBuilder {
 						} else if (decl >= 0 && curV != Val.HOLE() && curV != Val.UNDEF()
 							&& (Ir.globalState(c) == Ir.GLOB_ONCE || Ir.globalState(c) == Ir.GLOB_ASSUMED)) {
 							// Declared global written exactly once so far (a function declaration, or `var x = ...` run once):
-							// use its value. Writing it again bumps the globals epoch, which this code checks.
+							// use its value. Writing it again invalidates this code (Deps), which it checks.
 							Ir.assumeGlobal(c);
-							var gg = fn.addInst(b, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL);
-							gg.imm = Ir.globalEpoch(); gg.deoptId = deoptAt(pc);
+							var gg = fn.addInst(b, SsaOp.GUARD_DEPS, SsaRep.VAL);
+							gg.deoptId = deoptAt(pc);
 							if (Val.isInt(curV)) {
 								var ci = fn.addInst(b, SsaOp.CONST_I32, SsaRep.I32);
 								ci.imm = Val.asInt(curV);

@@ -1155,8 +1155,19 @@ class JitA64 {
 		Mem.setI64(args, 8, a1);
 		return Rt.callBuiltin(Rt.B_STR_REPLACE, self, args, 2);
 	}
+	// p's Tier-2 code was invalidated (Deps): calls made while the interpreter finishes a deopted activation
+	// (recursion) go to Tier 1 rather than each deopt again on entering it, until it is recompiled
+	static function unlinkInvalid(p:Proto) {
+		if (p.isTier2 && !p.tier1Entry.isNull() && !Deps.codeValid(p.id)) {
+			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
+			syncFastEntry(p);
+			p.isTier2 = false;
+		}
+	}
+
 	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
+		unlinkInvalid(p);
 		p.deoptCount++;
 		p.ssaOsrEntries = null;
 		p.markDeoptPc(startPc);
@@ -1232,6 +1243,7 @@ class JitA64 {
 	@:hxmc.callback static function hDeoptInline(regs:Ptr, rootFn:Ptr, valsBuf:Ptr, chainId:Int):I64 {
 		var chain = SsaIr.SsaDeoptChain.table[chainId];
 		var rootP = Ir.protos[chain.rootProtoId];
+		unlinkInvalid(rootP);
 		rootP.deoptCount++;
 		rootP.ssaOsrEntries = null;
 		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {

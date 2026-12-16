@@ -3,6 +3,7 @@ package helder.js.jit;
 import helder.js.Gc;
 import helder.js.Ir;
 import helder.js.Val;
+import helder.js.jit.Deps;
 import helder.js.jit.JitA64;
 import helder.js.jit.SsaIr;
 import hxmc.I64;
@@ -23,6 +24,87 @@ class SsaOpt {
 	static inline var KILL_GLOB     = 4;
 	static inline var KILL_ANY_SLOT = 8;
 	static inline var KILL_UPVAL    = 16;
+	// A call that can invalidate this code (Deps) with no snapshot right after it for a GUARD_DEPS (depsKills)
+	static inline var KILL_DEPS     = 64;
+	static inline var KILL_CALLS    = 128; // (loops only) a call that can invalidate this code, anchored or not
+
+	// GUARD_DEPS placement. Only an op that can run arbitrary code (a call, an IC miss, a conversion helper) can
+	// change what this code depends on. After such a call whose state right after it has a deopt snapshot (its
+	// anchor: the call's post-call snapshot, or the end of the bytecode op it belongs to) the code checks its
+	// cell if anything after it relies on the cell before another such call or a check (runGvn adds those
+	// checks): a merge after it, a loop around it and the code after it then hold what the code checked before
+	// the call. Only calls without an anchor end what a check covers there (KILL_DEPS), and the exits of a loop
+	// with calls (one check after the loop costs less than one after each call in it). So a loop whose only
+	// calls are anchored keeps its checks out of the loop, and checks run at most as often as the calls do.
+	// depsKills[ins.id]: 0 not such a call, 1 anchored, 2 not anchored. (A guard placed on the strength of an
+	// anchor that proves unusable when runGvn needs it fails the compile: SsaFunc.depsBail.)
+	static var depsKills:Array<Int> = [];
+	// Where LICM took a GUARD_DEPS out of a loop: the code there still relies on the cell, so runGvn checks it
+	// after each call with a path to there (as for a GUARD_DEPS left in place). Before instruction id
+	// (depsHoistedAt), or at the end of block id (depsHoistedEnd).
+	static var depsHoistedAt:Map<Int, Bool> = new Map();
+	static var depsHoistedEnd:Map<Int, Bool> = new Map();
+	static var depsHoistedN = 0; // (0: both empty)
+
+	static function canInvalidateOp(op:Int):Bool {
+		return SsaOp.isCall(op) && op != SsaOp.NEW_OBJ_H && op != SsaOp.NEW_ARR_H && op != SsaOp.ALLOC_CTOR_OBJ
+			&& op != SsaOp.NEW_CELL_H && op != SsaOp.CLOSURE_H && op != SsaOp.ARR_PUSH_FAST && op != SsaOp.ARR_POP_FAST
+			&& op != SsaOp.POW_F64 && op != SsaOp.MOD_F64;
+	}
+	static var canInvalidateTbl:Array<Bool> = null; // (built on first use)
+	public static inline function canInvalidate(op:Int):Bool
+		return op >= 0 && op < 256 && (canInvalidateTbl != null ? canInvalidateTbl : canInvalidateInit())[op];
+	static function canInvalidateInit():Array<Bool> return canInvalidateTbl = [for (op in 0...256) canInvalidateOp(op)];
+
+	// Every value along snapshot did's chain is still there
+	static function snapshotLive(fn:SsaFunc, did:Int):Bool {
+		inline function live(v:Int):Bool return v < 0 || !fn.insts[v].dead;
+		while (did >= 0) {
+			var d = fn.deopts[did];
+			for (v in d.vals) if (!live(v)) return false;
+			if (!live(d.fnValId) || !live(d.ctorThisValId)) return false;
+			if (d.virtObjs != null) for (vo in d.virtObjs) {
+				if (!live(vo.ntValId)) return false;
+				for (v in vo.fieldVals) if (!live(v)) return false;
+			}
+			did = d.parentDeoptId;
+		}
+		return true;
+	}
+
+	static function classifyDepsKills(fn:SsaFunc) {
+		var k = SsaArr.ints(fn.insts.length, 0);
+		var ahead:Array<SsaInst> = []; // after the call being classified, before the next one: possible anchors
+		for (bid in fn.rpo) {
+			var insts = fn.blocks[bid].insts;
+			var i = insts.length;
+			ahead.resize(0);
+			while (i > 0) {
+				var ins = insts[--i];
+				if (ins.dead) continue;
+				if (!canInvalidate(ins.op)) {
+					if (ins.epochDeopt >= 0 && !SsaOp.isCall(ins.op)) ahead.push(ins);
+					continue;
+				}
+				var anchored = false;
+				if ((ins.op == SsaOp.CALL_IC || ins.op == SsaOp.CALL_NEW_IC) && ins.callPostDeopt >= 0) {
+					anchored = snapshotLive(fn, ins.callPostDeopt);
+				} else if (ins.epochDeopt >= 0 && snapshotLive(fn, ins.epochDeopt)) {
+					anchored = true;
+				} else {
+					// the end of its bytecode op, later in the block (runGvn's helperEp): the first one with a snapshot
+					var j = ahead.length;
+					while (j > 0) if (snapshotLive(fn, ahead[--j].epochDeopt)) { anchored = true; break; }
+				}
+				ahead.resize(0);
+				k[ins.id] = anchored ? 1 : 2;
+			}
+		}
+		depsKills = k;
+		if (depsHoistedN > 0) { depsHoistedAt = new Map(); depsHoistedEnd = new Map(); depsHoistedN = 0; }
+	}
+
+	static inline function unanchoredKill(ins:SsaInst):Bool return ins.id < depsKills.length && depsKills[ins.id] == 2;
 
 	static function fuseStrAdd3(fn:SsaFunc) {
 		var nv = fn.insts.length;
@@ -82,13 +164,14 @@ class SsaOpt {
 	}
 
 	public static function run(fn:SsaFunc) {
-		// A proto epoch guard for the current proto epoch becomes a guard on the current globals epoch, which
-		// every proto epoch bump also bumps (Heap.bumpEpoch): one cheaper guard that GVN shares with the
-		// constant-globals guards. (A guard for a stale epoch keeps failing as before.)
+		// A proto epoch guard for the current proto epoch becomes a dependency on the prototypes (every proto
+		// epoch bump invalidates the code that depends on them: Heap.bumpEpoch): one guard that GVN shares with
+		// the others on this code's cell. (A guard for a stale epoch keeps failing as before.)
 		for (ins in fn.insts) if (!ins.dead && ins.op == SsaOp.GUARD_EPOCH && ins.imm == Heap.protoEpoch) {
-			ins.op = SsaOp.GUARD_GLOB_EPOCH;
-			ins.imm = Ir.globalEpoch();
+			ins.op = SsaOp.GUARD_DEPS;
+			ins.imm = 0;
 			ins.imm2 = 0;
+			Deps.depend(JsDep.PROTOS, 0);
 		}
 		if (fn.rpo.length <= 1 && fn.blocks[0].insts.length < 4) return;
 
@@ -118,6 +201,7 @@ class SsaOpt {
 		specializeStrAdd(fn);
 
 		// 2. LICM (innermost loops first)
+		classifyDepsKills(fn);
 		if (loops.length > 0) {
 			runLicm(fn, idom, loops);
 		}
@@ -958,6 +1042,8 @@ class SsaOpt {
 					case _:
 						if (SsaOp.isCall(ins.op)) {
 							L.killMask |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_ANY_SLOT | KILL_UPVAL;
+							if (unanchoredKill(ins)) L.killMask |= KILL_DEPS;
+							if (canInvalidate(ins.op)) L.killMask |= KILL_CALLS;
 						}
 				}
 			}
@@ -1449,8 +1535,12 @@ class SsaOpt {
 					var b = fn.blocks[bid];
 					var canHoistGuard = safeGuardBlk.exists(bid);
 					var keep:Array<SsaInst> = [];
+					var depsMark = false; // a place the cell is relied on precedes the next instruction kept
 					for (ins in b.insts) {
-						if (ins.dead) continue;
+						if (ins.dead) {
+							if (depsHoistedN > 0 && depsHoistedAt.remove(ins.id)) depsMark = true;
+							continue;
+						}
 						var op = ins.op;
 						var needsGuardDeopt = false;
 						var eligible = false;
@@ -1506,8 +1596,8 @@ class SsaOpt {
 								eligible = (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
-							case SsaOp.GUARD_GLOB_EPOCH:
-								eligible = (L.killMask & KILL_GLOB) == 0;
+							case SsaOp.GUARD_DEPS:
+								eligible = (L.killMask & KILL_DEPS) == 0;
 								needsGuardDeopt = true;
 
 							case SsaOp.GUARD_ARR:
@@ -1558,10 +1648,13 @@ class SsaOpt {
 							ins.blk = phId;
 							ph.insts.push(ins);
 							changed = true;
+							if (op == SsaOp.GUARD_DEPS || (depsHoistedN > 0 && depsHoistedAt.remove(ins.id))) depsMark = true;
 						} else {
+							if (depsMark) { depsHoistedAt.set(ins.id, true); depsHoistedN++; depsMark = false; }
 							keep.push(ins);
 						}
 					}
+					if (depsMark) { depsHoistedEnd.set(bid, true); depsHoistedN++; }
 					b.insts = keep;
 				}
 			}
@@ -1603,7 +1696,7 @@ class SsaOpt {
 	static inline var GK_LU = 32; // "lu"
 	static inline var GK_LC = 33; // "lc"
 	static inline var GK_SEL = 34; // "sel"
-	static inline var GK_GG = 35; // GUARD_GLOB_EPOCH
+	static inline var GK_GG = 35; // GUARD_DEPS
 	static inline var GK_GSL = 36; // GUARD_SLOT
 
 	// Fill a GVN key: a tag (GK_*) and up to five ints (unused ones 0). (True, for use in expressions.)
@@ -1626,6 +1719,12 @@ class SsaOpt {
 		for (L in loops) {
 			analyzeLoopKills(fn, L);
 			loopByHdr.set(L.header, L);
+		}
+		// The blocks a loop with a call that can invalidate this code exits to: a dependency check after the loop
+		// is cheaper there than after each such call in it (they start a depEp of their own)
+		var depsLoopExit = SsaArr.bools(nb);
+		for (L in loops) {
+			if ((L.killMask & KILL_CALLS) != 0) for (lb in L.bodyList) for (sb in fn.blocks[lb].succs) if (!L.body.exists(sb)) depsLoopExit[sb] = true;
 		}
 
 		var nv = fn.insts.length;
@@ -1715,8 +1814,8 @@ class SsaOpt {
 			return i == sub.length;
 		}
 		// Guards on stable shapes (Heap.isShapeStable: no object has left them) also hold across calls and
-		// shape-changing stores (stableGuards, by value): a later guard they cover becomes a check of the
-		// shapes epoch (GUARD_GLOB_EPOCH imm2 1), which an object leaving one of those shapes bumps.
+		// shape-changing stores (stableGuards, by value): a later guard they cover becomes a dependency check
+		// (GUARD_DEPS on JsDep.SHAPE), which an object leaving one of those shapes invalidates.
 		var stableGuards:Map<Int, Array<{id:Int, sids:Array<Int>}>> = new Map();
 		var undoStableK:Array<Int> = [];
 		function allStable(sids:Array<Int>):Bool {
@@ -1760,7 +1859,7 @@ class SsaOpt {
 			return owners;
 		}
 		// The fields a value was loaded from: a LOAD_SLOT's, or those of every input of a PHI or SELECT of such
-		// values (each input was loaded while this code ran, so the shapes epoch checked after covers it too)
+		// values (each input was loaded while this code ran, so the dependency check after covers it too)
 		function loadedFieldOwners(v:Int):Array<Int> {
 			var acc:Array<Int> = [];
 			var seen:Array<Int> = [];
@@ -1818,6 +1917,7 @@ class SsaOpt {
 					case SsaOp.NEW_OBJ_H | SsaOp.NEW_ARR_H | SsaOp.ALLOC_CTOR_OBJ | SsaOp.NEW_CELL_H | SsaOp.CLOSURE_H:
 					case _:
 						if (SsaOp.isCall(ins.op)) km |= KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_UPVAL | KILL_ANY_SLOT | KILL_ELEM;
+						if (unanchoredKill(ins)) km |= KILL_DEPS;
 				}
 			}
 			blkKills[bid] = km;
@@ -1825,7 +1925,7 @@ class SsaOpt {
 
 		function diamondKills(mergeBid:Int):Int {
 			var dom = idom[mergeBid];
-			if (dom < 0) return KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_UPVAL | KILL_ANY_SLOT | KILL_ELEM;
+			if (dom < 0) return KILL_SHAPE | KILL_ARR_META | KILL_GLOB | KILL_UPVAL | KILL_ANY_SLOT | KILL_ELEM | KILL_DEPS;
 			var km = 0;
 			var vis:Map<Int, Bool> = new Map();
 			var stk = fn.blocks[mergeBid].preds.copy();
@@ -1839,12 +1939,25 @@ class SsaOpt {
 			return km;
 		}
 
-		// Epoch guards (GUARD_EPOCH, GUARD_GLOB_EPOCH) check state only a call can change, so they are keyed on
-		// globEp. Each globEp value starts at one point that dominates all code carrying it: after a call, or at a
-		// block entry. Where that point has a deopt snapshot (after a call that was not inlined, or a loop header's
-		// entry), the epoch's first guard moves there and covers its whole region, every branch arm included.
+		// Epoch and dependency guards (GUARD_EPOCH, GUARD_DEPS) check state only a call can change, so they are
+		// keyed on depEp, which a call that can invalidate this code changes (canInvalidate). Each depEp value
+		// starts at one point that dominates all code carrying it: after such a call, or at a block entry. Where
+		// that point has a deopt snapshot (after a call that was not inlined, the end of a helper's op, or a loop
+		// header's entry), the region's first guard moves there and covers its whole region, every branch arm
+		// included. A call's region with an anchor gets its guard there anyway (forced below) if code after the
+		// anchor relies on the cell before another such call: merges and loop headers then keep the depEp they
+		// get from their dominator unless a path to them has a call with no anchor (KILL_DEPS).
 		var epAnchor:Map<Int, {blk:Int, after:Int, call:SsaInst, deopt:Int}> = new Map();
-		var epGuards:Map<String, Bool> = new Map(); // never undone: globEp values are unique
+		var epGuards:Map<String, Bool> = new Map(); // never undone: depEp values are unique
+		var callRegions:Array<Int> = []; // the regions calls with an anchor start (depsKills): depEp, block, call's index
+		var depUses = SsaArr.bools(0); // the instructions a GUARD_DEPS is for (at their place)
+		var anyDepUse = false;
+		var depChecked = SsaArr.bools(0); // a GUARD_DEPS is placed right before these (in place)
+		function markDepUse(id:Int) {
+			if (depUses.length <= id) depUses.resize(id < fn.insts.length ? fn.insts.length : id + 1);
+			depUses[id] = true;
+			anyDepUse = true;
+		}
 		var epMoves:Array<{blk:Int, after:Int, g:SsaInst}> = [];
 		// A stored snapshot (callPostDeopt, epochDeopt) may name values passes have since removed (SRA does not
 		// rewrite epochDeopt): use it only if every value along its chain is still there.
@@ -1866,7 +1979,6 @@ class SsaOpt {
 			if (!deoptAlive(ci.callPostDeopt)) return -1;
 			var pd = fn.deopts[ci.callPostDeopt];
 			var vr = pd.vregs.copy(), vl = pd.vals.copy();
-			if (pd.retVreg >= 0) return -1;
 			if (ci.callDstVreg >= 0) { vr.push(ci.callDstVreg); vl.push(ci.id); }
 			var ndId = fn.addDeopt(pd.pc, vr, vl);
 			var nd = fn.deopts[ndId];
@@ -1879,13 +1991,14 @@ class SsaOpt {
 			nd.virtObjs = pd.virtObjs != null ? pd.virtObjs.copy() : null;
 			return ndId;
 		}
-		// Place a new shapes-epoch guard `eg` for the instruction after `prevSeen` in block `bid`: at its epoch
+		// Place a new dependency guard `eg` for the instruction after `prevSeen` in block `bid`: at its depEp
 		// region's anchor if it has a snapshot (once per region), else right there (once per scope)
-		function placeShapeEpochGuard(eg:SsaInst, bid:Int, globEp:Int, prevSeen:Int) {
-			var ek = "gS:" + globEp + ":" + eg.imm;
-			setKey(kt, GK_GG, globEp, eg.imm, 1, 0, 0);
+		function placeShapeEpochGuard(eg:SsaInst, bid:Int, depEp:Int, prevSeen:Int, forId:Int) {
+			markDepUse(forId);
+			var ek = "gd:" + depEp + ":0";
+			setKey(kt, GK_GG, depEp, 0, 0, 0, 0);
 			if (!epGuards.exists(ek) && vmap.get(kt) == -2) {
-				var an = epAnchor.get(globEp);
+				var an = epAnchor.get(depEp);
 				if (an != null && an.deopt == -2 && an.call != null) an.deopt = postCallDeopt(an.call);
 				if (an != null && an.deopt >= 0) {
 					eg.deoptId = an.deopt;
@@ -1895,6 +2008,8 @@ class SsaOpt {
 				} else {
 					epMoves.push({blk: bid, after: prevSeen, g: eg});
 					putScoped(kt, eg.id);
+					if (depChecked.length <= forId) depChecked.resize(forId < fn.insts.length ? fn.insts.length : forId + 1);
+					depChecked[forId] = true;
 				}
 			}
 		}
@@ -1943,9 +2058,9 @@ class SsaOpt {
 				if (localShape.exists(ov) && localShape.get(ov) >= 0) setLocal(ov, -1, -1);
 			}
 		}
-		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int) {
+		function dfs(bid:Int, shapeEp:Int, arrEp:Int, globEp:Int, baseSlotEp:Int, upvalEp:Int, elemEp:Int, depEp:Int) {
 			var b = fn.blocks[bid];
-			var inGlobEp = globEp;
+			var inDepEp = depEp;
 			var helperEp = -1; // the epoch a helper (not a call) in this block started, until its op ends
 			var mapMark = undoPrev.length;
 			var slotMark = undoSlotK.length;
@@ -1982,6 +2097,7 @@ class SsaOpt {
 					if ((L.killMask & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
 					if ((L.killMask & KILL_ARR_META) != 0) arrEp = ++nextEpoch;
 					if ((L.killMask & KILL_GLOB) != 0) globEp = ++nextEpoch;
+					if ((L.killMask & KILL_DEPS) != 0) depEp = ++nextEpoch;
 					if ((L.killMask & KILL_UPVAL) != 0) upvalEp = ++nextEpoch;
 					if ((L.killMask & KILL_ANY_SLOT) != 0) {
 						baseSlotEp = ++nextEpoch;
@@ -1997,6 +2113,7 @@ class SsaOpt {
 					if ((dk & KILL_SHAPE) != 0) shapeEp = ++nextEpoch;
 					if ((dk & KILL_ARR_META) != 0) arrEp = ++nextEpoch;
 					if ((dk & KILL_GLOB) != 0) globEp = ++nextEpoch;
+					if ((dk & KILL_DEPS) != 0) depEp = ++nextEpoch;
 					if ((dk & KILL_UPVAL) != 0) upvalEp = ++nextEpoch;
 					if ((dk & KILL_ANY_SLOT) != 0) {
 						baseSlotEp = ++nextEpoch;
@@ -2023,10 +2140,13 @@ class SsaOpt {
 				}
 			}
 
-			if (globEp != inGlobEp && b.entryDeoptId >= 0) epAnchor.set(globEp, {blk: bid, after: -1, call: null, deopt: b.entryDeoptId});
+			if (depsLoopExit[bid]) depEp = ++nextEpoch;
+			if (depEp != inDepEp && b.entryDeoptId >= 0) epAnchor.set(depEp, {blk: bid, after: -1, call: null, deopt: b.entryDeoptId});
 
 			var lastSeen = -1;
+			var insIdx = -1;
 			for (ins in b.insts) {
+				insIdx++;
 				var prevSeen = lastSeen;
 				lastSeen = ins.id;
 				if (ins.dead) continue;
@@ -2051,8 +2171,10 @@ class SsaOpt {
 
 				// The end of the bytecode op whose helper just started this epoch: anchor the epoch here. (Only that
 				// epoch: an anchor must dominate all code carrying its epoch, so it can only be where the epoch starts.)
-				if (ins.epochDeopt >= 0 && globEp == helperEp && !SsaOp.isCall(op) && deoptAlive(ins.epochDeopt))
-					epAnchor.set(globEp, {blk: bid, after: ins.id, call: null, deopt: ins.epochDeopt});
+				if (ins.epochDeopt >= 0 && depEp == helperEp && !SsaOp.isCall(op) && deoptAlive(ins.epochDeopt)) {
+					epAnchor.set(depEp, {blk: bid, after: ins.id, call: null, deopt: ins.epochDeopt});
+					helperEp = -1;
+				}
 
 				// Constant folding for I32 pure ops
 				if (ins.a >= 0 && ins.b >= 0 && fn.insts[ins.a].op == SsaOp.CONST_I32 && fn.insts[ins.b].op == SsaOp.CONST_I32) {
@@ -2089,27 +2211,25 @@ class SsaOpt {
 				}
 
 				// An int check of a value loaded from a field whose type (Heap.fieldTypes) is int32: untag only, and check
-				// the shapes epoch (which widening that type bumps).
+				// this code's dependencies (widening that type invalidates it).
 				if (op == SsaOp.UNBOX_I32 && ins.imm2 != 1 && ins.deoptId >= 0) {
 					var owners = loadedFieldOwners(ins.a);
 					var allInt = owners != null;
 					if (allInt) for (o in owners) if (Val.Heap.fieldType(o) != Val.Heap.FT_INT) { allInt = false; break; }
 					if (allInt) {
 						for (o in owners) Val.Heap.assumeFieldType(o);
-						var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL, bid);
+						var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_DEPS, SsaRep.VAL, bid);
 						fn.insts.push(eg);
-						eg.imm = Ir.shapeEpoch();
-						eg.imm2 = 1;
 						eg.deoptId = ins.deoptId;
 						ins.imm2 = 1; // no check (the backends untag only)
-						placeShapeEpochGuard(eg, bid, globEp, prevSeen);
+						placeShapeEpochGuard(eg, bid, depEp, prevSeen, ins.id);
 					}
 				}
 
-				// A shape guard a dominating guard on a stable shape covers (across calls too): check the shapes epoch
+				// A shape guard a dominating guard on a stable shape covers (across calls too): check the dependencies
 				// instead. A shape guard on a constant object already in that stable shape: its address, and an epoch check.
 				// A shape guard on a value loaded from a field whose type (Heap.fieldTypes) is objects in stable shape T,
-				// T among the guard's: untag only, and check the shapes epoch (which widening that type bumps).
+				// T among the guard's: untag only, and check the dependencies (widening that type invalidates this code).
 				var fieldT = (op == SsaOp.GUARD_OBJ_SHAPE || op == SsaOp.GUARD_OBJ_SHAPES) && ins.deoptId >= 0 ? loadedFieldShape(ins.a) : 0;
 				if (fieldT > 0 && (op == SsaOp.GUARD_OBJ_SHAPE ? ins.imm != fieldT : ins.sids.indexOf(fieldT) < 0)) fieldT = 0;
 				if ((op == SsaOp.GUARD_OBJ_SHAPE || op == SsaOp.GUARD_OBJ_SHAPES) && ins.deoptId >= 0
@@ -2128,20 +2248,18 @@ class SsaOpt {
 							for (sd in hit.sids) Val.Heap.assumeShapeStable(sd);
 							subst[ins.id] = hit.id;
 							anySubst = true;
-							ins.op = SsaOp.GUARD_GLOB_EPOCH;
+							ins.op = SsaOp.GUARD_DEPS;
 							ins.rep = SsaRep.VAL;
 							ins.a = -1;
 							ins.sids = null;
-							ins.imm = Ir.shapeEpoch();
-							ins.imm2 = 1;
-							op = SsaOp.GUARD_GLOB_EPOCH;
+							ins.imm = 0;
+							ins.imm2 = 0;
+							op = SsaOp.GUARD_DEPS;
 						} else if (op == SsaOp.GUARD_OBJ_SHAPE && fn.insts[ins.a].op == SsaOp.CONST_VAL && Val.isObj(fn.insts[ins.a].imm64)
 							&& Mem.getI32(Val.asPtr(fn.insts[ins.a].imm64), Val.OBJ_SHAPE_ID) == ins.imm && Val.Heap.isShapeStable(ins.imm)) {
 							Val.Heap.assumeShapeStable(ins.imm);
-							var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL, bid);
+							var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_DEPS, SsaRep.VAL, bid);
 							fn.insts.push(eg);
-							eg.imm = Ir.shapeEpoch();
-							eg.imm2 = 1;
 							eg.deoptId = ins.deoptId;
 							// the object's address, a constant (the object stays where it is; pinned like the CONST_VAL)
 							var cobj = fn.insts[ins.a].imm64;
@@ -2152,14 +2270,12 @@ class SsaOpt {
 							ins.imm = 0;
 							ins.deoptId = -1;
 							op = SsaOp.CONST_VAL;
-							placeShapeEpochGuard(eg, bid, globEp, prevSeen);
+							placeShapeEpochGuard(eg, bid, depEp, prevSeen, ins.id);
 						} else if (fieldT > 0) {
 							for (o in loadedFieldOwners(ins.a)) Val.Heap.assumeFieldType(o);
 							Val.Heap.assumeShapeStable(fieldT);
-							var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_GLOB_EPOCH, SsaRep.VAL, bid);
+							var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_DEPS, SsaRep.VAL, bid);
 							fn.insts.push(eg);
-							eg.imm = Ir.shapeEpoch();
-							eg.imm2 = 1;
 							eg.deoptId = ins.deoptId;
 							op = SsaOp.GUARD_OBJ_SHAPE;
 							ins.op = op;
@@ -2167,7 +2283,7 @@ class SsaOpt {
 							ins.sids = null;
 							ins.imm2 = 1; // untag only
 							ins.deoptId = -1;
-							placeShapeEpochGuard(eg, bid, globEp, prevSeen);
+							placeShapeEpochGuard(eg, bid, depEp, prevSeen, ins.id);
 							pushStable(ins.a, ins.id, [fieldT]);
 						}
 					}
@@ -2403,14 +2519,15 @@ class SsaOpt {
 						noResultGuard = true;
 					case SsaOp.GUARD_ARR:
 						hasKey = setKey(kb, GK_GA, arrEp, ins.a, ins.imm, 0, 0);
-					case SsaOp.GUARD_EPOCH | SsaOp.GUARD_GLOB_EPOCH:
-						var ek = (op == SsaOp.GUARD_EPOCH ? "ge:" : (ins.imm2 == 1 ? "gS:" : "gg:")) + globEp + ":" + ins.imm;
+					case SsaOp.GUARD_EPOCH | SsaOp.GUARD_DEPS:
+						if (op == SsaOp.GUARD_DEPS) markDepUse(ins.id);
+						var ek = (op == SsaOp.GUARD_EPOCH ? "ge:" : "gd:") + depEp + ":" + ins.imm;
 						if (epGuards.exists(ek)) {
 							ins.dead = true;
 							anyDead = true;
 							continue;
 						}
-						var an = epAnchor.get(globEp);
+						var an = epAnchor.get(depEp);
 						if (an != null && an.deopt == -2 && an.call != null) an.deopt = postCallDeopt(an.call);
 						if (an != null && an.deopt >= 0) {
 							ins.deoptId = an.deopt;
@@ -2419,7 +2536,7 @@ class SsaOpt {
 							epGuards.set(ek, true);
 							continue;
 						}
-						hasKey = setKey(kb, op == SsaOp.GUARD_EPOCH ? GK_GE : GK_GG, globEp, ins.imm, op == SsaOp.GUARD_EPOCH ? 0 : ins.imm2, 0, 0);
+						hasKey = setKey(kb, op == SsaOp.GUARD_EPOCH ? GK_GE : GK_GG, depEp, ins.imm, 0, 0, 0);
 						noResultGuard = true;
 					case SsaOp.GUARD_BOUNDS:
 						if (ins.imm == 0) {
@@ -2542,12 +2659,17 @@ class SsaOpt {
 							arrEp = ++nextEpoch;
 							elemEp = ++nextEpoch;
 							globEp = ++nextEpoch;
-							if ((op == SsaOp.CALL_IC || op == SsaOp.CALL_NEW_IC) && ins.callPostDeopt >= 0) {
-								epAnchor.set(globEp, {blk: bid, after: ins.id, call: ins, deopt: -2});
-							} else if (ins.epochDeopt >= 0 && deoptAlive(ins.epochDeopt)) {
-								epAnchor.set(globEp, {blk: bid, after: ins.id, call: null, deopt: ins.epochDeopt});
-							} else {
-								helperEp = globEp;
+							if (canInvalidate(op)) {
+								depEp = ++nextEpoch;
+								helperEp = -1;
+								if (ins.id < depsKills.length && depsKills[ins.id] == 1) { callRegions.push(depEp); callRegions.push(bid); callRegions.push(insIdx); }
+								if ((op == SsaOp.CALL_IC || op == SsaOp.CALL_NEW_IC) && ins.callPostDeopt >= 0) {
+									epAnchor.set(depEp, {blk: bid, after: ins.id, call: ins, deopt: -2});
+								} else if (ins.epochDeopt >= 0 && deoptAlive(ins.epochDeopt)) {
+									epAnchor.set(depEp, {blk: bid, after: ins.id, call: null, deopt: ins.epochDeopt});
+								} else {
+									helperEp = depEp;
+								}
 							}
 							upvalEp = ++nextEpoch;
 							baseSlotEp = ++nextEpoch;
@@ -2562,7 +2684,7 @@ class SsaOpt {
 			if (b.termB >= 0) b.termB = resolve(b.termB);
 
 			for (k in childStart[bid]...childStart[bid + 1]) {
-				dfs(childList[k], shapeEp, arrEp, globEp, baseSlotEp, upvalEp, elemEp);
+				dfs(childList[k], shapeEp, arrEp, globEp, baseSlotEp, upvalEp, elemEp, depEp);
 			}
 
 			restoreTo(mapMark);
@@ -2573,7 +2695,68 @@ class SsaOpt {
 		}
 
 		if (fn.blocks[0].entryDeoptId >= 0) epAnchor.set(0, {blk: 0, after: -1, call: null, deopt: fn.blocks[0].entryDeoptId});
-		dfs(0, 0, 0, 0, 0, 0, 0);
+		dfs(0, 0, 0, 0, 0, 0, 0, 0);
+
+		// The forced guards: one at the anchor of each call's region that has none, if a use of the cell follows
+		// it before another call (needAfter: a path to a depUses instruction with no canInvalidate op on it)
+		if (depsHoistedN > 0) for (id in depsHoistedAt.keys()) markDepUse(id);
+		if (!anyDepUse && depsHoistedN == 0) callRegions = [];
+		var entryNeeds = SsaArr.bools(callRegions.length > 0 ? nb : 0);
+		inline function isKill(x:SsaInst):Bool return !x.dead && canInvalidate(x.op);
+		// 1: a use comes first from position i in block b, 0: a call does, -1: neither (on to the successors)
+		var anchoredGuard = SsaArr.bools(callRegions.length > 0 ? fn.insts.length : 0); // GUARD_DEPS moved to an anchor
+		if (callRegions.length > 0) for (m in epMoves) if (m.g.id < anchoredGuard.length) anchoredGuard[m.g.id] = true;
+		function scanFrom(b:SsaBlock, i:Int):Int {
+			while (i < b.insts.length) {
+				var x = b.insts[i++];
+				// a check here (kept in place, or placed right before x) covers what follows
+				if (x.op == SsaOp.GUARD_DEPS && !x.dead && !(x.id < anchoredGuard.length && anchoredGuard[x.id])) return 0;
+				if (x.id < depChecked.length && depChecked[x.id]) return 0;
+				if (x.id < depUses.length && depUses[x.id]) return 1;
+				if (isKill(x)) return 0;
+			}
+			return depsHoistedN > 0 && depsHoistedEnd.exists(b.id) ? 1 : -1;
+		}
+		function succNeed(b:SsaBlock):Bool {
+			for (s in b.succs) if (entryNeeds[s]) return true;
+			return false;
+		}
+		var changed = callRegions.length > 0;
+		var blockScan:Array<Int> = changed ? [for (b in fn.blocks) scanFrom(b, 0)] : [];
+		while (changed) {
+			changed = false;
+			var ri = fn.rpo.length - 1;
+			while (ri >= 0) {
+				var bid = fn.rpo[ri--];
+				if (entryNeeds[bid]) continue;
+				var sc = blockScan[bid];
+				if (sc == 1 || (sc == -1 && succNeed(fn.blocks[bid]))) { entryNeeds[bid] = true; changed = true; }
+			}
+		}
+		var cri = 0;
+		while (cri < callRegions.length) {
+			var r = callRegions[cri], crBlk = callRegions[cri + 1], crAt = callRegions[cri + 2];
+			cri += 3;
+			var an = epAnchor.get(r);
+			// the anchor: the call, or the end of its op later in the block
+			var b = fn.blocks[crBlk], at = an != null ? an.after : b.insts[crAt].id, i = crAt;
+			while (i < b.insts.length && b.insts[i].id != at) i++;
+			var sc = scanFrom(b, i + 1);
+			if (sc == 0 || (sc == -1 && !succNeed(b))) continue;
+			if (epGuards.exists("gd:" + r + ":0")) continue;
+			if (an != null && an.deopt == -2) an.deopt = postCallDeopt(an.call);
+			if (an == null || an.deopt < 0) {
+				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-fail] ${fn.p.name}#${fn.p.id}: no snapshot after a call for its dependency check\n');
+				fn.depsBail = true;
+				continue;
+			}
+			fn.deopts[an.deopt].weak = false;
+			var eg = new SsaInst(fn.insts.length, SsaOp.GUARD_DEPS, SsaRep.VAL, an.blk);
+			fn.insts.push(eg);
+			eg.deoptId = an.deopt;
+			epMoves.push({blk: an.blk, after: an.after, g: eg});
+			epGuards.set("gd:" + r + ":0", true);
+		}
 
 		if (epMoves.length > 0) {
 			var moved = new Map<Int, Bool>();
