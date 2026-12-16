@@ -1,5 +1,5 @@
 // arr.push / arr.pop in loops that enter Tier 2 from Tier 1 mid-call (OSR):
-// the receiver changing kind, an own push and the prototype replaced, while the loop runs.
+// the receiver changing kind, own and prototype push/pop replaced, while the loop runs.
 function stack(n) {
   var st = [], s = 0;
   for (var i = 0; i < n; i++) {
@@ -31,6 +31,17 @@ function ownProp(n) {
   return s + ":" + a.length;
 }
 
+function protoSwap(n) {
+  var a = [], s = 0, orig = Array.prototype.pop;
+  for (var i = 0; i < n; i++) {
+    if (i == n - 50) Array.prototype.pop = function () { return 99; };
+    a.push(i);
+    s += a.pop();
+  }
+  Array.prototype.pop = orig;
+  return s + ":" + a.length;
+}
+
 function kinds(n) {
   var a = [], s = 0;
   for (var i = 0; i < n; i++) {
@@ -52,5 +63,6 @@ function setProto(n) {
 console.log(stack(10000), stack(3));
 console.log(mixed(6000));
 console.log(ownProp(6000));
+console.log(protoSwap(6000));
 console.log(kinds(6000));
 console.log(setProto(6000));

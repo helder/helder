@@ -6172,15 +6172,14 @@ class JitA64 {
 		var slow = a.newLabel(), done = a.newLabel();
 		var isDead = deadCallDst.exists(pc);
 		var recv = fusedCallRecv.exists(pc) ? fusedCallRecv.get(pc) : rb;
+		// (every time: the slow path rejoins after the call, having run it generically, so a check made
+		// for an earlier fused call says nothing about the epoch here)
 		function guardEpoch() {
-			if (!epochChecked) {
-				ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
-				a.ldst(true, 4, false, false, 17, 16, 0);
-				if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
-				else { a.movI(false, 16, curEpoch, 0); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, slow);
-				epochChecked = true;
-			}
+			ldr64(16, R_HELP, H_CONST_EPOCH_PTR * 8);
+			a.ldst(true, 4, false, false, 17, 16, 0);
+			if (curEpoch < 4096) a.cmpI(false, 17, curEpoch);
+			else { a.movI(false, 16, curEpoch, 0); a.cmpR(false, 17, 16); }
+			a.bcond(Asm.NE, slow);
 		}
 		switch bid {
 			case Rt.B_ARR_PUSH if (nargs == 1):
