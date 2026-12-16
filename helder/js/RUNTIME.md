@@ -142,6 +142,7 @@ neither side sees the other's later writes.
 | old runtime (`--interp`, the bar) | 41562 | 99.3% |
 | engine, Dec 16 baseline | 16566 | 39.6% |
 | engine, after step 2's first fixes | 16765 | 40.0% |
+| engine, with e76156a merged (Speedometer fixes) | 18021 | 43.0% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
