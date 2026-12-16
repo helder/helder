@@ -1717,7 +1717,7 @@ class Rt {
 			if (Heap.isProtoObj(o)) {
 				if (!Val.isFn(val)) {
 					var rsh = Mem.getPtr(o, Val.OBJ_OVERFLOW);
-					if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getI32(rsh, Val.SH_INLINE_N) < 4 && Mem.getPtr(rsh, Val.SH_TKEY).isNull()) {
+					if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getU8(rsh, Val.SH_INLINE_N) < 4 && Mem.getPtr(rsh, Val.SH_TKEY).isNull()) {
 						Mem.setPtr(o, Val.OBJ_OVERFLOW, Heap.newRootShape(4));
 					}
 				}
@@ -1744,7 +1744,7 @@ class Rt {
 		Heap.objEnsureCap(o, cnt + 1);
 		Mem.setPtr(o, Val.OBJ_SHAPE, nsh);
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(nsh, Val.SH_ID));
-		var eslot = Val.encodeSlot(cnt, Mem.getI32(nsh, Val.SH_INLINE_N));
+		var eslot = Val.encodeSlot(cnt, Mem.getU8(nsh, Val.SH_INLINE_N));
 		val = Heap.fieldValue(Mem.getI32(nsh, Val.SH_ID), val);
 		Heap.objSetSlot(o, eslot, val);
 		Heap.fieldStore(Mem.getI32(nsh, Val.SH_ID), val); // nsh adds the field
@@ -1785,7 +1785,7 @@ class Rt {
 			if (Val.isObj(val)) {
 				var po = Val.asPtr(val);
 				var rsh = Mem.getPtr(po, Val.OBJ_OVERFLOW);
-				if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getI32(rsh, Val.SH_INLINE_N) < inlN) {
+				if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getU8(rsh, Val.SH_INLINE_N) < inlN) {
 					rsh = Heap.newRootShape(inlN);
 					Mem.setPtr(po, Val.OBJ_OVERFLOW, rsh);
 				}
@@ -3588,7 +3588,7 @@ class Rt {
 		if (cached != null) return cached;
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
 		var cnt = Mem.getI32(sh, Val.SH_COUNT);
-		var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+		var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 		var raw = new Array<Ptr>();
 		raw.resize(cnt);
 		var cur = sh;

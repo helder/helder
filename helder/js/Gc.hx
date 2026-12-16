@@ -703,7 +703,7 @@ class Gc {
 					var sh = Mem.getPtr(p, Val.OBJ_SHAPE);
 					if (!sh.isNull()) {
 						var cnt = Mem.getI32(sh, Val.SH_COUNT);
-						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 						var inl = cnt < inlN ? cnt : inlN;
 						for (i in 0...inl) markVal(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
 						if (cnt > inlN) {
@@ -829,7 +829,7 @@ class Gc {
 							for (i in 0...cnt) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
 						}
 					} else {
-						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 						for (i in 0...inlN) markValMajor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
 						var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 						if (!ov.isNull()) {
@@ -947,7 +947,7 @@ class Gc {
 							for (i in 0...cnt) markValMinor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
 						}
 					} else {
-						var inlN = Mem.getI32(sh, Val.SH_INLINE_N);
+						var inlN = Mem.getU8(sh, Val.SH_INLINE_N);
 						for (i in 0...inlN) markValMinor(Mem.getI64(p, Val.OBJ_INLINE + i * 8));
 						var ov = Mem.getPtr(p, Val.OBJ_OVERFLOW);
 						if (!ov.isNull()) {
@@ -1032,6 +1032,8 @@ class Gc {
 				if (!e.isNull()) Heap.rawFree(e);
 				var o = Mem.getPtr(p, Val.DICT_ORDER);
 				if (!o.isNull()) Heap.rawFree(o);
+				var at = Mem.getPtr(p, Val.DICT_ATTRS);
+				if (!at.isNull()) Heap.rawFree(at);
 			case _:
 		}
 	}
@@ -1048,7 +1050,7 @@ class Gc {
 					d.isNull() || d == p.add(Val.ARR_INLINE) ? 0 : Mem.getI32(p, Val.ARR_CAP) * Heap.elemSize(Mem.getI32(p, Val.ARR_KIND));
 				}
 			case Val.GC_DICT:
-				(Mem.getI32(p, Val.DICT_MASK) + 1) * 16 + Mem.getI32(p, Val.DICT_OCAP) * 8;
+				(Mem.getI32(p, Val.DICT_MASK) + 1) * (Mem.getPtr(p, Val.DICT_ATTRS).isNull() ? 16 : 17) + Mem.getI32(p, Val.DICT_OCAP) * 8;
 			case _: 0;
 		};
 	}
