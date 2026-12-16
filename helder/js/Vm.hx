@@ -134,9 +134,12 @@ class Vm {
 		if (pid < 0) {
 			var prevCtor = Rt.isCtorCall;
 			var prevFn = Rt.curBuiltinFn;
+			var prevNt = getNewTarget();
+			setNewTarget(newTarget);
 			Rt.isCtorCall = true;
 			Rt.curBuiltinFn = fn;
 			var br = Rt.callBuiltin(-(pid + 1), Val.UNDEF(), args, argc);
+			setNewTarget(prevNt);
 			Rt.curBuiltinFn = prevFn;
 			Rt.isCtorCall = prevCtor;
 			return br;
@@ -193,6 +196,14 @@ class Vm {
 		var toJit = !jitEntry.isNull() && (!p.virtualArgs || argc <= 8);
 		var fillEnd = toJit && p.localCount < nregs ? p.localCount : nregs;
 		for (i in copy...fillEnd) Mem.setI64(regs, i * 8, Val.UNDEF());
+		// Sloppy-mode `this` coercion: undefined/null -> globalThis (required by UMD/webpack bundles)
+		if (!isNew && !p.strict && !p.isArrow && (self == Val.UNDEF() || self == Val.NULL())) {
+			var gslot = Ir.globalNameMap.get("globalThis");
+			if (gslot != null) {
+				var gt = Mem.getI64(Ir.globals, gslot * 8);
+				if (gt != Val.HOLE() && gt != Val.UNDEF()) self = gt;
+			}
+		}
 		Mem.setI64(regs, p.thisReg * 8, self);
 		if (p.virtualArgs && argc <= 8) {
 			for (i in 0...argc) Mem.setI64(regs, (p.vaBaseReg + i) * 8, Mem.getI64(args, i * 8));
@@ -980,8 +991,8 @@ class Vm {
 					Mem.setI64(regs, a * 8, r);
 
 				case IrOp.APPLY_CALL:
-					var recv = Mem.getI64(regs, b * 8);
-					var callee = Mem.getI64(regs, (b + 1) * 8);
+					var callee = Mem.getI64(regs, b * 8);
+					var recv = Mem.getI64(regs, (b + 1) * 8);
 					var arrArg = Mem.getI64(regs, (b + 2) * 8);
 					var r:I64;
 					if (Val.isArr(arrArg)) {
@@ -989,10 +1000,10 @@ class Vm {
 						var n = Mem.getI32(aa, Val.ARR_LEN);
 						var abuf = n <= 16 ? Mem.stack(128) : LibC.malloc((n * 8 : I64));
 						for (i in 0...n) Mem.setI64(abuf, i * 8, Heap.arrGet(aa, i));
-						r = callValue(callee, recv, abuf, n);
+						r = c != 0 ? callNewWithTarget(callee, abuf, n, recv) : callValue(callee, recv, abuf, n);
 						if (n > 16) LibC.free(abuf);
 					} else {
-						r = callValue(callee, recv, Ptr.nil(), 0);
+						r = c != 0 ? callNewWithTarget(callee, Ptr.nil(), 0, recv) : callValue(callee, recv, Ptr.nil(), 0);
 					}
 					if (r == Val.EXC()) {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
@@ -1501,11 +1512,17 @@ class Vm {
 
 				case IrOp.ADD_BRAND:
 					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
-					if (Val.isObj(ov) && Val.isSym(bv)) Rt.objSetOwn(Val.asPtr(ov), Val.asPtr(bv), Val.TRUE());
+					if (Val.isObj(ov)) {
+						var sym = Val.isSym(bv) ? Val.asPtr(bv) : Rt.brandSymFor(bv, true);
+						if (!sym.isNull()) Rt.objSetOwn(Val.asPtr(ov), sym, Val.TRUE());
+					}
 
 				case IrOp.CHECK_BRAND:
 					var ov = Mem.getI64(regs, a * 8), bv = Mem.getI64(regs, b * 8);
-					if (!Val.isObj(ov) || !Val.isSym(bv) || Rt.objGetOwn(Val.asPtr(ov), Val.asPtr(bv)) == Val.HOLE()) {
+					var sym = if (Val.isSym(bv)) Val.asPtr(bv)
+						else if (Val.isFn(bv)) Rt.brandSymFor(Mem.getI64(Val.asPtr(bv), Val.FN_HOME), false)
+						else Rt.brandSymFor(bv, false);
+					if (!Val.isObj(ov) || sym.isNull() || Rt.objGetOwn(Val.asPtr(ov), sym) == Val.HOLE()) {
 						Rt.throwError("TypeError", "Receiver must be an instance of the class that declares the private member");
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();

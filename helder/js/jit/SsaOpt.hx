@@ -1537,7 +1537,10 @@ class SsaOpt {
 									needsGuardDeopt = true;
 								}
 
-							case SsaOp.LOAD_UPVAL | SsaOp.LOAD_CELL:
+							case SsaOp.LOAD_UPVAL:
+								eligible = ins.a < 0 && (L.killMask & KILL_UPVAL) == 0;
+
+							case SsaOp.LOAD_CELL:
 								eligible = (L.killMask & KILL_UPVAL) == 0;
 
 							case _:
@@ -2590,8 +2593,12 @@ class SsaOpt {
 				var changed = false;
 				var startAt = 0;
 				if (atStart.exists(bid)) {
-					// (after the PARAMs the entry snapshot reads)
-					while (startAt < b.insts.length && (b.insts[startAt].dead || b.insts[startAt].op == SsaOp.PARAM)) nl.push(b.insts[startAt++]);
+					// Place after the LAST PARAM (which may follow CONST_VALs in entry B0) so entry deopt snapshots see all PARAMs defined!
+					var lastParam = -1;
+					for (si in 0...b.insts.length) if (!b.insts[si].dead && b.insts[si].op == SsaOp.PARAM) lastParam = si;
+					var stopAt = lastParam + 1;
+					while (startAt < stopAt) nl.push(b.insts[startAt++]);
+					while (startAt < b.insts.length && b.insts[startAt].dead) nl.push(b.insts[startAt++]);
 					for (g in atStart.get(bid)) nl.push(g);
 					changed = true;
 				}

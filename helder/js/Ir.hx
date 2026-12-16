@@ -661,6 +661,32 @@ class Ir {
 			if (Std.isOfType(raw, String)) return Val.ofStr(Heap.internHx(cast raw));
 			if (Std.isOfType(raw, Float) || Std.isOfType(raw, Int)) return Val.ofNum(cast raw);
 			if (Std.isOfType(raw, Bool)) return Val.ofBool(cast raw);
+			#if helder_jit3
+			if (Reflect.isObject(raw) && Reflect.hasField(raw, "cooked") && Reflect.hasField(raw, "raw")) {
+				var cooked:Array<Dynamic> = Reflect.field(raw, "cooked");
+				var raws:Array<Dynamic> = Reflect.field(raw, "raw");
+				var n = cooked.length;
+				var arr = Heap.newArr(n, n, Val.ELEM_VAL, Rt.arrProto);
+				for (i in 0...n) Heap.arrSet(arr, i, constToVal(cooked[i]));
+				var rn = raws.length;
+				var rarr = Heap.newArr(rn, rn, Val.ELEM_VAL, Rt.arrProto);
+				for (i in 0...rn) Heap.arrSet(rarr, i, constToVal(raws[i]));
+				Rt.setProp(Val.ofArr(arr), Heap.internHx("raw"), Val.ofArr(rarr));
+				return Val.ofArr(arr);
+			}
+			#else
+			if (Std.isOfType(raw, helder.js.Values.JsArray)) {
+				var ja:helder.js.Values.JsArray = cast raw;
+				var n = Std.int(ja.length);
+				var arr = Heap.newArr(n, n, Val.ELEM_VAL, Rt.arrProto);
+				for (i in 0...n) Heap.arrSet(arr, i, constToVal(helder.js.Lib.get(ja, i)));
+				if (ja.hasOwn("raw")) {
+					var rawVal = constToVal(ja.getOwn("raw"));
+					Rt.setProp(Val.ofArr(arr), Heap.internHx("raw"), rawVal);
+				}
+				return Val.ofArr(arr);
+			}
+			#end
 			return Val.UNDEF();
 		}
 

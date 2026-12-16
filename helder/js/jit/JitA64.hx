@@ -970,13 +970,13 @@ class JitA64 {
 			}
 		}
 	}
-	@:hxmc.callback static function hApplyCall(recv:I64, callee:I64, arrArg:I64):I64 {
-		if (!Val.isArr(arrArg)) return Vm.callValue(callee, recv, Ptr.nil(), 0);
+	@:hxmc.callback static function hApplyCall(callee:I64, recv:I64, arrArg:I64, magic:Int):I64 {
+		if (!Val.isArr(arrArg)) return magic != 0 ? Vm.callNewWithTarget(callee, Ptr.nil(), 0, recv) : Vm.callValue(callee, recv, Ptr.nil(), 0);
 		var aa = Val.asPtr(arrArg);
 		var n = Mem.getI32(aa, Val.ARR_LEN);
 		var abuf = n <= 16 ? Mem.stack(128) : LibC.malloc((n * 8 : I64));
 		for (i in 0...n) Mem.setI64(abuf, i * 8, Heap.arrGet(aa, i));
-		var r = Vm.callValue(callee, recv, abuf, n);
+		var r = magic != 0 ? Vm.callNewWithTarget(callee, abuf, n, recv) : Vm.callValue(callee, recv, abuf, n);
 		if (n > 16) LibC.free(abuf);
 		return r;
 	}
@@ -1347,6 +1347,7 @@ class JitA64 {
 	}
 
 	public static function compileOsr(p:Proto, loopPc:Int):Ptr {
+		if (p.hasPriv || p.funcKind != 0) return Ptr.nil();
 		if (p.hasCatch) return osrCatchFn(p, loopPc);
 		var ex = p.osrEntries.get(loopPc);
 		if (ex != null) return ex;
@@ -1367,7 +1368,7 @@ class JitA64 {
 	}
 
 	public static function isEligible(p:Proto):Bool {
-		if (p.hasCatch) return false;
+		if (p.hasCatch || p.hasPriv || p.funcKind != 0) return false;
 		var ins = p.ins;
 		for (i in 0...p.insLen) {
 			var op = Mem.getI32(ins, i * 8) & 0xFF;
@@ -3362,7 +3363,7 @@ class JitA64 {
 			case IrOp.CALL_NEW:
 				emitCallNew(ra, rb, c & 0xFF, c >>> 8);
 			case IrOp.APPLY_CALL:
-				loadV(0, rb); loadV(1, rb + 1); loadV(2, rb + 2);
+				loadV(0, rb); loadV(1, rb + 1); loadV(2, rb + 2); a.movI(false, 3, c, 0);
 				callHelper(H_APPLY_CALL); checkExc(); storeV(ra, 0);
 				setKnownInt(ra, false);
 				epochChecked = false;
@@ -5517,6 +5518,10 @@ class JitA64 {
 		checkTag(rKey, 3); a.bcond(Asm.NE, slow); // T_STR (-3)
 		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
 		a.logicI(0, true, 2, rKey, -1, 0xFFFF); // x2 = Str*
+		// Skip fast path if object has accessors / host / proxy flag (hdr[-2] & 1)
+		a.addSubI(2, true, 17, 16, 2);
+		a.ldst(true, 1, false, false, 17, 17, 0);
+		a.tbz(17, 0, slow, true);
 		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
 		a.cbz(false, 17, dictPath);
 		movPtr(3, eic);
@@ -5598,6 +5603,10 @@ class JitA64 {
 		checkTag(rKey, 3); a.bcond(Asm.NE, slow); // T_STR (-3)
 		a.logicI(0, true, 16, rObj, -1, 0xFFFF); // x16 = Obj*
 		a.logicI(0, true, 3, rKey, -1, 0xFFFF); // x3 = Str*
+		// Skip fast path if object has accessors / host / proxy flag (hdr[-2] & 1)
+		a.addSubI(2, true, 17, 16, 2);
+		a.ldst(true, 1, false, false, 17, 17, 0);
+		a.tbz(17, 0, slow, true);
 		a.ldst(true, 4, false, false, 17, 16, Val.OBJ_SHAPE_ID);
 		a.cbz(false, 17, dictPath);
 		movPtr(4, eic);
@@ -6562,10 +6571,19 @@ class JitA64 {
 				a.logicI(0, true, 16, rRecv, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID);
 				a.cmnI(false, 17, Rt.B_ARR_CTOR + 1); a.bcond(Asm.NE, slow);
-				var notArr = a.newLabel();
+				var notArr = a.newLabel(), retFalse = a.newLabel();
 				checkTag(rArg, 5); a.bcond(Asm.NE, notArr); // T_ARR (-5)
+				a.logicI(0, true, 16, rArg, -1, 0xFFFF);
+				a.ldst(true, 4, false, false, 17, 16, Val.ARR_KIND);
+				a.cmpI(false, 17, Val.ELEM_U8); a.bcond(Asm.HS, retFalse);
 				movI64(0, Val.TRUE()); a.bLabel(done);
 				a.bind(notArr);
+				checkTag(rArg, 4); a.bcond(Asm.NE, retFalse); // T_OBJ (-4): Proxy may wrap an Array!
+				a.logicI(0, true, 16, rArg, -1, 0xFFFF);
+				a.addSubI(2, true, 17, 16, 2);
+				a.ldst(true, 1, false, false, 17, 17, 0);
+				a.tbz(17, 0, slow, true);
+				a.bind(retFalse);
 				movI64(0, Val.FALSE());
 				a.bind(done);
 				storeV(ra, 0);
@@ -7004,16 +7022,22 @@ class JitA64 {
 				return true;
 
 			case Rt.B_ARR_ISARRAY if (nargs == 1):
-				var slow = a.newLabel(), done = a.newLabel(), noL = a.newLabel();
+				var slow = a.newLabel(), done = a.newLabel(), noL = a.newLabel(), notArr = a.newLabel();
 				guardBuiltin(slow);
 				loadV(0, argBase);
 				checkTag(0, 5); // T_ARR (-5)
-				a.bcond(Asm.NE, noL);
+				a.bcond(Asm.NE, notArr);
 				a.logicI(0, true, 16, 0, -1, 0xFFFF);
 				a.ldst(true, 4, false, false, 17, 16, Val.ARR_KIND);
 				a.cmpI(false, 17, Val.ELEM_U8); a.bcond(Asm.HS, noL);
 				movI64(0, Val.TRUE());
 				a.bLabel(done);
+				a.bind(notArr);
+				checkTag(0, 4); a.bcond(Asm.NE, noL); // T_OBJ (-4): Proxy may wrap an Array!
+				a.logicI(0, true, 16, 0, -1, 0xFFFF);
+				a.addSubI(2, true, 17, 16, 2);
+				a.ldst(true, 1, false, false, 17, 17, 0);
+				a.tbz(17, 0, slow, true);
 				a.bind(noL);
 				movI64(0, Val.FALSE());
 				a.bind(done);

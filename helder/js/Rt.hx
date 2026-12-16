@@ -324,6 +324,27 @@ class Rt {
 	public static inline var B_TA_U8C         = 192;
 	public static inline var B_TA_SLICE       = 193;
 	public static inline var B_FN_CTOR        = 194;
+	public static inline var B_ARR_FLATMAP    = 195;
+	public static inline var B_ARR_AT         = 196;
+	public static inline var B_STR_AT         = 197;
+	public static inline var B_OBJ_FROMENTRIES = 198;
+	public static inline var B_ARR_FINDLAST   = 199;
+	public static inline var B_ARR_FINDLASTIDX = 263;
+	public static inline var B_BOUND_CALL     = 264;
+	public static inline var B_OBJ_PROP_ENUM  = 265;
+	public static inline var B_OBJ_IS_PROTO_OF = 266;
+	public static inline var B_FN_TOSTR       = 267;
+	public static inline var B_OBJ_IS         = 268;
+	public static inline var B_DATE_PART      = 269;
+	public static inline var B_DATE_ISO       = 270;
+	public static inline var B_DATE_PARSE     = 271;
+	public static inline var B_DATE_UTC       = 272;
+	public static inline var B_MATH_LOG1P     = 273;
+	public static inline var B_MATH_EXPM1     = 274;
+	public static inline var B_MATH_CBRT      = 275;
+	public static inline var B_MATH_HYPOT     = 276;
+	public static inline var B_MATH_UNARY     = 277;
+	public static inline var B_DATE_SET       = 278;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -348,7 +369,19 @@ class Rt {
 	static var nonEnumMap:Map<String, Map<String, Bool>> = new Map();
 	static var propDescMap:Map<String, Map<String, PropDesc>> = new Map();
 	static var objFlagsMap:Map<String, Int> = new Map(); // 1=nonExt, 2=sealed, 4=frozen
+	static var brandSyms:Map<String, Ptr> = new Map();
 	public static var hasAnyAccessor:Bool = false;
+
+	public static function brandSymFor(homeVal:I64, create:Bool):Ptr {
+		if (!Val.isPtr(homeVal)) return Ptr.nil();
+		var k = Std.string(homeVal);
+		var existing = brandSyms.get(k);
+		if (existing != null) return existing;
+		if (!create) return Ptr.nil();
+		var sym = Heap.newSym(Heap.internHx("#brand"), Ptr.nil(), true);
+		brandSyms.set(k, sym);
+		return sym;
+	}
 
 	static inline function descKey(key:Ptr):String {
 		return Heap.isSymPtr(key) ? ("@" + Mem.getI32(key, Val.SYM_ID)) : ("$" + Heap.toHx(key));
@@ -588,6 +621,7 @@ class Rt {
 	}
 
 	public static function getOwnDescObj(objVal:I64, key:Ptr):I64 {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(objVal)) return ProxyRt.trapGetOwnPropDesc(objVal, key);
 		if (Val.isArr(objVal)) {
 			var a = Val.asPtr(objVal);
 			if (key == sLength) {
@@ -609,13 +643,66 @@ class Rt {
 				return Val.ofObj(out);
 			}
 		}
+		if (Val.isFn(objVal)) {
+			var fp = Val.asPtr(objVal);
+			var pr = Mem.getPtr(fp, Val.FN_PROPS);
+			var hasInProps = !pr.isNull() && objGetOwn(pr, key) != Val.HOLE();
+			if (!hasInProps) {
+				if (key == sName) {
+					var pid = Mem.getI32(fp, Val.FN_PROTO_ID);
+					var nm = (pid >= 0 && pid < Ir.protos.length) ? Ir.protos[pid].name : "";
+					if (nm == "<anon>" || nm == "<script>") nm = "";
+					var out = Heap.newObj(objProto);
+					objSetOwn(out, sValue, Val.ofStr(Heap.fromHx(nm)));
+					objSetOwn(out, Heap.internHx("writable"), Val.FALSE());
+					objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
+					objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
+					return Val.ofObj(out);
+				}
+				if (key == sLength) {
+					var out = Heap.newObj(objProto);
+					objSetOwn(out, sValue, Val.ofInt(Mem.getI32(fp, Val.FN_ARITY)));
+					objSetOwn(out, Heap.internHx("writable"), Val.FALSE());
+					objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
+					objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
+					return Val.ofObj(out);
+				}
+				if (key == sPrototype) {
+					var cp = fnGetCtorProto(fp);
+					if (cp != Val.UNDEF()) {
+						var out = Heap.newObj(objProto);
+						objSetOwn(out, sValue, cp);
+						objSetOwn(out, Heap.internHx("writable"), Val.TRUE());
+						objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
+						objSetOwn(out, Heap.internHx("configurable"), Val.FALSE());
+						return Val.ofObj(out);
+					}
+				}
+			}
+		}
 		var o = Ptr.nil();
 		if (Val.isObj(objVal)) o = Val.asPtr(objVal);
 		else if (Val.isArr(objVal)) o = Mem.getPtr(Val.asPtr(objVal), Val.ARR_PROPS);
 		else if (Val.isFn(objVal)) o = Mem.getPtr(Val.asPtr(objVal), Val.FN_PROPS);
 		if (o.isNull()) return Val.UNDEF();
 		var curVal = objGetOwn(o, key);
-		if (curVal == Val.HOLE()) return Val.UNDEF();
+		if (curVal == Val.HOLE()) {
+			if (Host.onNamedGet != null && Val.isObj(objVal) && (Mem.getU16(o, -2) & 1) != 0) {
+				var h = Host.getHostObj(objVal);
+				if (h != null) {
+					var nv = Host.onNamedGet(h, Heap.toHx(key));
+					if (nv != Val.HOLE()) {
+						var out = Heap.newObj(objProto);
+						objSetOwn(out, sValue, nv);
+						objSetOwn(out, Heap.internHx("writable"), Val.TRUE());
+						objSetOwn(out, Heap.internHx("enumerable"), Val.TRUE());
+						objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
+						return Val.ofObj(out);
+					}
+				}
+			}
+			return Val.UNDEF();
+		}
 		var d = getPropDesc(o, key);
 		var flags = getObjFlags(o);
 		var out = Heap.newObj(objProto);
@@ -653,6 +740,15 @@ class Rt {
 		Mem.setI16(o, -2, RegExpRt.OBJ_FLAG_DATE | (slot << 3));
 		Heap.markSlabHasExt(o);
 		return Val.ofObj(o);
+	}
+
+	static function setDateMs(v:I64, ms:Float):Float {
+		var o = Val.asPtr(v);
+		var fl = Mem.getU16(o, -2);
+		var slot = fl >>> 3;
+		if (slot < RegExpRt.RX_ID_OVERFLOW) dateSlots[slot] = ms;
+		else dateOverflow.set(Std.string(o.toI64()), ms);
+		return ms;
 	}
 
 	static function getDateMs(v:I64):Float {
@@ -734,6 +830,7 @@ class Rt {
 				}
 			}
 		}
+		for (sym in brandSyms) if (!sym.isNull()) markPtr(sym);
 		RegExpRt.traceRoots(markVal, markPtr);
 		PromiseRt.traceRoots(markVal, markPtr);
 		ProxyRt.traceRoots(markVal, markPtr);
@@ -887,6 +984,8 @@ class Rt {
 
 		// Object.prototype
 		defM(objProto, "hasOwnProperty", B_OBJ_HASOWNP, 1);
+		defM(objProto, "propertyIsEnumerable", B_OBJ_PROP_ENUM, 1);
+		defM(objProto, "isPrototypeOf", B_OBJ_IS_PROTO_OF, 1);
 		defM(objProto, "toString", B_OBJ_TOSTRING, 0);
 		defM(objProto, "valueOf", B_OBJ_VALUEOF, 0);
 
@@ -913,13 +1012,18 @@ class Rt {
 		defM(arrProto, "every", B_ARR_EVERY, 1);
 		defM(arrProto, "find", B_ARR_FIND, 1);
 		defM(arrProto, "findIndex", B_ARR_FINDIDX, 1);
+		defM(arrProto, "findLast", B_ARR_FINDLAST, 1);
+		defM(arrProto, "findLastIndex", B_ARR_FINDLASTIDX, 1);
 		defM(arrProto, "sort", B_ARR_SORT, 1);
 		defM(arrProto, "flat", B_ARR_FLAT, 1);
+		defM(arrProto, "flatMap", B_ARR_FLATMAP, 1);
+		defM(arrProto, "at", B_ARR_AT, 1);
 		defM(arrProto, "toString", B_ARR_JOIN, 0);
 
 		// String.prototype
 		defM(strProto, "charCodeAt", B_STR_CHARCODEAT, 1);
 		defM(strProto, "charAt", B_STR_CHARAT, 1);
+		defM(strProto, "at", B_STR_AT, 1);
 		defM(strProto, "slice", B_STR_SLICE, 2);
 		defM(strProto, "substring", B_STR_SUBSTRING, 2);
 		defM(strProto, "substr", B_STR_SUBSTR, 2);
@@ -954,6 +1058,7 @@ class Rt {
 		defM(fnProto, "call", B_FN_CALL, 1);
 		defM(fnProto, "apply", B_FN_APPLY, 2);
 		defM(fnProto, "bind", B_FN_BIND, 1);
+		defM(fnProto, "toString", B_FN_TOSTR, 0);
 
 		// TypedArray.prototype
 		defM(typedProto, "fill", B_TA_FILL, 1);
@@ -1039,6 +1144,12 @@ class Rt {
 		objSetOwn(math, Heap.internHx("cos"), makeNativeFn(B_MATH_COS, 1));
 		objSetOwn(math, Heap.internHx("tan"), makeNativeFn(B_MATH_TAN, 1));
 		objSetOwn(math, Heap.internHx("atan2"), makeNativeFn(B_MATH_ATAN2, 2));
+		objSetOwn(math, Heap.internHx("log1p"), makeNativeFn(B_MATH_LOG1P, 1));
+		objSetOwn(math, Heap.internHx("expm1"), makeNativeFn(B_MATH_EXPM1, 1));
+		objSetOwn(math, Heap.internHx("cbrt"), makeNativeFn(B_MATH_CBRT, 1));
+		objSetOwn(math, Heap.internHx("hypot"), makeNativeFn(B_MATH_HYPOT, 2));
+		var mUnaries = ["asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "log2", "log10"];
+		for (mi in 0...mUnaries.length) objSetOwn(math, Heap.internHx(mUnaries[mi]), makeBoundNative(B_MATH_UNARY, 1, Val.ofInt(mi)));
 		objSetOwn(math, Heap.internHx("exp"), makeNativeFn(B_MATH_EXP, 1));
 		objSetOwn(math, Heap.internHx("log"), makeNativeFn(B_MATH_LOG, 1));
 		objSetOwn(math, Heap.internHx("pow"), makeNativeFn(B_MATH_POW, 2));
@@ -1066,6 +1177,8 @@ class Rt {
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("assign"), makeNativeFn(B_OBJ_ASSIGN, 2));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("create"), makeNativeFn(B_OBJ_CREATE, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("hasOwn"), makeNativeFn(B_OBJ_HASOWN, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("is"), makeNativeFn(B_OBJ_IS, 2));
+		fnSetProp(Val.asPtr(objCtor), Heap.internHx("fromEntries"), makeNativeFn(B_OBJ_FROMENTRIES, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("getPrototypeOf"), makeNativeFn(B_OBJ_GETPROTO, 1));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("setPrototypeOf"), makeNativeFn(B_OBJ_SETPROTO, 2));
 		fnSetProp(Val.asPtr(objCtor), Heap.internHx("defineProperty"), makeNativeFn(B_OBJ_DEFPROP, 3));
@@ -1242,9 +1355,28 @@ class Rt {
 		defM(dateProto, "getTime", B_DATE_GETTIME, 0);
 		defM(dateProto, "valueOf", B_DATE_GETTIME, 0);
 		defM(dateProto, "toString", B_DATE_TOSTRING, 0);
+		defM(dateProto, "toISOString", B_DATE_ISO, 0);
+		defM(dateProto, "toJSON", B_DATE_ISO, 0);
+		var dParts = ["getFullYear", "getMonth", "getDate", "getDay", "getHours", "getMinutes", "getSeconds", "getMilliseconds",
+			"getUTCFullYear", "getUTCMonth", "getUTCDate", "getUTCDay", "getUTCHours", "getUTCMinutes", "getUTCSeconds", "getUTCMilliseconds", "getTimezoneOffset"];
+		for (di in 0...dParts.length) {
+			var dk = Heap.internHx(dParts[di]);
+			objSetOwn(Val.asPtr(dateProto), dk, makeBoundNative(B_DATE_PART, 0, Val.ofInt(di)));
+			markNonEnum(dateProto, dk);
+		}
+		var dSets = ["setTime", "setMilliseconds", "setUTCMilliseconds", "setSeconds", "setUTCSeconds",
+			"setMinutes", "setUTCMinutes", "setHours", "setUTCHours", "setDate", "setUTCDate",
+			"setMonth", "setUTCMonth", "setFullYear", "setUTCFullYear"];
+		for (di in 0...dSets.length) {
+			var dk = Heap.internHx(dSets[di]);
+			objSetOwn(Val.asPtr(dateProto), dk, makeBoundNative(B_DATE_SET, 1, Val.ofInt(di)));
+			markNonEnum(dateProto, dk);
+		}
 		var dateCtor = makeNativeFn(B_DATE_CTOR, 7);
 		fnSetProp(Val.asPtr(dateCtor), sPrototype, dateProto);
 		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("now"), makeNativeFn(B_DATE_NOW, 0));
+		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("parse"), makeNativeFn(B_DATE_PARSE, 1));
+		fnSetProp(Val.asPtr(dateCtor), Heap.internHx("UTC"), makeNativeFn(B_DATE_UTC, 7));
 		objSetOwn(Val.asPtr(dateProto), sConstructor, dateCtor);
 		markNonEnum(dateProto, sConstructor);
 		Ir.setGlobal("Date", dateCtor);
@@ -1267,7 +1399,10 @@ class Rt {
 		if (sid == 0) {
 			if (Heap.objHasElems(o)) {
 				var idx = Heap.parseSmallIdx(key);
-				if (idx >= 0) return Heap.objGetElemFast(o, idx);
+				if (idx >= 0) {
+					var er = Heap.objGetElemFast(o, idx);
+					if (er != Val.HOLE()) return er;
+				}
 			}
 			return Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), key);
 		}
@@ -1775,7 +1910,7 @@ class Rt {
 							if (psid != 0 && psid == (-10000 - ws) && fp == Val.NULL() && epOk) {
 								return Mem.getI64(ic, off + 8);
 							}
-						} else if (ws < -1000 && ws > -10000 && sl == -1 && pid < 0 && ws == (-1000 + pid) && epOk) {
+						} else if (ws < -1000 && ws > -10000 && sl == -1 && pid < 0 && pr.isNull() && ws == (-1000 + pid) && epOk) {
 							return Mem.getI64(ic, off + 8);
 						}
 					}
@@ -1956,7 +2091,7 @@ class Rt {
 		} else if (Val.isFn(v) && key != sLength && key != sPrototype) {
 			var f = Val.asPtr(v);
 			var pid = Mem.getI32(f, Val.FN_PROTO_ID);
-			if (pid < 0) {
+			if (pid < 0 && pid != -(B_BOUND_CALL + 1) && Mem.getPtr(f, Val.FN_PROPS).isNull()) {
 				var res = getProp(v, key);
 				if (res != Val.EXC()) {
 					var sentinel = -1000 + pid; // unique < -1000 per singleton builtin Fn*
@@ -2217,22 +2352,28 @@ class Rt {
 				}
 				var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
-				var r = Heap.objHasElems(o) ? {
+				var r = Val.HOLE();
+				if (Heap.objHasElems(o)) {
 					var si = Heap.parseSmallIdx(ks);
-					si >= 0 ? Heap.objGetElemFast(o, si) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
-				} : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
+					if (si >= 0) r = Heap.objGetElemFast(o, si);
+				}
+				if (r == Val.HOLE()) r = Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ks);
 				if (r != Val.HOLE()) return r;
 				var pv = Mem.getI64(o, Val.OBJ_PROTO);
 				if (pv == objProto) {
 					var pr = Heap.dictGet(Mem.getPtr(Val.asPtr(objProto), Val.OBJ_SHAPE), ks);
 					return pr != Val.HOLE() ? pr : Val.UNDEF();
 				}
-				return Val.isObj(pv) ? getProp(pv, Heap.internStr(ks)) : Val.UNDEF();
+				return Val.isObj(pv) ? getPropWithRecv(pv, obj, Heap.internStr(ks)) : Val.UNDEF();
 			} else if (Val.isStr(key) || Val.isSym(key)) {
 				var ks = Val.asPtr(key);
 				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
 				var sl = Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik);
 				if (sl >= 0) {
+					if (hasAnyAccessor && (Mem.getU16(o, -2) & 1) != 0) {
+						var d = getPropDesc(o, ik);
+						if (d != null && d.isAcc) return Val.isFn(d.get) ? callJsFn(d.get, obj, Ptr.nil(), 0) : Val.UNDEF();
+					}
 					if (!eic.isNull()) {
 						var oc = Mem.getI32(eic, Val.EIC_OCOUNT);
 						if (oc < Val.EIC_MAX_WAYS) {
@@ -2254,7 +2395,7 @@ class Rt {
 					return Heap.objGetSlot(o, sl);
 				}
 				var pv = Mem.getI64(o, Val.OBJ_PROTO);
-				return Val.isObj(pv) ? getProp(pv, ik) : Val.UNDEF();
+				return Val.isObj(pv) ? getPropWithRecv(pv, obj, ik) : Val.UNDEF();
 			}
 		}
 		var ks = Val.isSym(key) ? Val.asPtr(key) : toStrPtr(key);
@@ -2336,6 +2477,9 @@ class Rt {
 			} else if (Val.isStr(key) || Val.isSym(key)) {
 				var ks = Val.asPtr(key);
 				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
+				if (hasAnyAccessor || (Mem.getU16(o, -2) & 1) != 0) {
+					return setProp(obj, ik, val);
+				}
 				var sl = objSetOwn(o, ik, val);
 				var newSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
 				// (no way to a field whose type is tracked, see Heap.fieldTypes: its stores stay here)
@@ -2814,7 +2958,13 @@ class Rt {
 			while (true) {
 				if (objGetOwn(cur, ks) != Val.HOLE()) return true;
 				var pv = Mem.getI64(cur, Val.OBJ_PROTO);
-				if (!Val.isObj(pv)) return false;
+				if (!Val.isObj(pv)) {
+					if (Host.onNamedGet != null) {
+						var h = Host.getHostObj(obj);
+						if (h != null && Host.onNamedGet(h, Heap.toHx(ks)) != Val.HOLE()) return true;
+					}
+					return false;
+				}
 				cur = Val.asPtr(pv);
 			}
 		}
@@ -3278,6 +3428,10 @@ class Rt {
 	}
 
 	public static function hasOwnProp(o:I64, k:Ptr):Bool {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(o)) {
+			var d = ProxyRt.trapGetOwnPropDesc(o, k);
+			return d != Val.UNDEF() && d != Val.EXC();
+		}
 		if (Val.isObj(o)) return objGetOwn(Val.asPtr(o), k) != Val.HOLE();
 		if (Val.isArr(o)) {
 			var a = Val.asPtr(o);
@@ -4208,7 +4362,19 @@ class Rt {
 
 			// ---- Array ----
 			case B_ARR_PUSH:
-				if (!Val.isArr(self)) return Val.ofInt(0);
+				if (!Val.isArr(self)) {
+					var lv = getProp(self, sLength);
+					if (hasExc) return Val.EXC();
+					var len = toInt32(lv);
+					if (len < 0) len = 0;
+					for (i in 0...argc) {
+						setElemSlow(self, Val.ofInt(len), Mem.getI64(args, i * 8), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						len++;
+					}
+					setProp(self, sLength, Val.ofInt(len));
+					return hasExc ? Val.EXC() : Val.ofInt(len);
+				}
 				var a = Val.asPtr(self);
 				if (argc == 1) return Val.ofInt(Heap.arrPush(a, Mem.getI64(args, 0)));
 				var nl = Mem.getI32(a, Val.ARR_LEN);
@@ -4243,7 +4409,26 @@ class Rt {
 				}
 				return Val.ofInt(nl);
 			case B_ARR_SLICE:
-				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, arrProto));
+				if (!Val.isArr(self)) {
+					var lv = getProp(self, sLength);
+					if (hasExc) return Val.EXC();
+					var n = toInt32(lv);
+					if (n < 0) n = 0;
+					var s = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toInt32(argAt(args, argc, 0)) : 0;
+					var e = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : n;
+					if (s < 0) s = n + s < 0 ? 0 : n + s;
+					if (e < 0) e = n + e < 0 ? 0 : n + e;
+					if (s > n) s = n;
+					if (e > n) e = n;
+					var len = e > s ? e - s : 0;
+					var out = Heap.newArr(len, len, Val.ELEM_VAL, arrProto);
+					for (i in 0...len) {
+						var ev = getElemSlow(self, Val.ofInt(s + i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						Heap.arrSet(out, i, ev);
+					}
+					return Val.ofArr(out);
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var s = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toInt32(argAt(args, argc, 0)) : 0;
@@ -4308,7 +4493,19 @@ class Rt {
 				if (hasExc) return Val.EXC();
 				return Val.ofStr(arrJoinStr(Val.asPtr(self), sep));
 			case B_ARR_INDEXOF:
-				if (!Val.isArr(self)) return Val.ofInt(-1);
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var needle = argAt(args, argc, 0);
+					var from = argc > 1 ? toInt32(argAt(args, argc, 1)) : 0;
+					if (from < 0) from = n + from < 0 ? 0 : n + from;
+					for (i in from...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						if (strictEq(el, needle)) return Val.ofInt(i);
+					}
+					return Val.ofInt(-1);
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var needle = argAt(args, argc, 0);
@@ -4328,7 +4525,20 @@ class Rt {
 				while (i >= 0) { if (strictEq(Heap.arrGet(a, i), needle) && Heap.arrHas(a, i)) return Val.ofInt(i); i--; }
 				return Val.ofInt(-1);
 			case B_ARR_INCLUDES:
-				if (!Val.isArr(self)) return Val.FALSE();
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var needle = argAt(args, argc, 0);
+					var from = argc > 1 ? toInt32(argAt(args, argc, 1)) : 0;
+					if (from < 0) from = n + from < 0 ? 0 : n + from;
+					for (i in from...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						if (strictEq(el, needle) || (Val.isDbl(el) && Val.isDbl(needle) && Val.asDbl(el) != Val.asDbl(el) && Val.asDbl(needle) != Val.asDbl(needle)))
+							return Val.TRUE();
+					}
+					return Val.FALSE();
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var needle = argAt(args, argc, 0);
@@ -4399,7 +4609,26 @@ class Rt {
 				}
 				return self;
 			case B_ARR_MAP:
-				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, arrProto));
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var cb = argAt(args, argc, 0);
+					if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
+					var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+					var out = Heap.newArr(0, n > 0 ? n : 0, Val.ELEM_VAL, arrProto);
+					var ca = Mem.stack(24);
+					for (i in 0...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						Mem.setI64(ca, 0, el);
+						Mem.setI64(ca, 8, Val.ofInt(i));
+						Mem.setI64(ca, 16, self);
+						var r = callJsFn(cb, thisArg, ca, 3);
+						if (r == Val.EXC()) return r;
+						Heap.arrPush(out, r);
+					}
+					return Val.ofArr(out);
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
@@ -4418,7 +4647,26 @@ class Rt {
 				if (Mem.getI32(out, Val.ARR_LEN) < n) Mem.setI32(out, Val.ARR_LEN, n);
 				return Val.ofArr(out);
 			case B_ARR_FILTER:
-				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_INT, arrProto));
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var cb = argAt(args, argc, 0);
+					if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
+					var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+					var out = Heap.newArr(0, n < 8 ? (n > 0 ? n : 0) : 8, Val.ELEM_VAL, arrProto);
+					var ca = Mem.stack(24);
+					for (i in 0...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						Mem.setI64(ca, 0, el);
+						Mem.setI64(ca, 8, Val.ofInt(i));
+						Mem.setI64(ca, 16, self);
+						var r = callJsFn(cb, thisArg, ca, 3);
+						if (r == Val.EXC()) return r;
+						if (truthy(r)) Heap.arrPush(out, el);
+					}
+					return Val.ofArr(out);
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
@@ -4489,7 +4737,24 @@ class Rt {
 				}
 				return acc;
 			case B_ARR_FOREACH:
-				if (!Val.isArr(self)) return Val.UNDEF();
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var cb = argAt(args, argc, 0);
+					if (!Val.isFn(cb)) return throwError("TypeError", "Callback is not a function");
+					var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+					var ca = Mem.stack(24);
+					for (i in 0...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						Mem.setI64(ca, 0, el);
+						Mem.setI64(ca, 8, Val.ofInt(i));
+						Mem.setI64(ca, 16, self);
+						var r = callJsFn(cb, thisArg, ca, 3);
+						if (r == Val.EXC()) return r;
+					}
+					return Val.UNDEF();
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
@@ -4505,7 +4770,24 @@ class Rt {
 				}
 				return Val.UNDEF();
 			case B_ARR_SOME:
-				if (!Val.isArr(self)) return Val.FALSE();
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var cb = argAt(args, argc, 0);
+					var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+					var ca = Mem.stack(24);
+					for (i in 0...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						Mem.setI64(ca, 0, el);
+						Mem.setI64(ca, 8, Val.ofInt(i));
+						Mem.setI64(ca, 16, self);
+						var r = callJsFn(cb, thisArg, ca, 3);
+						if (r == Val.EXC()) return r;
+						if (truthy(r)) return Val.TRUE();
+					}
+					return Val.FALSE();
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
@@ -4520,7 +4802,24 @@ class Rt {
 				}
 				return Val.FALSE();
 			case B_ARR_EVERY:
-				if (!Val.isArr(self)) return Val.TRUE();
+				if (!Val.isArr(self)) {
+					var n = toInt32(getProp(self, sLength));
+					if (hasExc) return Val.EXC();
+					var cb = argAt(args, argc, 0);
+					var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+					var ca = Mem.stack(24);
+					for (i in 0...n) {
+						var el = getElemSlow(self, Val.ofInt(i), Ptr.nil());
+						if (hasExc) return Val.EXC();
+						Mem.setI64(ca, 0, el);
+						Mem.setI64(ca, 8, Val.ofInt(i));
+						Mem.setI64(ca, 16, self);
+						var r = callJsFn(cb, thisArg, ca, 3);
+						if (r == Val.EXC()) return r;
+						if (!truthy(r)) return Val.FALSE();
+					}
+					return Val.TRUE();
+				}
 				var a = Val.asPtr(self);
 				var n = Mem.getI32(a, Val.ARR_LEN);
 				var cb = argAt(args, argc, 0);
@@ -4605,8 +4904,98 @@ class Rt {
 					} else Heap.arrPush(out, el);
 				}
 				return Val.ofArr(out);
+			case B_ARR_FLATMAP:
+				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_VAL, arrProto));
+				var fn = argAt(args, argc, 0);
+				if (!Val.isFn(fn)) return throwError("TypeError", "flatMap callback is not a function");
+				var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var out = Heap.newArr(0, n, Val.ELEM_VAL, arrProto);
+				var cbArgs = Mem.stack(24);
+				for (i in 0...n) {
+					var el = Heap.arrGet(a, i);
+					if (el == Val.HOLE()) continue;
+					Mem.setI64(cbArgs, 0, el);
+					Mem.setI64(cbArgs, 8, Val.ofInt(i));
+					Mem.setI64(cbArgs, 16, self);
+					var mapped = callJsFn(fn, thisArg, cbArgs, 3);
+					if (mapped == Val.EXC() || hasExc) return Val.EXC();
+					if (Val.isArr(mapped) && Mem.getI32(Val.asPtr(mapped), Val.ARR_KIND) < Val.ELEM_U8) {
+						var b = Val.asPtr(mapped);
+						var m = Mem.getI32(b, Val.ARR_LEN);
+						for (j in 0...m) {
+							var sub = Heap.arrGet(b, j);
+							if (sub != Val.HOLE()) Heap.arrPush(out, sub);
+						}
+					} else {
+						Heap.arrPush(out, mapped);
+					}
+				}
+				return Val.ofArr(out);
+			case B_ARR_AT:
+				if (!Val.isArr(self)) return Val.UNDEF();
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var idx = toInt32(argAt(args, argc, 0));
+				if (idx < 0) idx += n;
+				if (idx < 0 || idx >= n) return Val.UNDEF();
+				var r = Heap.arrGet(a, idx);
+				return r == Val.HOLE() ? Val.UNDEF() : r;
+			case B_STR_AT:
+				var sp = toStrPtr(self);
+				if (hasExc || sp.isNull()) return Val.EXC();
+				var n = Mem.getI32(sp, Val.STR_LEN);
+				var idx = toInt32(argAt(args, argc, 0));
+				if (idx < 0) idx += n;
+				if (idx < 0 || idx >= n) return Val.UNDEF();
+				return Val.ofStr(Heap.strSlice(sp, idx, idx + 1));
+			case B_ARR_FINDLAST | B_ARR_FINDLASTIDX:
+				if (!Val.isArr(self)) return bid == B_ARR_FINDLASTIDX ? Val.ofInt(-1) : Val.UNDEF();
+				var fn = argAt(args, argc, 0);
+				if (!Val.isFn(fn)) return throwError("TypeError", "callback is not a function");
+				var thisArg = argc > 1 ? argAt(args, argc, 1) : Val.UNDEF();
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var cbArgs = Mem.stack(24);
+				var i = n - 1;
+				while (i >= 0) {
+					var el = Heap.arrGet(a, i);
+					if (el == Val.HOLE()) el = Val.UNDEF();
+					Mem.setI64(cbArgs, 0, el);
+					Mem.setI64(cbArgs, 8, Val.ofInt(i));
+					Mem.setI64(cbArgs, 16, self);
+					var r = callJsFn(fn, thisArg, cbArgs, 3);
+					if (r == Val.EXC() || hasExc) return Val.EXC();
+					if (truthy(r)) return bid == B_ARR_FINDLASTIDX ? Val.ofInt(i) : el;
+					i--;
+				}
+				return bid == B_ARR_FINDLASTIDX ? Val.ofInt(-1) : Val.UNDEF();
+			case B_OBJ_FROMENTRIES:
+				var iter = forOfStart(argAt(args, argc, 0));
+				if (iter == Val.EXC() || hasExc) return Val.EXC();
+				var o = Heap.newObj(objProto);
+				var ov = Val.ofObj(o);
+				while (true) {
+					var entry = forOfNext(iter);
+					if (entry == Val.EXC() || hasExc) return Val.EXC();
+					if (entry == Val.HOLE()) break;
+					var k = getElemSlow(entry, Val.ofInt(0), Ptr.nil());
+					if (hasExc) return Val.EXC();
+					var v = getElemSlow(entry, Val.ofInt(1), Ptr.nil());
+					if (hasExc) return Val.EXC();
+					var kp = toPropKey(k);
+					if (hasExc) return Val.EXC();
+					objSetOwn(o, kp, v);
+				}
+				return ov;
 			case B_ARR_ISARRAY:
 				var a = argAt(args, argc, 0);
+				while (ProxyRt.hasAnyProxy && ProxyRt.isProxy(a)) {
+					var st = ProxyRt.getState(a);
+					if (st.isNull()) return throwError("TypeError", "Cannot perform 'isArray' on a proxy that has been revoked");
+					a = Heap.arrGet(st, 0);
+				}
 				return Val.ofBool(Val.isArr(a) && Mem.getI32(Val.asPtr(a), Val.ARR_KIND) < Val.ELEM_U8);
 			case B_ARR_FROM:
 				var src = argAt(args, argc, 0);
@@ -5107,11 +5496,11 @@ class Rt {
 				return Val.ofArr(out);
 			case B_OBJ_ASSIGN:
 				var target = argAt(args, argc, 0);
-				if (!Val.isObj(target)) return target;
-				var to = Val.asPtr(target);
+				if (target == Val.NULL() || target == Val.UNDEF()) return throwError("TypeError", "Cannot convert undefined or null to object");
+				if (!Val.isObj(target) && !Val.isFn(target) && !Val.isArr(target)) return target;
 				for (k in 1...argc) {
 					var src = Mem.getI64(args, k * 8);
-					if (Val.isObj(src)) {
+					if (Val.isObj(src) || Val.isFn(src) || Val.isArr(src) || Val.isStr(src)) {
 						var ks = getOwnKeysArr(src);
 						var n = Mem.getI32(ks, Val.ARR_LEN);
 						var kd = Mem.getPtr(ks, Val.ARR_DATA);
@@ -5122,16 +5511,18 @@ class Rt {
 							setProp(target, kp, pv);
 							if (hasExc) return Val.EXC();
 						}
-						var syms = getOwnSymsArr(src);
-						var sn = Mem.getI32(syms, Val.ARR_LEN);
-						var sd = Mem.getPtr(syms, Val.ARR_DATA);
-						for (i in 0...sn) {
-							var kp = Val.asPtr(Mem.getI64(sd, i * 8));
-							if (!isNonEnum(Val.asPtr(src), kp)) {
-								var pv = getProp(src, kp);
-								if (hasExc) return Val.EXC();
-								setProp(target, kp, pv);
-								if (hasExc) return Val.EXC();
+						if (Val.isObj(src)) {
+							var syms = getOwnSymsArr(src);
+							var sn = Mem.getI32(syms, Val.ARR_LEN);
+							var sd = Mem.getPtr(syms, Val.ARR_DATA);
+							for (i in 0...sn) {
+								var kp = Val.asPtr(Mem.getI64(sd, i * 8));
+								if (!isNonEnum(Val.asPtr(src), kp)) {
+									var pv = getProp(src, kp);
+									if (hasExc) return Val.EXC();
+									setProp(target, kp, pv);
+									if (hasExc) return Val.EXC();
+								}
 							}
 						}
 					}
@@ -5142,16 +5533,88 @@ class Rt {
 				var o = Heap.newObj(Val.isObj(proto) ? proto : Val.NULL());
 				// Object.create(null) is almost always a dictionary/hash-map!
 				if (proto == Val.NULL()) Heap.objToDict(o);
-				return Val.ofObj(o);
+				var res = Val.ofObj(o);
+				if (argc > 1) {
+					var props = argAt(args, argc, 1);
+					if (props != Val.UNDEF()) {
+						if (props == Val.NULL()) return throwError("TypeError", "Cannot convert undefined or null to object");
+						if (Val.isObj(props) || Val.isFn(props) || Val.isArr(props)) {
+							var ks = getOwnKeysArr(props);
+							var n = Mem.getI32(ks, Val.ARR_LEN);
+							var kd = Mem.getPtr(ks, Val.ARR_DATA);
+							for (i in 0...n) {
+								var kp = Val.asPtr(Mem.getI64(kd, i * 8));
+								var d = getProp(props, kp);
+								if (hasExc) return Val.EXC();
+								defineOwnProp(res, kp, d);
+								if (hasExc) return Val.EXC();
+							}
+							if (Val.isObj(props)) {
+								var syms = getOwnSymsArr(props);
+								var sn = Mem.getI32(syms, Val.ARR_LEN);
+								var sd = Mem.getPtr(syms, Val.ARR_DATA);
+								for (i in 0...sn) {
+									var kp = Val.asPtr(Mem.getI64(sd, i * 8));
+									if (!isNonEnum(Val.asPtr(props), kp)) {
+										var d = getProp(props, kp);
+										if (hasExc) return Val.EXC();
+										defineOwnProp(res, kp, d);
+										if (hasExc) return Val.EXC();
+									}
+								}
+							}
+						}
+					}
+				}
+				return res;
 			case B_OBJ_HASOWN:
 				var o = argAt(args, argc, 0);
 				var k = toPropKey(argAt(args, argc, 1));
 				if (hasExc) return Val.EXC();
 				return Val.ofBool(hasOwnProp(o, k));
+			case B_OBJ_IS:
+				var a = argAt(args, argc, 0);
+				var b = argAt(args, argc, 1);
+				if (Val.isNum(a) && Val.isNum(b)) {
+					var fa:Float = Val.isInt(a) ? Val.asInt(a) : Val.asDbl(a);
+					var fb:Float = Val.isInt(b) ? Val.asInt(b) : Val.asDbl(b);
+					if (fa != fa && fb != fb) return Val.TRUE();
+					if (fa == 0.0 && fb == 0.0) {
+						var ba = Val.isDbl(a) ? Mem.f64Bits(fa) : (0 : I64);
+						var bb = Val.isDbl(b) ? Mem.f64Bits(fb) : (0 : I64);
+						return Val.ofBool((ba < (0 : I64)) == (bb < (0 : I64)));
+					}
+					return Val.ofBool(fa == fb);
+				}
+				return Val.ofBool(strictEq(a, b));
 			case B_OBJ_HASOWNP:
 				var k = toPropKey(argAt(args, argc, 0));
 				if (hasExc) return Val.EXC();
 				return Val.ofBool(hasOwnProp(self, k));
+			case B_OBJ_PROP_ENUM:
+				if (self == Val.UNDEF() || self == Val.NULL()) return throwError("TypeError", "Cannot convert undefined or null to object");
+				var kp = toPropKey(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				if (!hasOwnProp(self, kp)) return Val.FALSE();
+				if (Val.isObj(self)) return Val.ofBool(!isNonEnum(Val.asPtr(self), kp));
+				if (Val.isArr(self)) {
+					if (kp == sLength) return Val.FALSE();
+					var pr = Mem.getPtr(Val.asPtr(self), Val.ARR_PROPS);
+					return Val.ofBool(pr.isNull() || !isNonEnum(pr, kp));
+				}
+				return Val.TRUE();
+			case B_OBJ_IS_PROTO_OF:
+				if (self == Val.UNDEF() || self == Val.NULL()) return throwError("TypeError", "Cannot convert undefined or null to object");
+				var v = argAt(args, argc, 0);
+				if (!Val.isObj(v) && !Val.isArr(v) && !Val.isFn(v)) return Val.FALSE();
+				var cur = getPrototypeOf(v);
+				var depth = 0;
+				while (depth < 64 && cur != Val.NULL() && cur != Val.UNDEF()) {
+					if (cur == self) return Val.TRUE();
+					cur = getPrototypeOf(cur);
+					depth++;
+				}
+				return Val.FALSE();
 			case B_OBJ_VALUEOF:
 				return self;
 			case B_OBJ_TOSTRING:
@@ -5288,6 +5751,7 @@ class Rt {
 				return Val.ofBool((getObjFlags(Val.asPtr(a)) & 2) != 0);
 			case B_OBJ_ISEXT:
 				var a = argAt(args, argc, 0);
+				if (Val.isArr(a) || Val.isFn(a)) return Val.TRUE();
 				if (!Val.isObj(a)) return Val.FALSE();
 				return Val.ofBool((getObjFlags(Val.asPtr(a)) & 1) == 0);
 			case B_OBJ_GETOWNSYMS:
@@ -5494,6 +5958,14 @@ class Rt {
 				return Val.ofObj(o);
 
 			// ---- Function.prototype ----
+			case B_FN_TOSTR:
+				if (!Val.isFn(self)) return throwError("TypeError", "Function.prototype.toString requires that 'this' be a Function");
+				var fp = Val.asPtr(self);
+				var pid = Mem.getI32(fp, Val.FN_PROTO_ID);
+				var nmV = getProp(self, sName);
+				var nm = Val.isStr(nmV) ? Heap.toHx(Val.asPtr(nmV)) : "";
+				if (pid < 0) return Val.ofStr(Heap.fromHx("function " + nm + "() { [native code] }"));
+				return Val.ofStr(Heap.fromHx("function " + nm + "() { }"));
 			case B_FN_CALL:
 				var recv = argAt(args, argc, 0);
 				var n = argc > 1 ? argc - 1 : 0;
@@ -5514,13 +5986,62 @@ class Rt {
 				var arrArg = argAt(args, argc, 1);
 				if (argc < 2 || arrArg == Val.UNDEF() || arrArg == Val.NULL()) return callJsFn(self, recv, Ptr.nil(), 0);
 				if (!Val.isArr(arrArg) && !Val.isObj(arrArg)) return throwError("TypeError", "CreateListFromArrayLike called on non-object");
-				if (!Val.isArr(arrArg)) return callJsFn(self, recv, Ptr.nil(), 0);
-				var a = Val.asPtr(arrArg);
-				var n = Mem.getI32(a, Val.ARR_LEN);
+				if (Val.isArr(arrArg)) {
+					var a = Val.asPtr(arrArg);
+					var n = Mem.getI32(a, Val.ARR_LEN);
+					var buf = n <= 16 ? Mem.stack(128) : LibC.malloc((n * 8 : I64));
+					for (i in 0...n) Mem.setI64(buf, i * 8, Heap.arrGet(a, i));
+					var r = callJsFn(self, recv, buf, n);
+					if (n > 16) LibC.free(buf);
+					return r;
+				}
+				var lv = getProp(arrArg, sLength);
+				if (hasExc) return Val.EXC();
+				var n = toInt32(lv);
+				if (n <= 0) return callJsFn(self, recv, Ptr.nil(), 0);
 				var buf = n <= 16 ? Mem.stack(128) : LibC.malloc((n * 8 : I64));
-				for (i in 0...n) Mem.setI64(buf, i * 8, Heap.arrGet(a, i));
+				for (i in 0...n) {
+					var ev = getElemSlow(arrArg, Val.ofInt(i), Ptr.nil());
+					if (hasExc) { if (n > 16) LibC.free(buf); return Val.EXC(); }
+					Mem.setI64(buf, i * 8, ev);
+				}
 				var r = callJsFn(self, recv, buf, n);
 				if (n > 16) LibC.free(buf);
+				return r;
+
+			case B_FN_BIND:
+				if (!Val.isFn(self)) return throwError("TypeError", "Function.prototype.bind called on non-function");
+				var boundThis = argAt(args, argc, 0);
+				var preN = argc > 1 ? argc - 1 : 0;
+				var state = Heap.newArr(2 + preN, 2 + preN, Val.ELEM_VAL, arrProto);
+				Heap.arrSet(state, 0, self);
+				Heap.arrSet(state, 1, boundThis);
+				for (i in 0...preN) Heap.arrSet(state, 2 + i, Mem.getI64(args, (1 + i) * 8));
+				var targetArity = Mem.getI32(Val.asPtr(self), Val.FN_ARITY);
+				var arity = targetArity > preN ? targetArity - preN : 0;
+				var bfn = makeBoundNative(B_BOUND_CALL, arity, Val.ofArr(state));
+				var nameV = getProp(self, sName);
+				var bname = "bound " + (Val.isStr(nameV) ? Heap.toHx(Val.asPtr(nameV)) : "");
+				fnSetProp(Val.asPtr(bfn), sName, Val.ofStr(Heap.fromHx(bname)));
+				return bfn;
+
+			case B_BOUND_CALL:
+				var stateVal = Mem.getI64(curBuiltinFn, Val.FN_HOME);
+				var state = Val.asPtr(stateVal);
+				var target = Heap.arrGet(state, 0);
+				var boundThis = Heap.arrGet(state, 1);
+				var preN = Mem.getI32(state, Val.ARR_LEN) - 2;
+				var ctor = isCtorCall;
+				isCtorCall = false;
+				if (preN <= 0) {
+					return ctor ? Vm.callNew(target, args, argc) : Vm.callValue(target, boundThis, args, argc);
+				}
+				var tot = preN + argc;
+				var buf = tot <= 16 ? Mem.stack(128) : LibC.malloc((tot * 8 : I64));
+				for (i in 0...preN) Mem.setI64(buf, i * 8, Heap.arrGet(state, 2 + i));
+				for (i in 0...argc) Mem.setI64(buf, (preN + i) * 8, Mem.getI64(args, i * 8));
+				var r = ctor ? Vm.callNew(target, buf, tot) : Vm.callValue(target, boundThis, buf, tot);
+				if (tot > 16) LibC.free(buf);
 				return r;
 
 			// ---- ArrayBuffer & DataView ----
@@ -6033,6 +6554,13 @@ class Rt {
 					var a0 = argAt(args, argc, 0);
 					if (Val.isObj(a0) && (Mem.getU16(Val.asPtr(a0), -2) & RegExpRt.OBJ_FLAG_DATE) != 0) {
 						ms = getDateMs(a0);
+					} else if (Val.isStr(a0)) {
+						var s = Heap.toHx(Val.asPtr(a0));
+						#if !helder_jit3
+						ms = helder.js.Dates.parse(s);
+						#else
+						ms = try Date.fromString(s).getTime() catch (_:Dynamic) Math.NaN;
+						#end
 					} else {
 						ms = toNum(a0);
 						if (hasExc) return Val.EXC();
@@ -6065,6 +6593,171 @@ class Rt {
 				var ms = getDateMs(self);
 				if (ms != ms || !Math.isFinite(ms)) return Val.ofStr(Heap.fromHx("Invalid Date"));
 				return Val.ofStr(Heap.fromHx(Date.fromTime(ms).toString()));
+			case B_DATE_ISO:
+				if (!Val.isObj(self) || (Mem.getU16(Val.asPtr(self), -2) & RegExpRt.OBJ_FLAG_DATE) == 0)
+					return throwError("TypeError", "this is not a Date object.");
+				var ms = getDateMs(self);
+				if (ms != ms || !Math.isFinite(ms)) return throwError("RangeError", "Invalid time value");
+				var d = Date.fromTime(ms);
+				inline function p2(n:Int) return n < 10 ? "0" + n : Std.string(n);
+				inline function p3(n:Int) return n < 10 ? "00" + n : (n < 100 ? "0" + n : Std.string(n));
+				var msi = Std.int(ms % 1000.0);
+				if (msi < 0) msi += 1000;
+				return Val.ofStr(Heap.fromHx(d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate())
+					+ "T" + p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds()) + "." + p3(msi) + "Z"));
+			case B_DATE_PART:
+				if (!Val.isObj(self) || (Mem.getU16(Val.asPtr(self), -2) & RegExpRt.OBJ_FLAG_DATE) == 0)
+					return throwError("TypeError", "this is not a Date object.");
+				var ms = getDateMs(self);
+				if (ms != ms || !Math.isFinite(ms)) return Val.CANON_NAN();
+				var kind = Val.asInt(Mem.getI64(curBuiltinFn, Val.FN_HOME));
+				var d = Date.fromTime(ms);
+				if (d == null) return Val.CANON_NAN();
+				var msi = Std.int(ms % 1000.0);
+				if (msi < 0) msi += 1000;
+				return Val.ofInt(switch kind {
+					case 0: d.getFullYear();
+					case 1: d.getMonth();
+					case 2: d.getDate();
+					case 3: d.getDay();
+					case 4: d.getHours();
+					case 5: d.getMinutes();
+					case 6: d.getSeconds();
+					case 7: msi;
+					case 8: d.getUTCFullYear();
+					case 9: d.getUTCMonth();
+					case 10: d.getUTCDate();
+					case 11: d.getUTCDay();
+					case 12: d.getUTCHours();
+					case 13: d.getUTCMinutes();
+					case 14: d.getUTCSeconds();
+					case 15: msi;
+					case 16: d.getTimezoneOffset();
+					default: 0;
+				});
+			case B_DATE_PARSE:
+				if (argc == 0) return Val.CANON_NAN();
+				var s = toStrPtr(Mem.getI64(args, 0));
+				if (hasExc) return Val.EXC();
+				#if !helder_jit3
+				return Val.ofNum(helder.js.Dates.parse(Heap.toHx(s)));
+				#else
+				return Val.ofNum(try Date.fromString(Heap.toHx(s)).getTime() catch (_:Dynamic) Math.NaN);
+				#end
+			case B_DATE_UTC:
+				if (argc == 0) return Val.CANON_NAN();
+				var y = toNum(argAt(args, argc, 0));
+				var mo = argc > 1 ? toNum(argAt(args, argc, 1)) : 0.0;
+				var da = argc > 2 ? toNum(argAt(args, argc, 2)) : 1.0;
+				var h = argc > 3 ? toNum(argAt(args, argc, 3)) : 0.0;
+				var mi = argc > 4 ? toNum(argAt(args, argc, 4)) : 0.0;
+				var se = argc > 5 ? toNum(argAt(args, argc, 5)) : 0.0;
+				var msv = argc > 6 ? toNum(argAt(args, argc, 6)) : 0.0;
+				if (hasExc) return Val.EXC();
+				if (y != y || mo != mo || da != da || h != h || mi != mi || se != se || msv != msv) return Val.CANON_NAN();
+				var yi = Std.int(y);
+				if (yi >= 0 && yi <= 99) yi += 1900;
+				var dt = new Date(yi, Std.int(mo), Std.int(da), Std.int(h), Std.int(mi), Std.int(se));
+				return Val.ofNum(dt.getTime() - dt.getTimezoneOffset() * 60000.0 + msv);
+			case B_MATH_LOG1P:
+				var x = toNum(argAt(args, argc, 0));
+				return hasExc ? Val.EXC() : Val.ofNum(Math.log(1.0 + x));
+			case B_MATH_EXPM1:
+				var x = toNum(argAt(args, argc, 0));
+				return hasExc ? Val.EXC() : Val.ofNum(Math.exp(x) - 1.0);
+			case B_MATH_CBRT:
+				var x = toNum(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				return Val.ofNum(x < 0 ? -Math.pow(-x, 1.0 / 3.0) : Math.pow(x, 1.0 / 3.0));
+			case B_MATH_HYPOT:
+				var sum = 0.0;
+				for (i in 0...argc) {
+					var x = toNum(Mem.getI64(args, i * 8));
+					if (hasExc) return Val.EXC();
+					sum += x * x;
+				}
+				return Val.ofNum(Math.sqrt(sum));
+			case B_MATH_UNARY:
+				var x = toNum(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				var kind = Val.asInt(Mem.getI64(curBuiltinFn, Val.FN_HOME));
+				return Val.ofNum(switch kind {
+					case 0: Math.asin(x);
+					case 1: Math.acos(x);
+					case 2: Math.atan(x);
+					case 3: (Math.exp(x) - Math.exp(-x)) * 0.5;
+					case 4: (Math.exp(x) + Math.exp(-x)) * 0.5;
+					case 5: { var e2 = Math.exp(2.0 * x); Math.isFinite(e2) ? (e2 - 1.0) / (e2 + 1.0) : (x > 0 ? 1.0 : -1.0); }
+					case 6: x >= 0 ? Math.log(x + Math.sqrt(x * x + 1.0)) : -Math.log(-x + Math.sqrt(x * x + 1.0));
+					case 7: Math.log(x + Math.sqrt(x * x - 1.0));
+					case 8: 0.5 * Math.log((1.0 + x) / (1.0 - x));
+					case 9: Math.log(x) / 0.6931471805599453;
+					case 10: Math.log(x) / 2.302585092994046;
+					default: Math.NaN;
+				});
+			case B_DATE_SET:
+				if (!Val.isObj(self) || (Mem.getU16(Val.asPtr(self), -2) & RegExpRt.OBJ_FLAG_DATE) == 0)
+					return throwError("TypeError", "this is not a Date object.");
+				var kind = Val.asInt(Mem.getI64(curBuiltinFn, Val.FN_HOME));
+				var v0 = argc > 0 ? toNum(Mem.getI64(args, 0)) : Math.NaN;
+				if (hasExc) return Val.EXC();
+				if (kind == 0) return Val.ofNum(setDateMs(self, v0));
+				var ms = getDateMs(self);
+				if (ms != ms || !Math.isFinite(ms) || v0 != v0 || !Math.isFinite(v0)) return Val.ofNum(setDateMs(self, Math.NaN));
+				var msi = Std.int(ms % 1000.0);
+				if (msi < 0) msi += 1000;
+				var d = Date.fromTime(ms);
+				if (d == null) return Val.ofNum(setDateMs(self, Math.NaN));
+				var isUtc = (kind & 1) == 0;
+				if (kind <= 8) {
+					var se = isUtc ? d.getUTCSeconds() : d.getSeconds();
+					var mi = isUtc ? d.getUTCMinutes() : d.getMinutes();
+					var hr = isUtc ? d.getUTCHours() : d.getHours();
+					var delta = 0.0;
+					switch kind {
+						case 1 | 2: delta = (v0 - msi);
+						case 3 | 4:
+							delta = (v0 - se) * 1000.0;
+							if (argc > 1) delta += (toNum(Mem.getI64(args, 8)) - msi);
+						case 5 | 6:
+							delta = (v0 - mi) * 60000.0;
+							if (argc > 1) delta += (toNum(Mem.getI64(args, 8)) - se) * 1000.0;
+							if (argc > 2) delta += (toNum(Mem.getI64(args, 16)) - msi);
+						case 7 | 8:
+							delta = (v0 - hr) * 3600000.0;
+							if (argc > 1) delta += (toNum(Mem.getI64(args, 8)) - mi) * 60000.0;
+							if (argc > 2) delta += (toNum(Mem.getI64(args, 16)) - se) * 1000.0;
+							if (argc > 3) delta += (toNum(Mem.getI64(args, 24)) - msi);
+						default:
+					}
+					if (hasExc) return Val.EXC();
+					return Val.ofNum(setDateMs(self, ms + delta));
+				}
+				var yr = isUtc ? d.getUTCFullYear() : d.getFullYear();
+				var mo = isUtc ? d.getUTCMonth() : d.getMonth();
+				var da = isUtc ? d.getUTCDate() : d.getDate();
+				var hr = isUtc ? d.getUTCHours() : d.getHours();
+				var mi = isUtc ? d.getUTCMinutes() : d.getMinutes();
+				var se = isUtc ? d.getUTCSeconds() : d.getSeconds();
+				var targetDa:Float = da;
+				switch kind {
+					case 9 | 10: targetDa = v0;
+					case 11 | 12:
+						mo = Std.int(v0);
+						if (argc > 1) targetDa = toNum(Mem.getI64(args, 8));
+					case 13 | 14:
+						yr = Std.int(v0);
+						if (argc > 1) mo = Std.int(toNum(Mem.getI64(args, 8)));
+						if (argc > 2) targetDa = toNum(Mem.getI64(args, 16));
+					default:
+				}
+				if (hasExc) return Val.EXC();
+				while (mo < 0) { mo += 12; yr--; }
+				while (mo >= 12) { mo -= 12; yr++; }
+				var nd = new Date(yr, mo, 1, hr, mi, se);
+				if (nd == null) return Val.ofNum(setDateMs(self, Math.NaN));
+				var nms = (isUtc ? (nd.getTime() - nd.getTimezoneOffset() * 60000.0) : nd.getTime()) + msi + (targetDa - 1.0) * 86400000.0;
+				return Val.ofNum(setDateMs(self, nms));
 
 			case B_FN_CTOR:
 				var body = argc > 0 ? { var s = toStrPtr(Mem.getI64(args, (argc - 1) * 8)); if (hasExc) return Val.EXC(); Heap.toHx(s); } : "";
