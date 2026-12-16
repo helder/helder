@@ -622,7 +622,11 @@ class Vm {
 				case IrOp.SEQ:  Mem.setI64(regs, a * 8, Val.ofBool(Rt.strictEq(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
 				case IrOp.SNEQ: Mem.setI64(regs, a * 8, Val.ofBool(!Rt.strictEq(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
 				case IrOp.IN_OP: Mem.setI64(regs, a * 8, Val.ofBool(Rt.inOp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
-				case IrOp.INSTANCEOF: Mem.setI64(regs, a * 8, Val.ofBool(Rt.instanceofOp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))));
+				case IrOp.INSTANCEOF:
+					if (Rt.instanceofOp(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8))) Mem.setI64(regs, a * 8, Val.TRUE());
+					else if (!Rt.hasExc) Mem.setI64(regs, a * 8, Val.FALSE());
+					else if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
+					else return Val.EXC();
 				case IrOp.IS_NULLISH: Mem.setI64(regs, a * 8, Val.ofBool(Val.isNullish(Mem.getI64(regs, b * 8))));
 				case IrOp.IS_UNDEF:   Mem.setI64(regs, a * 8, Val.ofBool(Mem.getI64(regs, b * 8) == Val.UNDEF()));
 				case IrOp.IS_NULL:    Mem.setI64(regs, a * 8, Val.ofBool(Mem.getI64(regs, b * 8) == Val.NULL()));

@@ -1079,6 +1079,7 @@ class Rt {
 		symToStringTag        = Heap.newSym(Heap.internHx("Symbol.toStringTag"), Ptr.nil());
 		symToPrimitive        = Heap.newSym(Heap.internHx("Symbol.toPrimitive"), Ptr.nil());
 		symHasInstance        = Heap.newSym(Heap.internHx("Symbol.hasInstance"), Ptr.nil());
+		Heap.hasInstanceKey = symHasInstance;
 		symSpecies            = Heap.newSym(Heap.internHx("Symbol.species"), Ptr.nil());
 		symIsConcatSpreadable = Heap.newSym(Heap.internHx("Symbol.isConcatSpreadable"), Ptr.nil());
 		symMatch              = Heap.newSym(Heap.internHx("Symbol.match"), Ptr.nil());
@@ -1280,7 +1281,10 @@ class Rt {
 		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
 		var slot = Heap.shapeFind(sh, key);
 		if (slot >= 0) {
+			var owner = Heap.fieldOwner(sh, slot);
+			val = Heap.fieldValue(owner, val);
 			Heap.objSetSlot(o, slot, val);
+			Heap.fieldStore(owner, val);
 			return slot;
 		}
 		var cnt = Mem.getI32(sh, Val.SH_COUNT);
@@ -1294,7 +1298,9 @@ class Rt {
 		Mem.setPtr(o, Val.OBJ_SHAPE, nsh);
 		Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(nsh, Val.SH_ID));
 		var eslot = Val.encodeSlot(cnt, Mem.getI32(nsh, Val.SH_INLINE_N));
+		val = Heap.fieldValue(Mem.getI32(nsh, Val.SH_ID), val);
 		Heap.objSetSlot(o, eslot, val);
+		Heap.fieldStore(Mem.getI32(nsh, Val.SH_ID), val); // nsh adds the field
 		return eslot;
 	}
 
@@ -1983,21 +1989,25 @@ class Rt {
 			if (sid != 0) {
 				var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 				if (cnt > 0 && cnt <= Val.PIC_MAX_WAYS) {
+					var tsid = sid | Heap.FT_WAY_BIT;
 					for (k in 0...cnt) {
 						var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
-						if (Mem.getI32(ic, off) == sid) {
+						var wsid = Mem.getI32(ic, off);
+						if (wsid == sid || wsid == tsid) {
 							var sl = Mem.getI32(ic, off + 4);
 							var dstSh = Ptr.ofI64(Mem.getI64(ic, off + 8));
+							if (wsid == tsid) val = Heap.fieldValue(Heap.fieldOwner(dstSh.isNull() ? Mem.getPtr(o, Val.OBJ_SHAPE) : dstSh, sl), val);
 							if (dstSh.isNull()) {
 								Heap.objSetSlot(o, sl, val);
-								return val;
 							} else {
 								Heap.objEnsureCap(o, sl + 1);
 								Mem.setPtr(o, Val.OBJ_SHAPE, dstSh);
 								Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(dstSh, Val.SH_ID));
 								Heap.objSetSlot(o, sl, val);
-								return val;
 							}
+							// a tracked field (see Heap.fieldTypes): widen its type; once generic, the way is a plain one
+							if (wsid == tsid && Heap.fieldStoreAt(o, sl, val) == Heap.FT_GENERIC) Mem.setI32(ic, off, sid);
+							return val;
 						}
 					}
 				}
@@ -2022,9 +2032,21 @@ class Rt {
 				if (sl >= 0 && newSid != 0) {
 					var dstSh = newSid != oldSid ? Mem.getPtr(o, Val.OBJ_SHAPE) : Ptr.nil();
 					var cnt = Mem.getI32(ic, Val.PIC_COUNT);
-					if (cnt < Val.PIC_MAX_WAYS) {
+					// A way to a field whose type is tracked (not generic) is tagged: only setPropIC takes it
+					var wsid = Heap.slotTypeOf(Mem.getPtr(o, Val.OBJ_SHAPE), sl) != Heap.FT_GENERIC ? oldSid | Heap.FT_WAY_BIT : oldSid;
+					var dup = false;
+					if (cnt <= Val.PIC_MAX_WAYS) for (k in 0...cnt) {
+						var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+						if ((Mem.getI32(ic, off) & ~Heap.FT_WAY_BIT) == oldSid && Mem.getI32(ic, off + 4) == sl && Mem.getI64(ic, off + 8) == dstSh.toI64()) {
+							Mem.setI32(ic, off, wsid);
+							dup = true;
+							break;
+						}
+					}
+					if (dup) {
+					} else if (cnt < Val.PIC_MAX_WAYS) {
 						var off = Val.PIC_WAYS + cnt * Val.PIC_WAY_SIZE;
-						Mem.setI32(ic, off, oldSid);
+						Mem.setI32(ic, off, wsid);
 						Mem.setI32(ic, off + 4, sl);
 						Mem.setI64(ic, off + 8, dstSh.toI64());
 						Mem.setI32(ic, Val.PIC_COUNT, cnt + 1);
@@ -2229,7 +2251,8 @@ class Rt {
 				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
 				var sl = objSetOwn(o, ik, val);
 				var newSid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
-				if (sl >= 0 && newSid != 0 && !eic.isNull()) {
+				// (no way to a field whose type is tracked, see Heap.fieldTypes: its stores stay here)
+				if (sl >= 0 && newSid != 0 && !eic.isNull() && Heap.slotTypeOf(Mem.getPtr(o, Val.OBJ_SHAPE), sl) == Heap.FT_GENERIC) {
 					var dstSh = newSid != oldSid ? Mem.getPtr(o, Val.OBJ_SHAPE) : Ptr.nil();
 					var oc = Mem.getI32(eic, Val.EIC_OCOUNT);
 					if (oc < Val.EIC_MAX_WAYS) {
@@ -2717,20 +2740,51 @@ class Rt {
 		return false;
 	}
 
+	// InstanceofOperator (ECMA-262 13.10.2) and OrdinaryHasInstance (7.3.21). Throws (hasExc) on a TypeError.
+	// Bound functions do not exist in this runtime yet, so OrdinaryHasInstance has no bound-target step.
 	public static function instanceofOp(v:I64, ctor:I64):Bool {
-		if (!Val.isFn(ctor)) return false;
-		var targetProto = fnGetCtorProto(Val.asPtr(ctor));
-		if (!Val.isObj(targetProto)) return false;
-		var cur:I64;
-		if (Val.isObj(v)) cur = Mem.getI64(Val.asPtr(v), Val.OBJ_PROTO);
-		else if (Val.isArr(v)) cur = Mem.getI64(Val.asPtr(v), Val.ARR_PROTO);
-		else if (Val.isFn(v)) cur = fnProto;
-		else return false;
-		while (Val.isObj(cur)) {
-			if (cur == targetProto) return true;
-			cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
+		if (!Val.isObj(ctor) && !Val.isArr(ctor) && !Val.isFn(ctor)) {
+			throwError("TypeError", "Right-hand side of 'instanceof' is not an object");
+			return false;
 		}
-		return false;
+		// GetMethod(target, @@hasInstance): Function.prototype's is the ordinary one and cannot change, so only a
+		// key some object was given, or a proxy, can make a difference
+		if (Heap.hasInstanceSeen || ProxyRt.hasAnyProxy) {
+			var h = getProp(ctor, symHasInstance);
+			if (hasExc) return false;
+			if (h != Val.UNDEF() && h != Val.NULL()) {
+				if (!Val.isFn(h)) {
+					throwError("TypeError", "Symbol.hasInstance is not a function");
+					return false;
+				}
+				var arg = Mem.stack(8);
+				Mem.setI64(arg, 0, v);
+				var r = callJsFn(h, ctor, arg, 1);
+				if (r == Val.EXC() || hasExc) return false;
+				return truthy(r);
+			}
+		}
+		if (!Val.isFn(ctor)) {
+			throwError("TypeError", "Right-hand side of 'instanceof' is not callable");
+			return false;
+		}
+		if (!Val.isObj(v) && !Val.isArr(v) && !Val.isFn(v)) return false;
+		var targetProto = fnGetCtorProto(Val.asPtr(ctor));
+		if (!Val.isObj(targetProto) && !Val.isArr(targetProto) && !Val.isFn(targetProto)) {
+			throwError("TypeError", "Function has non-object prototype in instanceof check");
+			return false;
+		}
+		var plain = !ProxyRt.hasAnyProxy; // without proxies, an object's prototype is its OBJ_PROTO
+		var cur = plain && Val.isObj(v) ? Mem.getI64(Val.asPtr(v), Val.OBJ_PROTO) : getPrototypeOf(v);
+		while (true) {
+			if (cur == targetProto) return true;
+			if (plain && Val.isObj(cur)) {
+				cur = Mem.getI64(Val.asPtr(cur), Val.OBJ_PROTO);
+				continue;
+			}
+			if (cur == Val.NULL() || hasExc) return false;
+			cur = getPrototypeOf(cur);
+		}
 	}
 
 	// ---- ArrayBuffer & DataView Helpers ----

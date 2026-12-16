@@ -117,11 +117,54 @@ class JitX64 {
 		return JitMem.emitRawBytes(a.b.b, a.b.len);
 	}
 
+	// JitA64.fastAdapter (SysV): entered like a Tier-2 fast entry (RSI = Fn*, RDX = globals,
+	// RDI = this, R8, R9, R10, RAX = arguments 0..3, as many as the function takes), it builds the register
+	// file of the standard entry on its own frame (locals undefined, room for 4 arguments) and calls FM_ENTRY.
+	static function emitFastAdapter():Ptr {
+		var a = new Asm();
+		a.push(Asm.RBP);
+		a.movRR(8, Asm.RBP, Asm.RSP);
+		a.load(8, Asm.R11, mem(Asm.RSI, Val.FN_META));
+		a.load(4, Asm.R11, mem(Asm.R11, Val.FM_FRAME_BYTES)); // 16-aligned
+		a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.R11);
+		a.aluRI(Asm.SUB, 8, Asm.RSP, 32);
+		a.store(8, mem(Asm.RSP, 0), Asm.R8);
+		a.store(8, mem(Asm.RSP, 8), Asm.R9);
+		a.store(8, mem(Asm.RSP, 16), Asm.R10);
+		a.store(8, mem(Asm.RSP, 24), Asm.RAX);
+		a.load(8, Asm.R11, mem(Asm.RSI, Val.FN_META));
+		a.load(4, Asm.RAX, mem(Asm.R11, Val.FM_ARG_COUNT));
+		a.load(4, Asm.R8, mem(Asm.R11, Val.FM_LOCAL_CNT));
+		var u = Val.UNDEF();
+		a.movRI64(Asm.R9, u.toInt(), (u >>> 32).toInt());
+		var loop = a.newLabel(), done = a.newLabel();
+		a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.R8);
+		a.jcc(CC.AE, done);
+		a.bind(loop);
+		a.store(8, mem(Asm.RSP, 0, Asm.RAX, 8), Asm.R9);
+		a.aluRI(Asm.ADD, 4, Asm.RAX, 1);
+		a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.R8);
+		a.jcc(CC.B, loop);
+		a.bind(done);
+		a.load(4, Asm.RAX, mem(Asm.R11, Val.FM_THIS_REG));
+		a.store(8, mem(Asm.RSP, 0, Asm.RAX, 8), Asm.RDI);
+		a.movRR(8, Asm.RDI, Asm.RSP);
+		var h = JitA64.helpersTable.toI64();
+		a.movRI64(Asm.RCX, h.toInt(), (h >>> 32).toInt()); // RCX = helpers (not passed to a fast entry)
+		a.callM(mem(Asm.R11, Val.FM_ENTRY));
+		a.movRR(8, Asm.RSP, Asm.RBP);
+		a.pop(Asm.RBP);
+		a.ret();
+		a.finish(0);
+		return JitMem.emitRawBytes(a.b.b, a.b.len);
+	}
+
 	public static function init() {
 		if (!JitMem.isAvailable() || !JitMem.isX64()) return;
 		JitA64.initHelpers();
 		Vm.jitHelpers = JitA64.helpersTable;
 		Vm.jitEntryTramp = emitEntryTramp();
+		if (!isWindows()) JitA64.fastAdapter = emitFastAdapter();
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
@@ -142,6 +185,7 @@ class JitX64 {
 			if (!entry.isNull()) {
 				p.isTier2 = true;
 				Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
+				JitA64.syncFastEntry(p);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (x64, virtualArgs or try)\n');
 				return entry;
@@ -162,7 +206,7 @@ class JitX64 {
 		if (!entry.isNull()) {
 			p.tier1Entry = entry;
 			Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			JitA64.syncFastEntry(p);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			p.icChecksum = JitA64.computeIcChecksum(p);
 		} else {
@@ -236,13 +280,13 @@ class JitX64 {
 			entry = j.compile();
 			if (!entry.isNull()) {
 				p.tier1Entry = entry;
-				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			}
 		}
 		JitA64.compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		JitA64.compileCount++;
 		if (!entry.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, entry);
+			JitA64.syncFastEntry(p);
 			p.icChecksum = cs;
 		}
 		Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
@@ -996,6 +1040,8 @@ class JitX64 {
 				addCold(() -> {
 					a.bind(slow);
 					loadV(argReg(0), ra);
+					callHelper(JitA64.H_TO_NUM); checkExc(); // ++x is ToNumber(x) + 1, never a string concat
+					a.movRR(8, argReg(0), Asm.RAX);
 					movI64(argReg(1), Val.ofInt(1));
 					callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB); checkExc();
 					a.jmp(done);
@@ -1133,7 +1179,7 @@ class JitX64 {
 
 			case IrOp.INSTANCEOF:
 				loadV(argReg(0), rb); loadV(argReg(1), c);
-				callHelper(JitA64.H_INSTOF);
+				callHelper(JitA64.H_INSTOF); checkExc();
 				storeV(ra, Asm.RAX);
 
 			case IrOp.IS_NULLISH:
@@ -2981,9 +3027,20 @@ class JitX64 {
 				if (slot < 0) continue;
 				var dstSh = Mem.getPtr(ic, off + 8);
 				if (!dstSh.isNull() && slot >= Val.OBJ_INLINE_N) continue;
+				// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+				var ft = (sid & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(sid, slot, dstSh) : Val.Heap.FT_GENERIC;
+				if (ft == Val.Heap.FT_NONE) continue;
+				sid &= ~Val.Heap.FT_WAY_BIT;
 				var nextWay = a.newLabel();
 				a.aluRI(Asm.CMP, 4, Asm.RDX, sid);
 				a.jcc(CC.NE, nextWay);
+				if (ft == Val.Heap.FT_INT) {
+					a.aluRR(Asm.CMP, 8, Asm.R9, R_TINT); a.jcc(CC.B, slow);
+				} else if (ft > 0) {
+					checkTag(Asm.R9, 4); a.jcc(CC.NE, slow);
+					untagPtr(Asm.R8, Asm.R9);
+					a.aluMI(Asm.CMP, 4, mem(Asm.R8, Val.OBJ_SHAPE_ID), ft); a.jcc(CC.NE, slow);
+				}
 				if (dstSh.isNull()) {
 					if (slot < Val.OBJ_INLINE_N) {
 						a.store(8, mem(Asm.RCX, Val.OBJ_INLINE + slot * 8), Asm.R9);

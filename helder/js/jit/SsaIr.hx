@@ -2,6 +2,7 @@ package helder.js.jit;
 
 import helder.js.Gc;
 import helder.js.Ir;
+import helder.js.ProxyRt;
 import helder.js.Rt;
 import helder.js.Val;
 import helder.js.jit.JitA64;
@@ -1640,7 +1641,17 @@ class SsaBuilder {
 
 					case IrOp.INC | IrOp.DEC:
 						var va = readVal(ra);
-						if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
+						if (p.hasDeoptedPc(pc)) {
+							// generic once the number paths deopted: ToNumber(x) +/- 1
+							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
+							var one = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+							one.imm64 = Val.ofInt(1);
+							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
+							bh.a = tn.id; bh.b = one.id;
+							bh.imm = op == IrOp.INC ? JitA64.H_ADD : JitA64.H_SUB;
+							cur[ra] = bh.id;
+						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
 							var one = fn.addInst(b, SsaOp.CONST_F64, SsaRep.F64);
 							one.imm64 = Val.ofDbl(1.0);
@@ -1720,7 +1731,11 @@ class SsaBuilder {
 						cur[ra] = h.id;
 
 					case IrOp.INSTANCEOF:
-						if (!p.hasDeoptedPc1(pc)) {
+						if (!p.hasDeoptedPc1(pc) && !Heap.hasInstanceSeen && !ProxyRt.hasAnyProxy) {
+							// the inline walk is ordinary instanceof: valid while no object has a Symbol.hasInstance key
+							// (giving one bumps the prototype epoch)
+							var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+							ge.imm = Heap.protoEpoch; ge.deoptId = deoptAt(pc);
 							var r = fn.addInst(b, SsaOp.INSTANCEOF_FAST, SsaRep.BOOL);
 							r.a = boxIfNeeded(readVal(rb));
 							r.b = boxIfNeeded(readVal(c));
@@ -1748,7 +1763,15 @@ class SsaBuilder {
 
 					case IrOp.NEG:
 						var va = readVal(rb);
-						if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
+						if (p.hasDeoptedPc(pc)) {
+							// generic once the number paths deopted: ToNumber(x), negated as a double
+							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
+							var fa = ensureF64(tn.id, pc);
+							var r = fn.addInst(b, SsaOp.NEG_F64, SsaRep.F64);
+							r.a = fa;
+							cur[ra] = boxIfNeeded(r.id);
+						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
 							var r = fn.addInst(b, SsaOp.NEG_F64, SsaRep.F64);
 							r.a = fa;
@@ -2099,21 +2122,38 @@ class SsaBuilder {
 						var ic = p.propIcs.add(c * Val.PIC_SIZE);
 						var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 						var specialized = false;
+						// The type of the field a way stores to (Heap.fieldTypes): a STORE_SLOT to a tracked field checks
+						// its value (FT_INT: an int32, sid > 0: an object in that shape); FT_NONE: no STORE_SLOT
+						function wayType(wsid:Int, wsl:Int, wdst:Ptr):Int {
+							return Val.Heap.slotTypeOf(wdst.isNull() ? Val.Heap.shapeById(wsid & ~Val.Heap.FT_WAY_BIT) : wdst, wsl);
+						}
+						function checkedVal(ft:Int):Int {
+							if (ft == Val.Heap.FT_INT) return boxIfNeeded(ensureI32(valV, pc));
+							if (ft > 0) {
+								var gv = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPE, SsaRep.PTR);
+								gv.a = valV; gv.imm = ft; gv.deoptId = deoptAt(pc);
+							}
+							return valV;
+						}
 						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
-							var sid = Mem.getI32(ic, Val.PIC_WAYS);
+							var sid = Mem.getI32(ic, Val.PIC_WAYS) & ~Val.Heap.FT_WAY_BIT;
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + 8);
-							if (sid > 0 && sl >= 0 && dstSh.isNull()) {
+							var ft = sid > 0 && sl >= 0 ? wayType(sid, sl, dstSh) : Val.Heap.FT_GENERIC;
+							if (ft == Val.Heap.FT_NONE) {
+							} else if (sid > 0 && sl >= 0 && dstSh.isNull()) {
 								var g = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPE, SsaRep.PTR);
 								g.a = objV; g.imm = sid; g.deoptId = deoptAt(pc);
+								var sv = checkedVal(ft);
 								var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
-								st.a = g.id; st.b = valV; st.imm = sl;
+								st.a = g.id; st.b = sv; st.imm = sl;
 								specialized = true;
 							} else if (sid > 0 && sl >= 0 && sl < Val.OBJ_INLINE_N && !dstSh.isNull()) {
 								var g = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPE, SsaRep.PTR);
 								g.a = objV; g.imm = sid; g.deoptId = deoptAt(pc);
+								var sv = checkedVal(ft);
 								var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
-								st.a = g.id; st.b = valV; st.imm = sl;
+								st.a = g.id; st.b = sv; st.imm = sl;
 								st.imm2 = Mem.getI32(dstSh, Val.SH_ID);
 								st.imm64 = dstSh.toI64();
 								specialized = true;
@@ -2122,13 +2162,18 @@ class SsaBuilder {
 							var sids:Array<Int> = [];
 							var firstSl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var ok = firstSl >= 0;
+							var ft = Val.Heap.FT_GENERIC;
 							if (ok) {
 								for (k in 0...cnt) {
 									var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
-									var wsid = Mem.getI32(ic, off);
+									var wsid = Mem.getI32(ic, off) & ~Val.Heap.FT_WAY_BIT;
 									var wsl = Mem.getI32(ic, off + 4);
 									var wdst = Mem.getPtr(ic, off + 8);
 									if (wsid <= 0 || wsl != firstSl || !wdst.isNull()) { ok = false; break; }
+									// one check must do for every way's field
+									var wft = wayType(wsid, wsl, wdst);
+									if (wft == Val.Heap.FT_NONE || (wft != Val.Heap.FT_GENERIC && ft != Val.Heap.FT_GENERIC && wft != ft)) { ok = false; break; }
+									if (wft != Val.Heap.FT_GENERIC) ft = wft;
 									sids.push(wsid);
 								}
 							}
@@ -2136,8 +2181,9 @@ class SsaBuilder {
 								sids.sort((a, b) -> a - b);
 								var g = fn.addInst(b, SsaOp.GUARD_OBJ_SHAPES, SsaRep.PTR);
 								g.a = objV; g.sids = sids; g.deoptId = deoptAt(pc);
+								var sv = checkedVal(ft);
 								var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
-								st.a = g.id; st.b = valV; st.imm = firstSl;
+								st.a = g.id; st.b = sv; st.imm = firstSl;
 								specialized = true;
 							}
 						}
@@ -3325,8 +3371,10 @@ class SsaRegAlloc {
 
 	// twoAddress (x86-64): an op whose operand dies at it may take that operand's register
 	// for its result, which a two-operand ISA otherwise copies first (see coalesceSrc).
+	// paramReg (optional): the caller-saved register a PARAM arrives in (fast entry), else -1: taken
+	// when free and the parameter is not live across a call.
 	public static function run(fn:SsaFunc, calleeGprs:Array<Int>, callerGprs:Array<Int>, calleeFprs:Array<Int>, callerFprs:Array<Int>,
-			twoAddress:Bool = false) {
+			twoAddress:Bool = false, paramReg:Int->Int = null) {
 		var nv = fn.insts.length;
 		var start = SsaArr.ints(nv, 0x3FFFFFFF);
 		var end   = SsaArr.ints(nv, -1);
@@ -3614,7 +3662,11 @@ class SsaRegAlloc {
 						}
 					}
 				}
-				if (!crossesCall[v] && freeCaller.length > 0) {
+				var hint = paramReg != null && !isFpr && !crossesCall[v] && fn.insts[v].op == SsaOp.PARAM ? paramReg(fn.insts[v].imm) : -1;
+				if (hint >= 0 && freeCaller.indexOf(hint) >= 0) {
+					freeCaller.remove(hint);
+					chosen = hint;
+				} else if (!crossesCall[v] && freeCaller.length > 0) {
 					chosen = freeCaller.pop();
 				} else if (freeCallee.length > 0) {
 					chosen = freeCallee.pop();

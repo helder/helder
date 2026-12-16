@@ -86,6 +86,7 @@ class SsaA64 {
 	// (nothing that could change a function's prototype): null otherwise
 	var ctorProtoGuard:SsaInst = null;
 	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
+	var epochMates:Map<Int, SsaInst> = null; // GUARD_GLOB_EPOCH -> the adjacent one it is emitted with
 	var fastEntry:Bool = false;
 	var fastEntryLabel:Int = -1;
 	var usedCallerFprs:Array<Int>;
@@ -677,9 +678,24 @@ class SsaA64 {
 					}
 				}
 			}
+			// Two adjacent epoch guards (globals and shapes) with one deopt: one 64-bit compare of both counters
+			epochMates = null;
+			var epochSkip:Map<Int, Bool> = null;
+			var prevLive:SsaInst = null;
+			for (ins in b.insts) {
+				if (ins.dead) continue;
+				if (prevLive != null && ins.op == SsaOp.GUARD_GLOB_EPOCH && prevLive.op == SsaOp.GUARD_GLOB_EPOCH && ins.imm2 != prevLive.imm2
+					&& ins.deoptId == prevLive.deoptId && (epochSkip == null || !epochSkip.exists(prevLive.id))) {
+					if (epochMates == null) { epochMates = new Map(); epochSkip = new Map(); }
+					epochMates.set(prevLive.id, ins);
+					epochSkip.set(ins.id, true);
+				}
+				prevLive = ins;
+			}
 			ctorProtoGuard = null;
 			for (ins in b.insts) {
 				if (ins.id == fusedGsId || ins.id == fusedBool || ins.id == skipArg3Id) continue;
+				if (epochSkip != null && epochSkip.exists(ins.id)) continue;
 				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
 				var cpg = ctorProtoGuard;
 				switch ins.op {
@@ -726,9 +742,12 @@ class SsaA64 {
 			prevFallthrough = isDirectFall;
 		}
 
-		// ---- Exception exit ----
-		a.bind(excLabel);
-		movI64(0, Val.EXC());
+		// ---- Exception exit (cold: a return in the last block falls into the epilogue) ----
+		cold.push(() -> {
+			a.bind(excLabel);
+			movI64(0, Val.EXC());
+			a.bLabel(epiLabel);
+		});
 
 		// ---- Epilogue ----
 		a.bind(epiLabel);
@@ -893,6 +912,7 @@ class SsaA64 {
 			addSp(matBytes);
 		}
 
+		var fillLocalsLabel = -1;
 		for (d in fn.deopts) {
 			if (!d.used) continue;
 			a.bind(deoptLabels[d.id]);
@@ -902,8 +922,8 @@ class SsaA64 {
 				subSp((p.numRegs * 8 + 15) & ~15);
 				a.movSp(R_REGS, Asm.SP);
 				if (p.localCount > 0) {
-					movI64(16, Val.UNDEF());
-					for (li in 0...p.localCount) str64(16, R_REGS, li * 8);
+					if (fillLocalsLabel < 0) fillLocalsLabel = a.newLabel();
+					a.bl(fillLocalsLabel); // shared below (x30 is restored by the epilogue)
 				}
 				a.bind(hasR);
 			}
@@ -984,6 +1004,14 @@ class SsaA64 {
 			}
 		}
 
+		if (fillLocalsLabel >= 0) {
+			// the locals of a register file made in a deopt stub (R_REGS) undefined
+			a.bind(fillLocalsLabel);
+			movI64(16, Val.UNDEF());
+			for (li in 0...p.localCount) str64(16, R_REGS, li * 8);
+			a.ret();
+		}
+
 		emitLitPool();
 		if (!patchLitRefs(a.finish(0, p.name))) return Ptr.nil();
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
@@ -991,7 +1019,11 @@ class SsaA64 {
 			p.jitCodeBytes += a.b.len;
 			JitA64.totalCodeBytes += a.b.len;
 			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
-			if (fn.osrPc < 0) Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, fastEntry ? ptr.add(fastOff) : Ptr.nil());
+			// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry); not for an OSR body
+			if (fn.osrPc < 0) {
+				p.t2Code = ptr;
+				p.t2Fast = fastEntry ? ptr.add(fastOff) : Ptr.nil();
+			}
 			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
 			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
 		}
@@ -1036,9 +1068,13 @@ class SsaA64 {
 			case SsaOp.UNBOX_I32:
 				var s = getGpr(ins.a, 0);
 				var d = dstGpr(ins.id, 0);
-				var got = a.newLabel();
-				unboxI32(s, d, deoptLabels[ins.deoptId], got);
-				a.bind(got);
+				if (ins.imm2 == 1) {
+					a.movR(false, d, s); // an int by its field's type (SsaOpt: Heap.fieldTypes)
+				} else {
+					var got = a.newLabel();
+					unboxI32(s, d, deoptLabels[ins.deoptId], got);
+					a.bind(got);
+				}
 				putGpr(ins.id, d);
 
 			case SsaOp.UNBOX_F64:
@@ -1717,11 +1753,21 @@ class SsaA64 {
 				a.cmpR(true, r1, r2);
 				a.cset(false, d, isEq ? Asm.EQ : Asm.NE);
 				a.bcond(Asm.EQ, eqDone);
+				var strs = a.newLabel();
 				checkTag(r1, 3); a.bcond(Asm.NE, eqDone);
-				checkTag(r2, 3); a.bcond(Asm.EQ, slow);
+				checkTag(r2, 3); a.bcond(Asm.EQ, strs);
 				a.bind(eqDone);
 				putGpr(ins.id, d);
 				cold.push(() -> {
+					a.bind(strs);
+					var eqL = a.newLabel(), neL = a.newLabel();
+					emitStrPairEq(r1, r2, eqL, neL, slow);
+					a.bind(eqL);
+					a.movI(false, d, isEq ? 1 : 0, 0);
+					a.bLabel(eqDone);
+					a.bind(neL);
+					a.movI(false, d, isEq ? 0 : 1, 0);
+					a.bLabel(eqDone);
 					a.bind(slow);
 					if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
 					else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
@@ -1963,9 +2009,18 @@ class SsaA64 {
 				JitA64.markGlobStored(a, ins.imm, () -> a.movR(true, 16, R_GLOB));
 
 			case SsaOp.GUARD_GLOB_EPOCH:
-				a.ldst(true, 4, false, false, 16, R_GLOB, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF);
-				if (ins.imm < 4096) a.cmpI(false, 16, ins.imm);
-				else { a.movI(false, 17, ins.imm, 0); a.cmpR(false, 16, 17); }
+				var mate = epochMates != null ? epochMates.get(ins.id) : null;
+				if (mate != null) {
+					// the globals epoch at GLOB_EPOCH_OFF, the shapes epoch just above it
+					var ge = ins.imm2 == 1 ? mate.imm : ins.imm, se = ins.imm2 == 1 ? ins.imm : mate.imm;
+					a.ldst(true, 8, false, true, 16, R_GLOB, Ir.GLOB_EPOCH_OFF);
+					a.movI(true, 17, ge, se);
+					a.cmpR(true, 16, 17);
+				} else {
+					a.ldst(true, 4, false, false, 16, R_GLOB, ins.imm2 == 1 ? Ir.SHAPE_EPOCH_OFF : Ir.GLOB_EPOCH_OFF);
+					if (ins.imm < 4096) a.cmpI(false, 16, ins.imm);
+					else { a.movI(false, 17, ins.imm, 0); a.cmpR(false, 16, 17); }
+				}
 				a.bcond(Asm.NE, deoptLabels[ins.deoptId]);
 
 			// ---- Generic IC / Polymorphic Inline IC / Fast Alloc & Array Helpers ----
@@ -2308,10 +2363,24 @@ class SsaA64 {
 						var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + w * Val.PIC_WAY_SIZE + 8);
 						if (sid <= 0 || sl < 0) continue;
 						if (!dstSh.isNull() && sl >= Val.OBJ_INLINE_N) continue;
+						// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+						var ft = (sid & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(sid, sl, dstSh) : Val.Heap.FT_GENERIC;
+						if (ft == Val.Heap.FT_NONE) continue;
+						sid &= ~Val.Heap.FT_WAY_BIT;
 						var nextW = a.newLabel();
 						if (sid < 4096) a.cmpI(false, 17, sid);
 						else { a.movI(false, 2, sid, 0); a.cmpR(false, 17, 2); }
 						a.bcond(Asm.NE, nextW);
+						if (ft == Val.Heap.FT_INT) {
+							a.movI(true, 17, 0, 0xFFFF0000); a.cmpR(true, valR, 17); a.bcond(Asm.LO, slow);
+						} else if (ft > 0) {
+							a.asrI(true, 2, valR, 48); a.cmnI(true, 2, 4); a.bcond(Asm.NE, slow);
+							a.logicI(0, true, 2, valR, -1, 0xFFFF);
+							a.ldst(true, 4, false, false, 17, 2, Val.OBJ_SHAPE_ID);
+							if (ft < 4096) a.cmpI(false, 17, ft);
+							else { a.movI(false, 2, ft, 0); a.cmpR(false, 17, 2); }
+							a.bcond(Asm.NE, slow);
+						}
 						if (sl < Val.OBJ_INLINE_N) {
 							str64(valR, 16, Val.OBJ_INLINE + sl * 8);
 						} else {
@@ -2664,6 +2733,17 @@ class SsaA64 {
 				var d = dstGpr(ins.id, 0);
 				var cc = ins.imm == 1 ? Asm.EQ : Asm.NE;
 				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
+				// Fast 0: both in the object family (FN/ARR/OBJ): identity. This op is chosen once the int
+				// speculation deopted, so objects come first.
+				if (!isBoxedInt(ins.a) && !isBoxedInt(ins.b)) {
+					var notObjPair = a.newLabel();
+					a.asrI(true, 16, 0, 48); a.addSubI(0, true, 16, 16, 6);
+					a.cmpI(true, 16, 2); a.bcond(Asm.HI, notObjPair);
+					a.asrI(true, 17, 1, 48); a.addSubI(0, true, 17, 17, 6);
+					a.cmpI(true, 17, 2); a.bcond(Asm.HI, notObjPair);
+					a.cmpR(true, 0, 1); a.cset(false, d, cc); a.bLabel(done);
+					a.bind(notObjPair);
+				}
 				// Fast 1: both INT (>= TAG_INT)
 				// (a side known to hold an int is not tested)
 				a.movI(true, 17, 0, 0xFFFF0000);
@@ -3549,10 +3629,10 @@ class SsaA64 {
 					a.bl(fastEntryLabel);
 					checkExc();
 				} else if (cp.argCount <= 4 && !cp.virtualArgs) {
+					// FM_FAST_ENTRY is set whenever FM_ENTRY is (Tier 1 code: JitA64.fastAdapter)
 					ldr64(16, 1, Val.FN_META);
-					var useStd = a.newLabel(), callDone = a.newLabel();
 					ldr64(17, 16, Val.FM_FAST_ENTRY);
-					a.cbz(true, 17, useStd);
+					a.cbz(true, 17, slow);
 					// Register-arg JIT-to-JIT fast call: x0=0 (lazy regs[]), x1=Fn*, x2=this, x3..x6=arg0..arg3!
 					if (isMeth) getGprIn(ins.a, 2) else movI64(2, Val.UNDEF());
 					var copyN = nargs < cp.argCount ? nargs : cp.argCount;
@@ -3563,28 +3643,7 @@ class SsaA64 {
 					}
 					a.movI(true, 0, 0, 0);
 					a.blr(17);
-					a.bind(callDone);
 					checkExc();
-					cold.push(() -> {
-						a.bind(useStd);
-						ldr64(16, 1, Val.FN_META);
-						ldr64(17, 16, Val.FM_ENTRY);
-						a.cbz(true, 17, slow);
-						var fbytes = (cp.numRegs * 8 + 15) & ~15;
-						subSp(fbytes);
-						a.movSp(3, Asm.SP);
-						if (isMeth) getGprIn(ins.a, 4) else movI64(4, Val.UNDEF());
-						str64(4, 3, cp.thisReg * 8);
-						for (i in 0...copyN) str64(getGpr(ins.args[i], 4), 3, i * 8);
-						if (copyN < cp.localCount) {
-							movI64(4, Val.UNDEF());
-							for (i in copyN...cp.localCount) str64(4, 3, i * 8);
-						}
-						a.movR(true, 0, 3);
-						a.blr(17);
-						addSp(fbytes);
-						a.bLabel(callDone);
-					});
 				} else {
 					ldr64(16, 1, Val.FN_META);
 					ldr64(17, 16, Val.FM_ENTRY);
@@ -3830,12 +3889,21 @@ class SsaA64 {
 		// x3 = a prototype of lhs: walk the chain while it holds objects
 		a.bind(walk);
 		a.cmpR(true, 3, 2); a.bcond(Asm.EQ, retT);
+		var notObjLink = a.newLabel();
 		a.bind(loop);
 		a.addSubR(2, true, 16, 3, 4);
 		a.logicI(3, true, Asm.ZR, 16, 0, 0xFFFF0000);
-		a.bcond(Asm.NE, retF);
+		a.bcond(Asm.NE, notObjLink);
 		ldr64(3, 16, Val.OBJ_PROTO);
 		a.cmpR(true, 3, 2); a.bcond(Asm.NE, loop);
+		cold.push(() -> {
+			// the chain ends at null; a function or array link takes the generic walk
+			a.bind(notObjLink);
+			ldrConst(16, Val.NULL());
+			a.cmpR(true, 3, 16);
+			a.bcond(Asm.EQ, retF);
+			a.bLabel(dl);
+		});
 		cold.push(() -> {
 			a.bind(notObj);
 			var notArr = a.newLabel();
@@ -3847,6 +3915,44 @@ class SsaA64 {
 			checkTag(lr, 6); a.bcond(Asm.EQ, dl); // T_FN (-6) -> deopt; all primitives -> false!
 			a.bLabel(retF);
 		});
+	}
+
+	// r1, r2: two strings, not the same one. Branches to `equal` or `differ` when that is quick to tell: lengths
+	// differ, both are interned (the intern table holds one string per content), or one code unit each in the
+	// same encoding. Else to `slow` (the helper compares them). Clobbers x2, x16 and x17.
+	function emitStrPairEq(r1:Int, r2:Int, equal:Int, differ:Int, slow:Int) {
+		var notOne = a.newLabel(), u16 = a.newLabel(), cmpOne = a.newLabel();
+		a.logicI(0, true, 16, r1, -1, 0xFFFF); // x16 = string a
+		a.logicI(0, true, 17, r2, -1, 0xFFFF); // x17 = string b
+		a.ldst(true, 4, false, false, 16, 16, Val.STR_LEN);
+		a.ldst(true, 4, false, false, 2, 17, Val.STR_LEN);
+		a.cmpR(false, 16, 2);
+		a.bcond(Asm.NE, differ);
+		a.cmpI(false, 16, 1); a.bcond(Asm.NE, notOne);
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.ldst(true, 4, false, false, 16, 16, Val.STR_FLAGS);
+		a.ldst(true, 4, false, false, 2, 17, Val.STR_FLAGS);
+		a.logicR(2, false, 16, 16, 2);
+		a.tbz(16, 1, slow, true); // encodings differ (STR_FLAG_UTF16)
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.tbz(2, 1, u16, true);
+		a.ldst(true, 1, false, false, 16, 16, Val.STR_DATA);
+		a.ldst(true, 1, false, false, 2, 17, Val.STR_DATA);
+		a.bLabel(cmpOne);
+		a.bind(u16);
+		a.ldst(true, 2, false, false, 16, 16, Val.STR_DATA);
+		a.ldst(true, 2, false, false, 2, 17, Val.STR_DATA);
+		a.bind(cmpOne);
+		a.cmpR(false, 16, 2);
+		a.bcond(Asm.EQ, equal);
+		a.bLabel(differ);
+		a.bind(notOne);
+		a.logicI(0, true, 16, r1, -1, 0xFFFF);
+		a.ldst(true, 4, false, false, 16, 16, Val.STR_FLAGS);
+		a.ldst(true, 4, false, false, 2, 17, Val.STR_FLAGS);
+		a.logicR(0, false, 16, 16, 2);
+		a.tbz(16, 0, differ, true); // both interned
+		a.bLabel(slow);
 	}
 
 	function boolBranch(v:Int, ifTrue:Bool, target:Int) {
@@ -3903,7 +4009,7 @@ class SsaA64 {
 
 			case SsaTerm.RET:
 				getGprIn(b.termA, 0);
-				a.bLabel(epiLabel);
+				if (nextBid >= 0) a.bLabel(epiLabel);
 
 			case SsaTerm.DEOPT:
 				a.bLabel(deoptLabels[b.termDeopt]);
@@ -4062,18 +4168,21 @@ class SsaA64 {
 					a.cmpR(true, r1, 17); a.bcond(Asm.LO, slow);
 					a.cmpR(true, r2, 17); a.bcond(Asm.LO, slow);
 					a.cmpR(true, r1, r2);
+					var strs = a.newLabel();
 					if (isEq) {
 						a.bcond(Asm.EQ, trueTarget);
 						checkTag(r1, 3); a.bcond(Asm.NE, fallDone);
-						checkTag(r2, 3); a.bcond(Asm.EQ, slow);
+						checkTag(r2, 3); a.bcond(Asm.EQ, strs);
 					} else {
 						a.bcond(Asm.EQ, fallDone);
 						checkTag(r1, 3); a.bcond(Asm.NE, trueTarget);
-						checkTag(r2, 3); a.bcond(Asm.EQ, slow);
+						checkTag(r2, 3); a.bcond(Asm.EQ, strs);
 						a.bLabel(trueTarget);
 					}
 					a.bind(fallDone);
 					cold.push(() -> {
+						a.bind(strs);
+						emitStrPairEq(r1, r2, isEq ? trueTarget : fallDone, isEq ? fallDone : trueTarget, slow);
 						a.bind(slow);
 						if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
 						else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }

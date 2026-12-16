@@ -45,8 +45,17 @@ class JitLeaf {
 			var u16a = (Mem.getI32(sa, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 			var u16b = (Mem.getI32(sb, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 			var da = sa.add(Val.STR_DATA), db = sb.add(Val.STR_DATA);
-			if (!u16a && !u16b) {
-				for (i in 0...la) if (Mem.getU8(da, i) != Mem.getU8(db, i)) return 0;
+			if (u16a == u16b) {
+				// same encoding: compare the bytes, 8 at a time
+				var n = u16a ? la * 2 : la, i = 0;
+				while (i + 8 <= n) {
+					if (Mem.getI64(da, i) != Mem.getI64(db, i)) return 0;
+					i += 8;
+				}
+				while (i < n) {
+					if (Mem.getU8(da, i) != Mem.getU8(db, i)) return 0;
+					i++;
+				}
 				return 1;
 			}
 			for (i in 0...la) {
@@ -204,6 +213,21 @@ class JitA64 {
 	public static inline function OSR_NONE():I64 return Val.TAG_SPEC() | (0x4F5352 : I64);
 
 	public static var helpersTable:Ptr = Ptr.nil();
+	// Fast entry of a function whose code has none of its own (Tier 1, or Tier 2 without one): builds
+	// the register file the standard entry takes and calls FM_ENTRY (x64 SysV and ARM64; nil on Win64)
+	public static var fastAdapter:Ptr = Ptr.nil();
+
+	// FM_FAST_ENTRY after FM_ENTRY changed: the fast entry of that code, else the adapter when FM_ENTRY
+	// is set and the function takes this, at most 4 arguments and no `arguments`, else nil
+	public static function syncFastEntry(p:Proto) {
+		var e = Mem.getPtr(p.meta, Val.FM_ENTRY);
+		var f = Ptr.nil();
+		if (!e.isNull()) {
+			if (e == p.t2Code) f = p.t2Fast;
+			if (f.isNull() && !fastAdapter.isNull() && p.argCount <= 4 && !p.virtualArgs && p.funcKind == 0) f = fastAdapter;
+		}
+		Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, f);
+	}
 	public static var compileCount:Int = 0;
 	public static var compileMs:Float = 0.0;
 	public static var totalCodeBytes:Int = 0;
@@ -361,6 +385,45 @@ class JitA64 {
 		return JitMem.emitRawBytes(a.b.b, a.b.len);
 	}
 
+	// fastAdapter (ARM64): entered like a Tier-2 fast entry (x0 = 0, x1 = Fn*, x2 = this, x3..x6 = arguments
+	// 0..3, as many as the function takes), it builds the register file of the standard entry on its own
+	// frame (locals undefined, room for 4 arguments) and calls FM_ENTRY with x0 = that file.
+	static function emitFastAdapter():Ptr {
+		var a = new Asm();
+		a.pair(false, 29, 30, Asm.SP, -16, 1);
+		a.movSp(29, Asm.SP);
+		a.ldst(true, 8, false, true, 16, 1, Val.FN_META);
+		a.ldst(true, 4, false, false, 17, 16, Val.FM_FRAME_BYTES); // 16-aligned
+		a.movSp(9, Asm.SP);
+		a.addSubR(2, true, 9, 9, 17);
+		a.addSubI(2, true, 9, 9, 32);
+		a.movSp(Asm.SP, 9);
+		a.pair(false, 3, 4, Asm.SP, 0, 0);
+		a.pair(false, 5, 6, Asm.SP, 16, 0);
+		a.ldst(true, 4, false, false, 10, 16, Val.FM_ARG_COUNT);
+		a.ldst(true, 4, false, false, 11, 16, Val.FM_LOCAL_CNT);
+		var u = Val.UNDEF();
+		a.movI(true, 12, u.toInt(), (u >>> 32).toInt());
+		var loop = a.newLabel(), done = a.newLabel();
+		a.bind(loop);
+		a.cmpR(false, 10, 11);
+		a.bcond(Asm.HS, done);
+		a.ldstR(false, 8, false, true, 12, Asm.SP, 10, true, 3);
+		a.addSubI(0, false, 10, 10, 1);
+		a.bLabel(loop);
+		a.bind(done);
+		a.ldst(true, 4, false, false, 10, 16, Val.FM_THIS_REG);
+		a.ldstR(false, 8, false, true, 2, Asm.SP, 10, true, 3);
+		a.movSp(0, Asm.SP);
+		a.ldst(true, 8, false, true, 17, 16, Val.FM_ENTRY);
+		a.blr(17);
+		a.movSp(Asm.SP, 29);
+		a.pair(true, 29, 30, Asm.SP, 16, 2);
+		a.ret();
+		a.finish(0, "fastAdapter");
+		return JitMem.emitRawBytes(a.b.b, a.b.len);
+	}
+
 	public static var recompileOneFn:(Proto, Bool) -> Void = null;
 
 	public static function init() {
@@ -368,6 +431,7 @@ class JitA64 {
 		initHelpers();
 		Vm.jitHelpers = helpersTable;
 		Vm.jitEntryTramp = emitEntryTramp();
+		fastAdapter = emitFastAdapter();
 		Vm.jitCompileFn = compileFn;
 		Vm.jitCompileOsr = compileOsr;
 		Vm.jitMaybeRecompile = maybeRecompile;
@@ -439,12 +503,12 @@ class JitA64 {
 			ptr = c.build();
 			if (!ptr.isNull()) {
 				p.tier1Entry = ptr;
-				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
 			}
 		}
 		compileMs += (haxe.Timer.stamp() - t0) * 1000.0;
 		if (!ptr.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, ptr);
+			syncFastEntry(p);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			compileCount++;
 		} else {
@@ -713,7 +777,10 @@ class JitA64 {
 	}
 	@:hxmc.callback @:hxmc.fast static function hTypeof(v:I64):I64 return Rt.typeofVal(v);
 	@:hxmc.callback @:hxmc.fast static function hInOp(k:I64, o:I64):I64 return Val.ofBool(Rt.inOp(k, o));
-	@:hxmc.callback @:hxmc.fast static function hInstOf(v:I64, c:I64):I64 return Val.ofBool(Rt.instanceofOp(v, c));
+	@:hxmc.callback @:hxmc.fast static function hInstOf(v:I64, c:I64):I64 {
+		var r = Rt.instanceofOp(v, c);
+		return Rt.hasExc ? Val.EXC() : Val.ofBool(r);
+	}
 	@:hxmc.callback @:hxmc.fast static function hDelElem(o:I64, k:I64):I64 return Rt.delElem(o, k);
 	@:hxmc.callback @:hxmc.fast static function hStrSplit(s:I64, sep:I64):I64 return Rt.strSplit1(s, sep);
 	@:hxmc.callback @:hxmc.fast static function hStrMatch(s:I64, pat:I64):I64 return Rt.strMatch1(s, pat);
@@ -1014,24 +1081,25 @@ class JitA64 {
 			if (!np.isNull()) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, np);
 				p.isTier2 = true;
+				syncFastEntry(p);
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${p.name}#${p.id}\n');
 			} else if (!p.tier1Entry.isNull()) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
-				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+				syncFastEntry(p);
 				p.isTier2 = false;
 			} else if (p.virtualArgs || p.hasCatch) {
 				Mem.setPtr(p.meta, Val.FM_ENTRY, Ptr.nil());
-				Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+				syncFastEntry(p);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
 				p.isTier2 = false;
 			}
 		} else if (!p.tier1Entry.isNull()) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, p.tier1Entry);
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			syncFastEntry(p);
 			p.isTier2 = false;
 		} else if (p.virtualArgs || p.hasCatch) {
 			Mem.setPtr(p.meta, Val.FM_ENTRY, Ptr.nil());
-			Mem.setPtr(p.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			syncFastEntry(p);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, -1);
 			p.isTier2 = false;
 		}
@@ -1041,8 +1109,11 @@ class JitA64 {
 	@:hxmc.callback @:hxmc.fast static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
 		var protoVal = isCtor != 0 ? Mem.getI64(Val.asPtr(protoOrNt), Val.FN_CTOR_PROTO) : Rt.objProto;
 		var obj = (!shapePtr.isNull() && shapeId > 0) ? Heap.newObjWithShape(protoVal, shapePtr, shapeId) : Heap.newObj(protoVal);
+		var shaped = Mem.getI32(obj, Val.OBJ_SHAPE_ID) != 0;
 		for (i in 0...nFields) {
-			Mem.setI64(obj, Val.OBJ_INLINE + i * 8, Mem.getI64(fieldsBuf, i * 8));
+			var fv = Mem.getI64(fieldsBuf, i * 8);
+			Mem.setI64(obj, Val.OBJ_INLINE + i * 8, fv);
+			if (shaped) Heap.fieldStoreAt(obj, i, fv); // (see Heap.fieldTypes)
 		}
 		return Val.ofObj(obj);
 	}
@@ -1103,15 +1174,16 @@ class JitA64 {
 			if (!np.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, np);
 				rootP.isTier2 = true;
+				syncFastEntry(rootP);
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-reopt] ${rootP.name}#${rootP.id}\n');
 			} else if (!rootP.tier1Entry.isNull()) {
 				Mem.setPtr(rootP.meta, Val.FM_ENTRY, rootP.tier1Entry);
-				Mem.setPtr(rootP.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+				syncFastEntry(rootP);
 				rootP.isTier2 = false;
 			}
 		} else if (!rootP.tier1Entry.isNull()) {
 			Mem.setPtr(rootP.meta, Val.FM_ENTRY, rootP.tier1Entry);
-			Mem.setPtr(rootP.meta, Val.FM_FAST_ENTRY, Ptr.nil());
+			syncFastEntry(rootP);
 			rootP.isTier2 = false;
 		}
 		return finalRes;
@@ -1132,6 +1204,7 @@ class JitA64 {
 			if (!ptr.isNull()) {
 				p.isTier2 = true;
 				Mem.setPtr(p.meta, Val.FM_ENTRY, ptr);
+				syncFastEntry(p);
 				Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 				compileCount++;
 				if (SsaBuilder.trace) Sys.stderr().writeString('[ssa] compiled ${p.name}#${p.id} (ARM64, virtualArgs or try)\n');
@@ -1155,6 +1228,7 @@ class JitA64 {
 		if (!ptr.isNull()) {
 			p.tier1Entry = ptr;
 			Mem.setPtr(p.meta, Val.FM_ENTRY, ptr);
+			syncFastEntry(p);
 			Mem.setI32(p.meta, Val.FM_JIT_STATE, 1);
 			compileCount++;
 		} else {
@@ -2505,6 +2579,7 @@ class JitA64 {
 					a.bind(slow);
 					loadV(0, rb);
 					callHelper(H_TO_NUM);
+					checkExc();
 					a.pair(false, 0, 1, Asm.SP, -16, 1);
 					movI64(1, Val.ofInt(isInc ? 1 : -1));
 					callHelper(H_ADD);
@@ -2639,11 +2714,18 @@ class JitA64 {
 					storeV(ra, 0);
 					setKnownInt(ra, false);
 					addCold(() -> {
+						// -x is ToNumber(x) with the sign flipped (0 - x would give +0 for a zero)
 						a.bind(slow);
-						movI64(0, Val.ofDbl(0.0));
-						if (r1 != 1) a.movR(true, 1, r1);
-						callHelper(H_SUB);
+						loadV(0, rb);
+						callHelper(H_TO_NUM);
 						checkExc();
+						var sDbl = a.newLabel();
+						a.cmpR(true, 0, R_TINT);
+						a.bcond(Asm.LO, sDbl);
+						a.scvtf(false, Asm.D0, 0);
+						a.fmovToGpr(0, Asm.D0);
+						a.bind(sDbl);
+						a.logicI(2, true, 0, 0, 0, 0x80000000);
 						a.bLabel(done);
 					});
 				}
@@ -2756,7 +2838,7 @@ class JitA64 {
 				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); storeV(ra, 0);
 				setKnownInt(ra, false);
 			case IrOp.INSTANCEOF:
-				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); storeV(ra, 0);
+				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); checkExc(); storeV(ra, 0);
 				setKnownInt(ra, false);
 			case IrOp.IS_NULLISH:
 				var r1 = regOf(rb, 0);
@@ -3351,6 +3433,7 @@ class JitA64 {
 		addCold(() -> {
 			a.bind(slow);
 			callHelper(H_TO_NUM);
+			checkExc();
 			a.bLabel(done);
 		});
 	}
@@ -3599,19 +3682,19 @@ class JitA64 {
 			a.bcond(Asm.LO, slow);
 			a.scvtf(false, Asm.D0, r1);
 			a.bLabel(gotA);
+			// ToNumber(x), then negated at gotA (0 - x would give +0 for a zero)
 			a.bind(slow);
-			movI64(0, Val.ofDbl(0.0));
-			loadV(1, rb);
-			callHelper(H_SUB);
+			loadV(0, rb);
+			callHelper(H_TO_NUM);
 			checkExc();
 			var sIsInt = a.newLabel();
 			a.cmpR(true, 0, R_TINT);
 			a.bcond(Asm.HS, sIsInt);
-			a.fmovFromGpr(dDst, 0);
-			a.bLabel(done);
+			a.fmovFromGpr(Asm.D0, 0);
+			a.bLabel(gotA);
 			a.bind(sIsInt);
-			a.scvtf(false, dDst, 0);
-			a.bLabel(done);
+			a.scvtf(false, Asm.D0, 0);
+			a.bLabel(gotA);
 		});
 	}
 
@@ -4956,10 +5039,24 @@ class JitA64 {
 				if (sl < 0) continue;
 				// Inline overwrite for any slot; inline shape transition for inline slots (<4)
 				if (!dstSh.isNull() && sl >= Val.OBJ_INLINE_N) continue;
+				// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+				var ft = sid > 0 && (sid & Val.Heap.FT_WAY_BIT) != 0 ? Val.Heap.wayFieldType(sid, sl, dstSh) : Val.Heap.FT_GENERIC;
+				if (ft == Val.Heap.FT_NONE) continue;
+				if (sid > 0) sid &= ~Val.Heap.FT_WAY_BIT;
 				var nextWay = a.newLabel();
 				if (sid < 4096) a.cmpI(false, 17, sid);
 				else { a.movI(false, 2, sid, 0); a.cmpR(false, 17, 2); }
 				a.bcond(Asm.NE, nextWay);
+				if (ft == Val.Heap.FT_INT) {
+					a.cmpR(true, rVal, R_TINT); a.bcond(Asm.LO, slow);
+				} else if (ft > 0) {
+					checkTagIn(rVal, 2, 4); a.bcond(Asm.NE, slow);
+					a.logicI(0, true, 2, rVal, -1, 0xFFFF);
+					a.ldst(true, 4, false, false, 17, 2, Val.OBJ_SHAPE_ID);
+					if (ft < 4096) a.cmpI(false, 17, ft);
+					else { a.movI(false, 2, ft, 0); a.cmpR(false, 17, 2); }
+					a.bcond(Asm.NE, slow);
+				}
 				if (sl < Val.OBJ_INLINE_N) {
 					str64(rVal, 16, Val.OBJ_INLINE + sl * 8);
 				} else {
