@@ -56,13 +56,14 @@ class SsaSra {
 		// 3. Nested fixed-point escape analysis over all instructions, Phis, terminators
 		var escaped:Map<Int, Bool> = new Map();
 		var storeDeps:Array<{container:Int, val:Int}> = [];
-		function candOf(vid:Int):Int {
-			if (vid < 0) return -1;
-			if (isCand.exists(vid)) return vid;
-			if (guardToAlloc.exists(vid)) return guardToAlloc.get(vid);
-			return -1;
-		}
-		function markEsc(vid:Int) {
+		// value id -> its candidate + 1 (a candidate, or a shape guard of one), else 0
+		var nv = fn.insts.length;
+		var candPlus1:Array<Int> = [];
+		candPlus1.resize(nv);
+		for (aid in cands) candPlus1[aid] = aid + 1;
+		for (gid in guardToAlloc.keys()) candPlus1[gid] = guardToAlloc.get(gid) + 1;
+		inline function candOf(vid:Int):Int return vid >= 0 && vid < nv ? candPlus1[vid] - 1 : -1;
+		inline function markEsc(vid:Int) {
 			var c = candOf(vid);
 			if (c >= 0) escaped.set(c, true);
 		}
@@ -127,6 +128,7 @@ class SsaSra {
 		var survivors:Array<Int> = [];
 		for (aid in cands) if (!escaped.exists(aid)) survivors.push(aid);
 		var idom = SsaOpt.computeDom(fn);
+		var dt = new SsaDomTree(fn, idom);
 		var anyReplaced = false;
 		if (survivors.length > 0) {
 			if (storeDeps.length > 0 && survivors.length > 1) {
@@ -145,7 +147,7 @@ class SsaSra {
 
 			// 4. Scalar-replace each surviving candidate independently via forward RPO dataflow
 			for (aid in survivors) {
-				if (tryReplaceOne(fn, aid, idom, guardToAlloc)) {
+				if (tryReplaceOne(fn, aid, dt, guardToAlloc)) {
 					anyReplaced = true;
 					for (dep in storeDeps) if (dep.container == aid) return 2;
 				}
@@ -153,13 +155,13 @@ class SsaSra {
 		}
 
 		// 5. Homogeneous PHI-cluster SRA (e.g. loop-carried Color = Color.add(...), Complex = w.mul(wlen))
-		if (tryReplacePhiClusters(fn, idom)) {
+		if (tryReplacePhiClusters(fn, dt)) {
 			anyReplaced = true;
 		}
 		return anyReplaced ? 1 : 0;
 	}
 
-	static function tryReplacePhiClusters(fn:SsaFunc, idom:Array<Int>):Bool {
+	static function tryReplacePhiClusters(fn:SsaFunc, dt:SsaDomTree):Bool {
 		var isAlloc:Map<Int, Bool> = new Map();
 		var allocs:Array<Int> = [];
 		for (bid in fn.rpo) {
@@ -329,7 +331,7 @@ class SsaSra {
 				if (nb != null) for (nx in nb) if (!visited.exists(nx)) { visited.set(nx, true); queue.push(nx); }
 			}
 			if (clAllocs.length == 0 || clPhis.length == 0) continue;
-			if (replacePhiCluster(fn, idom, clPhis, clAllocs, guardToCand)) anyReplaced = true;
+			if (replacePhiCluster(fn, dt, clPhis, clAllocs, guardToCand)) anyReplaced = true;
 		}
 		return anyReplaced;
 	}
@@ -368,7 +370,7 @@ class SsaSra {
 		for (ins in fn.insts) if (ins.epochDeopt >= 0 && refs(ins.epochDeopt)) ins.epochDeopt = -1;
 	}
 
-	static function replacePhiCluster(fn:SsaFunc, idom:Array<Int>, clPhis:Array<SsaInst>, clAllocs:Array<Int>, guardToCand:Map<Int, Int>):Bool {
+	static function replacePhiCluster(fn:SsaFunc, dt:SsaDomTree, clPhis:Array<SsaInst>, clAllocs:Array<Int>, guardToCand:Map<Int, Int>):Bool {
 		// 1. Summarize every allocation in the cluster (must be immutable after its defBlk, identical final shape!)
 		var inCluster:Map<Int, Bool> = new Map();
 		for (p in clPhis) inCluster.set(p.id, true);
@@ -458,7 +460,7 @@ class SsaSra {
 				if (ntv < 0) continue;
 				var nblk = fn.insts[ntv].blk;
 				var domAll = true;
-				for (p in clPhis) if (!SsaOpt.dominates(idom, nblk, p.blk)) { domAll = false; break; }
+				for (p in clPhis) if (!dt.dominates(nblk, p.blk)) { domAll = false; break; }
 				if (domAll) { domNtVal = ntv; break; }
 			}
 		}
@@ -641,7 +643,7 @@ class SsaSra {
 		return true;
 	}
 
-	static function tryReplaceOne(fn:SsaFunc, aid:Int, idom:Array<Int>, guardToAlloc:Map<Int, Int>):Bool {
+	static function tryReplaceOne(fn:SsaFunc, aid:Int, dt:SsaDomTree, guardToAlloc:Map<Int, Int>):Bool {
 		var allocIns = fn.insts[aid];
 		if (allocIns.dead) return false;
 		var isCtor = allocIns.op == SsaOp.ALLOC_CTOR_OBJ;
@@ -777,10 +779,10 @@ class SsaSra {
 		var defInLoop = false;
 		for (h in fn.rpo) {
 			if (defInLoop) break;
-			if (!SsaOpt.dominates(idom, h, defBlk)) continue;
+			if (!dt.dominates(h, defBlk)) continue;
 			var body = new Map<Int, Bool>();
 			var work:Array<Int> = [];
-			for (p in fn.blocks[h].preds) if (fn.blocks[p].rpoIdx >= 0 && SsaOpt.dominates(idom, h, p)) { body.set(p, true); work.push(p); }
+			for (p in fn.blocks[h].preds) if (fn.blocks[p].rpoIdx >= 0 && dt.dominates(h, p)) { body.set(p, true); work.push(p); }
 			if (work.length == 0) continue;
 			body.set(h, true);
 			while (work.length > 0) {
@@ -794,7 +796,7 @@ class SsaSra {
 		var seenDef = false;
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
-			if (!SsaOpt.dominates(idom, defBlk, bid)) continue;
+			if (!dt.dominates(defBlk, bid)) continue;
 
 			var curSid = -2;
 			var curSh:I64 = (0 : I64);

@@ -1822,14 +1822,24 @@ class SsaX64 {
 				putGpr(ins.id, d);
 
 			case SsaOp.LOAD_ARR_HOLEY_DBL:
+				// Load as a double; only a NaN bit pattern can be the hole (or any tag): check those in cold code
 				var dp = getGpr(ins.a, Asm.RAX);
 				var ri = idxGpr(ins.b, Asm.RCX);
-				a.load(8, Asm.RAX, new M(dp, 0, ri, 8));
-				cmpTmin(Asm.RAX);
-				a.jcc(CC.AE, deoptLabels[ins.deoptId]);
 				var xd = xdst(ins.id);
-				a.movqXR(xd, Asm.RAX);
+				a.movsdRM(xd, new M(dp, 0, ri, 8));
+				a.ucomisdRR(xd, xd);
+				var isNan = a.newLabel(), got = a.newLabel();
+				a.jcc(CC.P, isNan);
+				a.bind(got);
 				putFpr(ins.id, xd);
+				var deopt = deoptLabels[ins.deoptId];
+				cold.push(() -> {
+					a.bind(isNan);
+					a.movqRX(Asm.RAX, xd);
+					cmpTmin(Asm.RAX);
+					a.jcc(CC.AE, deopt);
+					a.jmp(got);
+				});
 
 			case SsaOp.STORE_ARR_I32:
 				var dp = getGpr(ins.a, Asm.RAX);

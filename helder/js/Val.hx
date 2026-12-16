@@ -325,6 +325,7 @@ class Val {
 	public static inline var EIC_KINDS    = 0;
 	public static inline var EIC_OCOUNT   = 4;
 	public static inline var EIC_FLAGS    = 8;
+	public static inline var EIC_F_APPEND = 1; // flags: a store to an array at its length (an append) seen
 	public static inline var EIC_OWNER    = 12;
 	public static inline var EIC_WAYS     = 16;
 	public static inline var EIC_WAY_SIZE = 24;

@@ -641,11 +641,79 @@ class SsaBuilder {
 	// `!`, typeof); +, -, *, negation and moves pass it on to their result, which observes it if read so
 	// later. Deopt snapshots use this: a register no later code can tell -0 in may hold +0 instead.
 	// Null when it cannot tell (an `arguments` object may read any register).
-	public static function zeroSignObs(p:Proto):Array<Array<Bool>> {
+	public static inline function regWords(p:Proto):Int return (p.numRegs + 31) >> 5;
+
+	// Bit v of the w-word register set of `pc` in a per-pc bitset table (liveIn, zeroSignObs)
+	public static inline function bitAt(bits:Array<Int>, w:Int, pc:Int, v:Int):Bool
+		return ((bits[pc * w + (v >> 5)] >>> (v & 31)) & 1) != 0;
+
+	// Per-pc register sets read (rm) and written (wm) by p's bytecode, w words per pc
+	static function pcRegMasks(p:Proto, w:Int, rm:Array<Int>, wm:Array<Int>) {
 		var n = p.insLen, nreg = p.numRegs, ins = p.ins;
-		for (pc in 0...n) if (Mem.getI32(ins, pc * 8) & 0xFF == IrOp.GET_ARGUMENTS) return null;
-		var obs:Array<Array<Bool>> = [for (_ in 0...(n + 1)) [for (_ in 0...nreg) false]];
 		var rBuf:Array<Int> = [], wBuf:Array<Int> = [];
+		for (pc in 0...n) {
+			var w0 = Mem.getI32(ins, pc * 8);
+			opRW(w0 & 0xFF, (w0 >>> 8) & 0xFFF, (w0 >>> 20) & 0xFFF, Mem.getI32(ins, pc * 8 + 4), p.thisReg, p.argCount, rBuf, wBuf);
+			for (r in rBuf) if (r < nreg) rm[pc * w + (r >> 5)] |= 1 << (r & 31);
+			for (x in wBuf) if (x < nreg) wm[pc * w + (x >> 5)] |= 1 << (x & 31);
+		}
+	}
+
+	// Registers live on entry to each pc (and pc == insLen): a bitset of regWords(p) words per pc.
+	// The bytecode does not change once made, so this is computed once per function.
+	public static function liveIn(p:Proto):Array<Int> {
+		if (p.ssaLiveIn != null) return p.ssaLiveIn;
+		var n = p.insLen, ins = p.ins, w = regWords(p);
+		var live = [for (_ in 0...((n + 1) * w)) 0];
+		var rm = [for (_ in 0...(n * w)) 0];
+		var wm = [for (_ in 0...(n * w)) 0];
+		pcRegMasks(p, w, rm, wm);
+		var changed = true, iter = 0;
+		while (changed && iter < 40) {
+			changed = false;
+			iter++;
+			var pc = n - 1;
+			while (pc >= 0) {
+				var op = Mem.getI32(ins, pc * 8) & 0xFF;
+				var c = Mem.getI32(ins, pc * 8 + 4);
+				var succ1 = -1, succ2 = -1;
+				if (op == IrOp.RET || op == IrOp.RET_UNDEF) {
+				} else if (op == IrOp.JMP) succ1 = c
+				else if (IrOp.isJumpOp(op)) { succ1 = pc + 1; succ2 = c; }
+				else succ1 = pc + 1;
+				if (succ1 > n) succ1 = -1;
+				if (succ2 > n) succ2 = -1;
+				for (k in 0...w) {
+					var o = succ1 >= 0 ? live[succ1 * w + k] : 0;
+					if (succ2 >= 0) o |= live[succ2 * w + k];
+					var i = pc * w + k;
+					var old = live[i];
+					var nv = old | (o & ~wm[i]) | rm[i];
+					if (nv != old) { live[i] = nv; changed = true; }
+				}
+				pc--;
+			}
+		}
+		p.ssaLiveIn = live;
+		return live;
+	}
+
+	// Whether the sign of a zero in each register can still be observed from each pc on: bitAt(zeroObs, w, pc, v).
+	// A read observes it unless the op converts to int32 or compares (bitwise ops, comparisons, branches,
+	// `!`, typeof); +, -, *, negation and moves pass it on to their result, which observes it if read so
+	// later. Deopt snapshots use this: a register no later code can tell -0 in may hold +0 instead.
+	// Null when it cannot tell (an `arguments` object may read any register). Computed once per function.
+	public static function zeroSignObs(p:Proto):Array<Int> {
+		if (p.ssaZeroObs != null) return p.ssaZeroObs.length == 0 ? null : p.ssaZeroObs;
+		var n = p.insLen, nreg = p.numRegs, ins = p.ins, w = regWords(p);
+		for (pc in 0...n) if (Mem.getI32(ins, pc * 8) & 0xFF == IrOp.GET_ARGUMENTS) {
+			p.ssaZeroObs = [];
+			return null;
+		}
+		var obs = [for (_ in 0...((n + 1) * w)) 0];
+		var rm = [for (_ in 0...(n * w)) 0];
+		var wm = [for (_ in 0...(n * w)) 0];
+		pcRegMasks(p, w, rm, wm);
 		var changed = true, iter = 0;
 		while (changed && iter < 40) {
 			changed = false;
@@ -655,14 +723,14 @@ class SsaBuilder {
 				var w0 = Mem.getI32(ins, pc * 8);
 				var op = w0 & 0xFF;
 				var ra = (w0 >>> 8) & 0xFFF;
-				var rb = (w0 >>> 20) & 0xFFF;
 				var c = Mem.getI32(ins, pc * 8 + 4);
-				opRW(op, ra, rb, c, p.thisReg, p.argCount, rBuf, wBuf);
 				var succ1 = -1, succ2 = -1;
 				if (op == IrOp.RET || op == IrOp.RET_UNDEF || op == IrOp.THROW) {
 				} else if (op == IrOp.JMP) succ1 = c
 				else if (IrOp.isJumpOp(op)) { succ1 = pc + 1; succ2 = c; }
 				else succ1 = pc + 1;
+				if (succ1 < 0 || succ1 > n) succ1 = -1;
+				if (succ2 < 0 || succ2 > n) succ2 = -1;
 				var kind = switch op {
 					case IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR | IrOp.BNOT
 						| IrOp.LT | IrOp.LTE | IrOp.GT | IrOp.GTE | IrOp.EQ | IrOp.NEQ | IrOp.SEQ | IrOp.SNEQ
@@ -675,20 +743,22 @@ class SsaBuilder {
 						| IrOp.ADD_INT | IrOp.MOV | IrOp.POS | IrOp.TO_NUM | IrOp.NEG | IrOp.INC | IrOp.DEC: 1;
 					case _: 2;
 				};
-				var li = obs[pc];
-				for (v in 0...nreg) {
-					var o = (succ1 >= 0 && succ1 <= n && obs[succ1][v]) || (succ2 >= 0 && succ2 <= n && obs[succ2][v]);
-					if (o) for (w in wBuf) if (w == v) { o = false; break; }
-					if (!o) for (r in rBuf) if (r == v) {
-						if (kind == 2) o = true
-						else if (kind == 1) o = (succ1 >= 0 && succ1 <= n && obs[succ1][ra]) || (succ2 >= 0 && succ2 <= n && obs[succ2][ra]);
-						if (o) break;
-					}
-					if (o && !li[v]) { li[v] = true; changed = true; }
+				// a read observes the sign (kind 2), or passes it on to ra, which observes it after (kind 1)
+				var readsObs = kind == 2;
+				if (kind == 1 && ra < nreg)
+					readsObs = (succ1 >= 0 && bitAt(obs, w, succ1, ra)) || (succ2 >= 0 && bitAt(obs, w, succ2, ra));
+				for (k in 0...w) {
+					var o = succ1 >= 0 ? obs[succ1 * w + k] : 0;
+					if (succ2 >= 0) o |= obs[succ2 * w + k];
+					var i = pc * w + k;
+					var old = obs[i];
+					var nv = old | (o & ~wm[i]) | (readsObs ? rm[i] : 0);
+					if (nv != old) { obs[i] = nv; changed = true; }
 				}
 				pc--;
 			}
 		}
+		p.ssaZeroObs = obs;
 		return obs;
 	}
 
@@ -888,52 +958,16 @@ class SsaBuilder {
 		if (fn.blocks[0].preds.length > 0) return null; // avoid entry-pc loop header edge case
 
 		// 4. Exact backward liveness per bytecode PC (for pruned Phis AND minimal deopt states!)
-		var liveInPc:Array<Array<Bool>> = [for (_ in 0...(n + 1)) [for (_ in 0...nreg) false]];
-		var rBuf:Array<Int> = [];
-		var wBuf:Array<Int> = [];
-		var changed = true;
-		var iter = 0;
-		while (changed && iter < 40) {
-			changed = false;
-			iter++;
-			var pc = n - 1;
-			while (pc >= 0) {
-				var w0 = Mem.getI32(ins, pc * 8);
-				var op = w0 & 0xFF;
-				var ra = (w0 >>> 8) & 0xFFF;
-				var rb = (w0 >>> 20) & 0xFFF;
-				var c = Mem.getI32(ins, pc * 8 + 4);
-				opRW(op, ra, rb, c, p.thisReg, p.argCount, rBuf, wBuf);
-				var li = liveInPc[pc];
-				// Merge successors into temporary liveAfter
-				var succ1 = -1, succ2 = -1;
-				if (op == IrOp.RET || op == IrOp.RET_UNDEF) {
-				} else if (op == IrOp.JMP) {
-					succ1 = c;
-				} else if (IrOp.isJumpOp(op)) {
-					succ1 = pc + 1;
-					succ2 = c;
-				} else {
-					succ1 = pc + 1;
-				}
-				for (v in 0...nreg) {
-					var la = (succ1 >= 0 && succ1 <= n && liveInPc[succ1][v])
-						|| (succ2 >= 0 && succ2 <= n && liveInPc[succ2][v]);
-					if (la) {
-						for (w in wBuf) if (w == v) { la = false; break; }
-					}
-					if (!la) {
-						for (r in rBuf) if (r == v) { la = true; break; }
-					}
-					if (la && !li[v]) { li[v] = true; changed = true; }
-				}
-				pc--;
-			}
-		}
+		var liveBits = liveIn(p);
+		var lw = regWords(p);
 
 		// 5. Pre-allocate pruned Phis for merge/loop-header blocks, and initial PARAMs in block 0
-		var entryDefs:Array<Array<Int>> = [for (_ in 0...nb) [for (_ in 0...nreg) -1]];
-		var exitDefs:Array<Array<Int>> = [for (_ in 0...nb) [for (_ in 0...nreg) -1]];
+		// (a row of -1s shared by every block not given its own: read only)
+		var noDefs = [for (_ in 0...nreg) -1];
+		var entryDefs:Array<Array<Int>> = [for (_ in 0...nb) noDefs];
+		var exitDefs:Array<Array<Int>> = [for (_ in 0...nb) noDefs];
+		entryDefs[0] = noDefs.copy();
+		for (bid in fn.rpo) if (bid != 0 && fn.blocks[bid].preds.length > 1) entryDefs[bid] = noDefs.copy();
 		var anyEarlyDeopt = false;
 		var phiVreg:Map<Int, Int> = new Map(); // phi inst.id -> bytecode vreg
 
@@ -941,7 +975,7 @@ class SsaBuilder {
 		var initDef0 = [for (_ in 0...nreg) -1];
 		var hasEntryBackEdge = b0.preds.length > 0;
 		for (v in 0...nreg) {
-			if (!liveInPc[0][v]) continue;
+			if (!bitAt(liveBits, lw, 0, v)) continue;
 			var initVal:SsaInst;
 			if (v < p.argCount || v == p.thisReg) {
 				initVal = fn.addInst(b0, SsaOp.PARAM, SsaRep.VAL);
@@ -966,9 +1000,9 @@ class SsaBuilder {
 			if (bid == 0) continue;
 			var b = fn.blocks[bid];
 			if (b.preds.length > 1) {
-				var lpc = b.startPc < n ? liveInPc[b.startPc] : liveInPc[n];
+				var lpc = b.startPc < n ? b.startPc : n;
 				for (v in 0...nreg) {
-					if (!lpc[v]) continue;
+					if (!bitAt(liveBits, lw, lpc, v)) continue;
 					var phi = fn.addInst(b, SsaOp.PHI, SsaRep.VAL);
 					phi.args = [for (_ in 0...b.preds.length) -1];
 					phiVreg.set(phi.id, v);
@@ -996,13 +1030,9 @@ class SsaBuilder {
 		// 6. Emit typed SSA instructions per RPO block
 		for (bid in fn.rpo) {
 			var b = fn.blocks[bid];
-			var cur = [for (v in 0...nreg) -1];
-			if (bid == 0 || b.preds.length > 1) {
-				for (v in 0...nreg) cur[v] = entryDefs[bid][v];
-			} else if (b.preds.length == 1) {
-				var pd = exitDefs[b.preds[0]];
-				for (v in 0...nreg) cur[v] = pd[v];
-			}
+			// (a block's entryDefs row is not read again: it becomes its cur)
+			var cur = (bid == 0 || b.preds.length > 1) ? entryDefs[bid]
+				: (b.preds.length == 1 ? exitDefs[b.preds[0]].copy() : noDefs.copy());
 
 			if (b.startPc == b.endPc && !(entryPad && bid == 0)) {
 				var u = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
@@ -1018,11 +1048,10 @@ class SsaBuilder {
 			var cachedDeoptId = -1;
 			function deoptAt(pc:Int):Int {
 				if (pc == cachedDeoptPc && cachedDeoptId >= 0) return cachedDeoptId;
-				var lpc = liveInPc[pc];
 				var vr:Array<Int> = [];
 				var vl:Array<Int> = [];
 				for (v in 0...nreg) {
-					if (lpc[v] && cur[v] >= 0) {
+					if (cur[v] >= 0 && bitAt(liveBits, lw, pc, v)) {
 						vr.push(v);
 						vl.push(cur[v]);
 					}
@@ -1033,11 +1062,11 @@ class SsaBuilder {
 			}
 
 			function deoptAfterCall(resumePc:Int, dstVreg:Int):Int {
-				var lpc = resumePc <= n ? liveInPc[resumePc] : liveInPc[n];
+				var lpc = resumePc <= n ? resumePc : n;
 				var vr:Array<Int> = [];
 				var vl:Array<Int> = [];
 				for (v in 0...nreg) {
-					if (v != dstVreg && lpc[v] && cur[v] >= 0) {
+					if (v != dstVreg && cur[v] >= 0 && bitAt(liveBits, lw, lpc, v)) {
 						vr.push(v);
 						vl.push(cur[v]);
 					}
@@ -1158,9 +1187,8 @@ class SsaBuilder {
 					var last = fn.insts[fn.insts.length - 1];
 					if (mayRunJs && last.blk == b.id) {
 						// a fresh snapshot (not deoptAt's cached one, which a guard of this op may use)
-						var lpc = liveInPc[pc];
 						var vr:Array<Int> = [], vl:Array<Int> = [];
-						for (v in 0...nreg) if (lpc[v] && cur[v] >= 0) { vr.push(v); vl.push(cur[v]); }
+						for (v in 0...nreg) if (cur[v] >= 0 && bitAt(liveBits, lw, pc, v)) { vr.push(v); vl.push(cur[v]); }
 						last.epochDeopt = fn.addDeopt(pc, vr, vl);
 						fn.deopts[last.epochDeopt].weak = true;
 					}
@@ -1965,7 +1993,9 @@ class SsaBuilder {
 						var dblMask = (1 << Val.ELEM_DBL) | (1 << Val.ELEM_HOLEY_DBL);
 						var intHoleyMask = (1 << Val.ELEM_INT) | (1 << Val.ELEM_VAL) | (1 << Val.ELEM_HOLEY);
 						var multiMask = (mono < 0 && kinds != 0) ? ((kinds & ~dblMask) == 0 ? dblMask : ((kinds & ~intHoleyMask) == 0 ? intHoleyMask : 0)) : 0;
-						var appendOk = (mono == Val.ELEM_INT || mono == Val.ELEM_VAL) && p.hasDeoptedPc1(pc) && !p.hasDeoptedPc(pc);
+						// appending (a store at the length): seen before this compile, or a deopt here once
+						var sawAppend = (Mem.getI32(eic, Val.EIC_FLAGS) & Val.EIC_F_APPEND) != 0;
+						var appendOk = (mono == Val.ELEM_INT || mono == Val.ELEM_VAL) && (sawAppend || p.hasDeoptedPc1(pc)) && !p.hasDeoptedPc(pc);
 						if ((mono >= 0 && (!p.hasDeoptedPc1(pc) || appendOk)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
@@ -2588,6 +2618,35 @@ class SsaBuilder {
 	}
 
 	// Substitute value id `oldId -> newId` across all instructions, terminators, and deopt states
+	// Every use of value `from` becomes `to` (replaceAll with that one substitution, `to` not itself replaced)
+	public static function replaceOne(fn:SsaFunc, from:Int, to:Int) {
+		for (ins in fn.insts) {
+			if (ins.dead) continue;
+			if (ins.a == from) ins.a = to;
+			if (ins.b == from) ins.b = to;
+			if (ins.c == from) ins.c = to;
+			var args = ins.args;
+			if (args != null) for (i in 0...args.length) if (args[i] == from) args[i] = to;
+		}
+		for (b in fn.blocks) {
+			if (b.termA == from) b.termA = to;
+			if (b.termB == from) b.termB = to;
+		}
+		for (d in fn.deopts) {
+			var vals = d.vals;
+			for (i in 0...vals.length) if (vals[i] == from) vals[i] = to;
+			if (d.fnValId == from) d.fnValId = to;
+			if (d.ctorThisValId == from) d.ctorThisValId = to;
+			if (d.virtObjs != null) {
+				for (vo in d.virtObjs) {
+					if (vo.ntValId == from) vo.ntValId = to;
+					var fv = vo.fieldVals;
+					for (k in 0...fv.length) if (fv[k] == from) fv[k] = to;
+				}
+			}
+		}
+	}
+
 	public static function replaceAll(fn:SsaFunc, subst:Array<Int>) {
 		inline function r(id:Int):Int {
 			if (id < 0) return -1;
@@ -2632,8 +2691,12 @@ class SsaBuilder {
 			changed = false;
 			iter++;
 			var n = fn.insts.length;
-			var subst = [for (_ in 0...n) -1];
+			var subst:Array<Int> = null; // made at the first substitution
 			var anySubst = false;
+			inline function substitute(from:Int, to:Int) {
+				if (subst == null) subst = [for (_ in 0...n) -1];
+				subst[from] = to;
+			}
 
 			// 1) Local peepholes: UNBOX(BOX(x)) -> x, TRUTHY(BOX_BOOL(x)) -> x, trivial PHI(x, x) -> x
 			var pendBefore:Array<{blk:Int, ins:SsaInst, add:Array<SsaInst>}> = [];
@@ -2648,7 +2711,7 @@ class SsaBuilder {
 						if (uniq < 0) uniq = a else if (uniq != a) { trivial = false; break; }
 					}
 					if (trivial && uniq >= 0) {
-						subst[phi.id] = uniq;
+						substitute(phi.id, uniq);
 						phi.dead = true;
 						anySubst = true;
 						changed = true;
@@ -2659,7 +2722,7 @@ class SsaBuilder {
 					if (ins.op == SsaOp.UNBOX_I32 || ins.op == SsaOp.TO_I32_TRUNC) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_I32) {
-							subst[ins.id] = src.a;
+							substitute(ins.id, src.a);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.BOX_F64) {
 							ins.op = ins.op == SsaOp.TO_I32_TRUNC ? SsaOp.F64_TO_I32_TRUNC : SsaOp.F64_TO_I32_EXACT;
@@ -2669,7 +2732,7 @@ class SsaBuilder {
 					} else if (ins.op == SsaOp.UNBOX_F64) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_F64) {
-							subst[ins.id] = src.a;
+							substitute(ins.id, src.a);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.BOX_I32) {
 							ins.op = SsaOp.I32_TO_F64;
@@ -2680,10 +2743,10 @@ class SsaBuilder {
 					} else if (ins.op == SsaOp.TRUTHY) {
 						var src = fn.insts[ins.a];
 						if (src.op == SsaOp.BOX_BOOL) {
-							subst[ins.id] = src.a;
+							substitute(ins.id, src.a);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.rep == SsaRep.BOOL) {
-							subst[ins.id] = src.id;
+							substitute(ins.id, src.id);
 							ins.dead = true; anySubst = true; changed = true;
 						} else if (src.op == SsaOp.CONST_VAL && constTruthy(src.imm64) >= 0) {
 							ins.op = SsaOp.CONST_I32;
@@ -2702,7 +2765,7 @@ class SsaBuilder {
 						} else if (src.op == SsaOp.BOX_I32) {
 							// x != 0
 							var z = new SsaInst(fn.insts.length, SsaOp.CONST_I32, SsaRep.I32, bid);
-							fn.insts.push(z); subst.push(-1);
+							fn.insts.push(z);
 							z.imm = 0;
 							pendBefore.push({blk: bid, ins: ins, add: [z]});
 							ins.op = SsaOp.CMP_I32;
@@ -2714,10 +2777,10 @@ class SsaBuilder {
 						} else if (src.op == SsaOp.BOX_F64) {
 							// |x| > 0: false for +-0 and NaN
 							var z = new SsaInst(fn.insts.length, SsaOp.CONST_F64, SsaRep.F64, bid);
-							fn.insts.push(z); subst.push(-1);
+							fn.insts.push(z);
 							z.imm64 = (0 : I64);
 							var ab = new SsaInst(fn.insts.length, SsaOp.ABS_F64, SsaRep.F64, bid);
-							fn.insts.push(ab); subst.push(-1);
+							fn.insts.push(ab);
 							ab.a = src.a;
 							pendBefore.push({blk: bid, ins: ins, add: [z, ab]});
 							ins.op = SsaOp.CMP_F64;
@@ -2728,7 +2791,7 @@ class SsaBuilder {
 							changed = true;
 						}
 					} else if (ins.op == SsaOp.MOV) {
-						subst[ins.id] = ins.a;
+						substitute(ins.id, ins.a);
 						ins.dead = true; anySubst = true; changed = true;
 					}
 				}
