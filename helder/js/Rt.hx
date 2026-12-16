@@ -57,7 +57,18 @@ class Rt {
 	public static var rangeErrProto:I64 = (0 : I64);
 	public static var refErrProto:I64 = (0 : I64);
 	public static var syntaxErrProto:I64 = (0 : I64);
-	public static var typedProto:I64 = (0 : I64);
+	public static var evalErrProto:I64 = (0 : I64);
+	public static var uriErrProto:I64 = (0 : I64);
+	public static var aggErrProto:I64 = (0 : I64);
+	public static var typedProto:I64 = (0 : I64); // %TypedArray%.prototype
+	public static var typedCtor:I64 = (0 : I64); // %TypedArray%
+	// each kind's prototype (Uint8Array.prototype, ...), by element kind; and its constructor's name
+	public static var typedKindProtos:Array<I64> = [];
+	static final typedKindNames = ["", "", "", "", "", "", "Uint8Array", "Int32Array", "Float64Array", "Uint32Array", "Int8Array",
+		"Int16Array", "Uint16Array", "Float32Array", "Uint8ClampedArray"];
+
+	// the prototype a typed array of this element kind is made with
+	public static inline function typedProtoFor(kind:Int):I64 return kind < typedKindProtos.length ? typedKindProtos[kind] : typedProto;
 	public static var mapProto:I64 = (0 : I64);
 	public static var setProto:I64 = (0 : I64);
 	public static var dateProto:I64 = (0 : I64);
@@ -363,6 +374,17 @@ class Rt {
 	public static inline var B_MATH_HYPOT     = 276;
 	public static inline var B_MATH_UNARY     = 277;
 	public static inline var B_DATE_SET       = 278;
+	// %TypedArray% (ECMA-262 23.2): the abstract constructor, and its prototype's accessors
+	public static inline var B_TA_ABSTRACT    = 279;
+	public static inline var B_TA_GET_BUFFER  = 280;
+	public static inline var B_TA_GET_BYTELEN = 281;
+	public static inline var B_TA_GET_BYTEOFF = 282;
+	public static inline var B_TA_GET_LENGTH  = 283;
+	public static inline var B_TA_GET_TAG     = 284;
+	public static inline var B_EVALERR_CTOR   = 285;
+	public static inline var B_URIERR_CTOR    = 286;
+	public static inline var B_AGGERR_CTOR    = 287;
+	public static inline var B_ERR_TOSTR      = 288;
 
 	static inline function errProtoFor(name:String):I64 {
 		return switch name {
@@ -370,6 +392,9 @@ class Rt {
 			case "RangeError": rangeErrProto;
 			case "ReferenceError": refErrProto;
 			case "SyntaxError": syntaxErrProto;
+			case "EvalError": evalErrProto;
+			case "URIError": uriErrProto;
+			case "AggregateError": aggErrProto;
 			case _: errProto;
 		};
 	}
@@ -1038,7 +1063,12 @@ class Rt {
 		markVal(rangeErrProto);
 		markVal(refErrProto);
 		markVal(syntaxErrProto);
+		markVal(evalErrProto);
+		markVal(uriErrProto);
+		markVal(aggErrProto);
 		markVal(typedProto);
+		markVal(typedCtor);
+		for (p in typedKindProtos) markVal(p);
 		markVal(mapProto);
 		markVal(setProto);
 		markVal(dateProto);
@@ -1086,7 +1116,8 @@ class Rt {
 
 	public static function throwError(name:String, msg:String):I64 {
 		var o = Heap.newObj(errProtoFor(name));
-		defineOwnRaw(o, sName, Val.ofStr(Heap.internHx(name)), Val.A_HIDDEN);
+		// (its name its prototype's, as the error's constructor would make it; an error type without one: own)
+		if (errProtoFor(name) == errProto && name != "Error") defineOwnRaw(o, sName, Val.ofStr(Heap.internHx(name)), Val.A_HIDDEN);
 		defineOwnRaw(o, sMessage, Val.ofStr(Heap.fromHx(msg)), Val.A_HIDDEN);
 		return throwExc(Val.ofObj(o));
 	}
@@ -1181,6 +1212,9 @@ class Rt {
 		rangeErrProto  = Val.ofObj(Heap.newObj(errProto));
 		refErrProto    = Val.ofObj(Heap.newObj(errProto));
 		syntaxErrProto = Val.ofObj(Heap.newObj(errProto));
+		evalErrProto   = Val.ofObj(Heap.newObj(errProto));
+		uriErrProto    = Val.ofObj(Heap.newObj(errProto));
+		aggErrProto    = Val.ofObj(Heap.newObj(errProto));
 		typedProto     = Val.ofObj(Heap.newObj(objProto));
 		mapProto   = Val.ofObj(Heap.newObj(objProto));
 		setProto   = Val.ofObj(Heap.newObj(objProto));
@@ -1191,7 +1225,7 @@ class Rt {
 		dvProto    = Val.ofObj(Heap.newObj(objProto));
 		// Prototypes from the start, so that writes to them (Array.prototype.pop = f) bump the prototype epoch
 		// that inline caches and compiled code check (no instance is made with newObj from most of them)
-		for (pv in [arrProto, fnProto, strProto, numProto, errProto, typeErrProto, rangeErrProto, refErrProto, syntaxErrProto,
+		for (pv in [arrProto, fnProto, strProto, numProto, errProto, typeErrProto, rangeErrProto, refErrProto, syntaxErrProto, evalErrProto, uriErrProto, aggErrProto,
 			typedProto, mapProto, setProto, dateProto]) Heap.markProto(pv);
 		symReg     = new Map();
 		dateSlots  = [];
@@ -1518,22 +1552,30 @@ class Rt {
 		objSetOwn(jsonObj, Heap.internHx("parse"), makeNativeFn(B_JSON_PARSE, 1));
 		Ir.setGlobal("JSON", Val.ofObj(jsonObj));
 
-		// Errors
-		var errCtor = makeNativeFn(B_ERR_CTOR, 1);
-		fnSetProp(Val.asPtr(errCtor), sPrototype, errProto);
-		Ir.setGlobal("Error", errCtor);
-		var teCtor = makeNativeFn(B_TYPEERR_CTOR, 1);
-		fnSetProp(Val.asPtr(teCtor), sPrototype, typeErrProto);
-		Ir.setGlobal("TypeError", teCtor);
-		var reCtor = makeNativeFn(B_RANGEERR_CTOR, 1);
-		fnSetProp(Val.asPtr(reCtor), sPrototype, rangeErrProto);
-		Ir.setGlobal("RangeError", reCtor);
-		var rfCtor = makeNativeFn(B_REFERR_CTOR, 1);
-		fnSetProp(Val.asPtr(rfCtor), sPrototype, refErrProto);
-		Ir.setGlobal("ReferenceError", rfCtor);
-		var seCtor = makeNativeFn(B_SYNERR_CTOR, 1);
-		fnSetProp(Val.asPtr(seCtor), sPrototype, syntaxErrProto);
-		Ir.setGlobal("SyntaxError", seCtor);
+		// Errors (ECMA-262 20.5): Error and the native errors, each prototype with its name, an empty message and
+		// its constructor; Error.prototype.toString; the native errors' constructors inherit Error
+		var errCtor:I64 = (0 : I64);
+		inline function regErr(name:String, bid:Int, arity:Int, proto:I64) {
+			var c = makeNativeFn(bid, arity);
+			fnSetProp(Val.asPtr(c), sPrototype, proto);
+			fnSetProp(Val.asPtr(c), sName, Val.ofStr(Heap.internHx(name)));
+			markNonEnum(c, sName);
+			var pp = Val.asPtr(proto);
+			defineOwnRaw(pp, sConstructor, c, Val.A_HIDDEN);
+			defineOwnRaw(pp, sName, Val.ofStr(Heap.internHx(name)), Val.A_HIDDEN);
+			defineOwnRaw(pp, sMessage, Val.ofStr(Heap.emptyStr), Val.A_HIDDEN);
+			if (errCtor == (0 : I64)) errCtor = c else Mem.setI64(Val.asPtr(c), Val.FN_PROTO, errCtor);
+			Ir.setGlobal(name, c);
+		}
+		regErr("Error", B_ERR_CTOR, 1, errProto);
+		regErr("TypeError", B_TYPEERR_CTOR, 1, typeErrProto);
+		regErr("RangeError", B_RANGEERR_CTOR, 1, rangeErrProto);
+		regErr("ReferenceError", B_REFERR_CTOR, 1, refErrProto);
+		regErr("SyntaxError", B_SYNERR_CTOR, 1, syntaxErrProto);
+		regErr("EvalError", B_EVALERR_CTOR, 1, evalErrProto);
+		regErr("URIError", B_URIERR_CTOR, 1, uriErrProto);
+		regErr("AggregateError", B_AGGERR_CTOR, 2, aggErrProto);
+		defM(errProto, "toString", B_ERR_TOSTR, 0);
 
 		// TypedArrays
 		// Global ArrayBuffer & DataView & TypedArrays
@@ -1549,21 +1591,49 @@ class Rt {
 		fnSetProp(Val.asPtr(dvCtor), sPrototype, dvProto);
 		Ir.setGlobal("DataView", dvCtor);
 
-		inline function regTa(name:String, bid:Int, bpe:Int) {
+		// %TypedArray%: not constructible itself; its prototype has the kinds' shared methods and the accessors
+		typedCtor = makeNativeFn(B_TA_ABSTRACT, 0);
+		fnSetProp(Val.asPtr(typedCtor), sName, Val.ofStr(Heap.internHx("TypedArray")));
+		fnSetProp(Val.asPtr(typedCtor), sPrototype, typedProto);
+		objSetOwn(Val.asPtr(typedProto), sConstructor, typedCtor);
+		markNonEnum(typedProto, sConstructor);
+		inline function taGetter(name:String, bid:Int, key:Ptr) {
+			var g = makeNativeFn(bid, 0);
+			fnSetProp(Val.asPtr(g), sName, Val.ofStr(Heap.internHx("get " + name)));
+			defineAccessorFast(typedProto, key, g, Val.UNDEF(), false, true);
+		}
+		taGetter("buffer", B_TA_GET_BUFFER, sBuffer);
+		taGetter("byteLength", B_TA_GET_BYTELEN, sByteLength);
+		taGetter("byteOffset", B_TA_GET_BYTEOFF, sByteOffset);
+		taGetter("length", B_TA_GET_LENGTH, sLength);
+		taGetter("[Symbol.toStringTag]", B_TA_GET_TAG, symToStringTag);
+		typedKindProtos = [for (_ in 0...Val.ELEM_U8C + 1) typedProto];
+		// each kind: its constructor (whose [[Prototype]] is %TypedArray%) and its prototype (whose is
+		// %TypedArray%.prototype), BYTES_PER_ELEMENT on both
+		inline function regTa(name:String, bid:Int, bpe:Int, kind:Int) {
 			var c = makeNativeFn(bid, 3);
-			fnSetProp(Val.asPtr(c), sPrototype, typedProto);
-			fnSetProp(Val.asPtr(c), sBpe, Val.ofInt(bpe));
+			var pr = Heap.newObj(typedProto);
+			var prv = Val.ofObj(pr);
+			objSetOwn(pr, sConstructor, c);
+			markNonEnum(prv, sConstructor);
+			defineOwnRaw(pr, sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
+			Heap.markProto(prv);
+			fnSetProp(Val.asPtr(c), sPrototype, prv);
+			fnSetProp(Val.asPtr(c), sName, Val.ofStr(Heap.internHx(name)));
+			defineOwnRaw(fnEnsureProps(Val.asPtr(c)), sBpe, Val.ofInt(bpe), Val.A_HIDDEN | Val.A_PERMANENT | Val.A_READONLY);
+			Mem.setI64(Val.asPtr(c), Val.FN_PROTO, typedCtor);
+			typedKindProtos[kind] = prv;
 			Ir.setGlobal(name, c);
 		}
-		regTa("Int32Array", B_TA_I32, 4);
-		regTa("Float64Array", B_TA_F64, 8);
-		regTa("Uint8Array", B_TA_U8, 1);
-		regTa("Uint8ClampedArray", B_TA_U8C, 1);
-		regTa("Uint32Array", B_TA_U32, 4);
-		regTa("Int8Array", B_TA_I8, 1);
-		regTa("Int16Array", B_TA_I16, 2);
-		regTa("Uint16Array", B_TA_U16, 2);
-		regTa("Float32Array", B_TA_F32, 4);
+		regTa("Int32Array", B_TA_I32, 4, Val.ELEM_I32);
+		regTa("Float64Array", B_TA_F64, 8, Val.ELEM_F64);
+		regTa("Uint8Array", B_TA_U8, 1, Val.ELEM_U8);
+		regTa("Uint8ClampedArray", B_TA_U8C, 1, Val.ELEM_U8C);
+		regTa("Uint32Array", B_TA_U32, 4, Val.ELEM_U32);
+		regTa("Int8Array", B_TA_I8, 1, Val.ELEM_I8);
+		regTa("Int16Array", B_TA_I16, 2, Val.ELEM_I16);
+		regTa("Uint16Array", B_TA_U16, 2, Val.ELEM_U16);
+		regTa("Float32Array", B_TA_F32, 4, Val.ELEM_F32);
 
 		// Map / Set / Date / performance
 		var mapCtor = makeNativeFn(B_MAP_CTOR, 0);
@@ -6239,19 +6309,62 @@ class Rt {
 				return res;
 
 			// ---- Errors ----
-			case B_ERR_CTOR | B_TYPEERR_CTOR | B_RANGEERR_CTOR | B_REFERR_CTOR | B_SYNERR_CTOR:
-				var ename = switch bid {
-					case B_TYPEERR_CTOR: "TypeError";
-					case B_RANGEERR_CTOR: "RangeError";
-					case B_REFERR_CTOR: "ReferenceError";
-					case B_SYNERR_CTOR: "SyntaxError";
-					case _: "Error";
+			case B_ERR_CTOR | B_TYPEERR_CTOR | B_RANGEERR_CTOR | B_REFERR_CTOR | B_SYNERR_CTOR | B_EVALERR_CTOR | B_URIERR_CTOR | B_AGGERR_CTOR:
+				// (the NativeError and AggregateError constructors: OrdinaryCreateFromConstructor, then the message,
+				// InstallErrorCause, and AggregateError's errors)
+				var own = switch bid {
+					case B_TYPEERR_CTOR: typeErrProto;
+					case B_RANGEERR_CTOR: rangeErrProto;
+					case B_REFERR_CTOR: refErrProto;
+					case B_SYNERR_CTOR: syntaxErrProto;
+					case B_EVALERR_CTOR: evalErrProto;
+					case B_URIERR_CTOR: uriErrProto;
+					case B_AGGERR_CTOR: aggErrProto;
+					case _: errProto;
 				};
-				var o = Heap.newObj(errProtoFor(ename));
-				defineOwnRaw(o, sName, Val.ofStr(Heap.internHx(ename)), Val.A_HIDDEN);
-				var msg = argc > 0 && argAt(args, argc, 0) != Val.UNDEF() ? toStrPtr(argAt(args, argc, 0)) : Heap.emptyStr;
-				defineOwnRaw(o, sMessage, Val.ofStr(msg), Val.A_HIDDEN);
+				var proto = own;
+				var nt = Vm.getNewTarget();
+				if (Val.isFn(nt)) {
+					var np = getProp(nt, sPrototype);
+					if (hasExc) return Val.EXC();
+					if (Val.isObj(np) || Val.isArr(np) || Val.isFn(np)) proto = np;
+				}
+				var o = Heap.newObj(proto);
+				var agg = bid == B_AGGERR_CTOR;
+				var msgV = argAt(args, argc, agg ? 1 : 0);
+				if (msgV != Val.UNDEF()) {
+					var msg = toStrPtr(msgV);
+					if (hasExc) return Val.EXC();
+					defineOwnRaw(o, sMessage, Val.ofStr(msg), Val.A_HIDDEN);
+				}
+				var options = argAt(args, argc, agg ? 2 : 1);
+				if (Val.isObj(options) || Val.isArr(options) || Val.isFn(options)) {
+					var kCause = Heap.internHx("cause");
+					var has = inOp(Val.ofStr(kCause), options);
+					if (hasExc) return Val.EXC();
+					if (has) {
+						var cause = getProp(options, kCause);
+						if (hasExc) return Val.EXC();
+						defineOwnRaw(o, kCause, cause, Val.A_HIDDEN);
+					}
+				}
+				if (agg) {
+					var list = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
+					if (appendArr(Val.ofArr(list), argAt(args, argc, 0)) == Val.EXC()) return Val.EXC();
+					defineOwnRaw(o, Heap.internHx("errors"), Val.ofArr(list), Val.A_HIDDEN);
+				}
 				return Val.ofObj(o);
+
+			case B_ERR_TOSTR:
+				// (Error.prototype.toString, 20.5.3.4)
+				if (!Val.isObj(self) && !Val.isArr(self) && !Val.isFn(self)) return throwError("TypeError", "Error.prototype.toString called on non-object");
+				var nv = getProp(self, sName);
+				if (hasExc) return Val.EXC();
+				var n = nv == Val.UNDEF() ? "Error" : { var sp = toStrPtr(nv); if (hasExc) return Val.EXC(); Heap.toHx(sp); };
+				var mv = getProp(self, sMessage);
+				if (hasExc) return Val.EXC();
+				var m = mv == Val.UNDEF() ? "" : { var sp = toStrPtr(mv); if (hasExc) return Val.EXC(); Heap.toHx(sp); };
+				return Val.ofStr(Heap.fromHx(n == "" ? m : m == "" ? n : n + ": " + m));
 
 			// ---- Function.prototype ----
 			case B_FN_TOSTR:
@@ -6498,12 +6611,12 @@ class Rt {
 						len = Std.int((total - off) / bpe);
 					}
 					var dptr = Mem.getPtr(ba, Val.ARR_DATA).add(off);
-					return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProto, a0, off, len * bpe));
+					return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProtoFor(kind), a0, off, len * bpe));
 				}
 				if (Val.isArr(a0)) {
 					var src = Val.asPtr(a0);
 					var len = Mem.getI32(src, Val.ARR_LEN);
-					var out = Heap.newArr(len, len, kind, typedProto);
+					var out = Heap.newArr(len, len, kind, typedProtoFor(kind));
 					for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(src, i));
 					return Val.ofArr(out);
 				}
@@ -6514,14 +6627,29 @@ class Rt {
 						var tmp = Heap.newArr(0, 8, Val.ELEM_VAL, arrProto);
 						if (appendArr(Val.ofArr(tmp), a0) == Val.EXC()) return Val.EXC();
 						var len = Mem.getI32(tmp, Val.ARR_LEN);
-						var out = Heap.newArr(len, len, kind, typedProto);
+						var out = Heap.newArr(len, len, kind, typedProtoFor(kind));
 						for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(tmp, i));
 						return Val.ofArr(out);
 					}
 				}
 				var len = toInt32(a0);
 				if (len < 0) len = 0;
-				return Val.ofArr(Heap.newArr(len, len, kind, typedProto));
+				return Val.ofArr(Heap.newArr(len, len, kind, typedProtoFor(kind)));
+			case B_TA_ABSTRACT:
+				return throwError("TypeError", "Abstract class TypedArray not directly constructable");
+			case B_TA_GET_BUFFER | B_TA_GET_BYTELEN | B_TA_GET_BYTEOFF | B_TA_GET_LENGTH | B_TA_GET_TAG:
+				var isTa = Val.isArr(self) && Mem.getI32(Val.asPtr(self), Val.ARR_KIND) >= Val.ELEM_U8;
+				// (@@toStringTag answers undefined for anything else; the others require a typed array)
+				if (!isTa) return bid == B_TA_GET_TAG ? Val.UNDEF() : throwError("TypeError", "Method %TypedArray%.prototype getter called on incompatible receiver");
+				var a = Val.asPtr(self);
+				var kind = Mem.getI32(a, Val.ARR_KIND);
+				return switch bid {
+					case B_TA_GET_BUFFER: ensureArrBuffer(a);
+					case B_TA_GET_BYTELEN: Val.ofInt(Mem.getI32(a, Val.ARR_LEN) * Heap.elemSize(kind));
+					case B_TA_GET_BYTEOFF: Val.ofInt((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SHARED) != 0 ? Mem.getI32(a, Val.ARR_BYTE_OFF) : 0);
+					case B_TA_GET_LENGTH: Val.ofInt(Mem.getI32(a, Val.ARR_LEN));
+					case _: Val.ofStr(Heap.internHx(typedKindNames[kind]));
+				};
 			case B_TA_SUBARRAY:
 				if (!Val.isArr(self)) return self;
 				var a = Val.asPtr(self);
@@ -6538,7 +6666,7 @@ class Rt {
 				var baseOff = Mem.getI32(a, Val.ARR_BYTE_OFF);
 				var newOff = baseOff + s * bpe;
 				var dptr = Mem.getPtr(a, Val.ARR_DATA).add(s * bpe);
-				return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProto, abVal, newOff, len * bpe));
+				return Val.ofArr(Heap.newArrView(len, kind, dptr, typedProtoFor(kind), abVal, newOff, len * bpe));
 			case B_TA_SLICE:
 				if (!Val.isArr(self)) return self;
 				var a = Val.asPtr(self);
@@ -6550,7 +6678,7 @@ class Rt {
 				if (s > n) s = n; if (e > n) e = n;
 				var len = e > s ? e - s : 0;
 				var kind = Mem.getI32(a, Val.ARR_KIND);
-				var out = Heap.newArr(len, len, kind, typedProto);
+				var out = Heap.newArr(len, len, kind, typedProtoFor(kind));
 				for (i in 0...len) Heap.arrSet(out, i, Heap.arrGet(a, s + i));
 				return Val.ofArr(out);
 			case B_TA_SET:
