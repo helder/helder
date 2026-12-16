@@ -1149,6 +1149,37 @@ class SsaA64 {
 				a.csel(ins.rep != SsaRep.I32 && ins.rep != SsaRep.BOOL, d, rt, rf, Asm.NE);
 				putGpr(ins.id, d);
 
+			case SsaOp.GUARD_SLOT:
+				// as in SsaX64: the shape id against the PropIC's way 0, a miss asks hGuardSlot
+				var s = getGpr(ins.a, 0);
+				var d = dstGpr(ins.id, 0);
+				var deopt = deoptLabels[ins.deoptId];
+				var miss = a.newLabel(), back = a.newLabel();
+				checkUntagObj(d, s, deopt);
+				a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
+				movI64(16, ins.imm64);
+				a.ldst(true, 4, false, false, 16, 16, Val.PIC_WAYS);
+				if (ins.imm2 != 0) a.logicI(0, false, 16, 16, ~Val.Heap.FT_WAY_BIT, 0);
+				a.cmpR(false, 17, 16);
+				a.bcond(Asm.NE, miss);
+				a.bind(back);
+				putGpr(ins.id, d);
+				var slotMode = ins.imm | (ins.imm2 << 24), icAddr = ins.imm64;
+				cold.push(() -> {
+					a.bind(miss);
+					a.addSubI(2, true, Asm.SP, Asm.SP, 16);
+					a.ldst(false, 8, false, true, d, Asm.SP, 0); // (d may be x0, which the call clobbers)
+					a.movR(true, 0, d);
+					movI64(1, icAddr);
+					movI64(2, (slotMode : I64));
+					callHelperPreserveCaller(JitA64.H_GUARD_SLOT);
+					a.movR(true, 17, 0);
+					a.ldst(true, 8, false, true, d, Asm.SP, 0);
+					a.addSubI(0, true, Asm.SP, Asm.SP, 16);
+					a.cbz(false, 17, deopt);
+					a.bLabel(back);
+				});
+
 			case SsaOp.GUARD_OBJ_SHAPES:
 				var s = getGpr(ins.a, 0);
 				var deopt = deoptLabels[ins.deoptId];
@@ -3034,9 +3065,11 @@ class SsaA64 {
 					putGpr(ins.id, d);
 				}
 				// Any prototype: read its root shape (x2 = ctorProto Val)
+				// (a prototype not made yet: H_NEW_CTOR_OBJ makes it, unless a root shape was promised)
+				var lazyProto = known || ins.imm != 0 ? deopt : a.newLabel();
 				var emitGeneric = () -> {
 					a.bind(generic);
-					checkTag(2, 4); a.bcond(Asm.NE, deopt);
+					checkTag(2, 4); a.bcond(Asm.NE, lazyProto);
 					a.logicI(0, true, 16, 2, -1, 0xFFFF); // protoObj*
 					a.ldst(true, 4, false, false, 3, 16, Val.OBJ_SHAPE_ID);
 					a.cbz(false, 3, deopt, true); // sid != 0 -> not yet marked -> deopt
@@ -3080,6 +3113,14 @@ class SsaA64 {
 					a.bind(slowAlloc);
 					a.movR(true, 0, 2); // x0 = ctorProto Val
 					callHelperPreserveCaller(JitA64.H_NEW_OBJ);
+					if (d != 0) a.movR(true, d, 0);
+					a.bLabel(done);
+				});
+				if (lazyProto != deopt) cold.push(() -> {
+					a.bind(lazyProto);
+					if (ntConst != (0 : I64)) ldrConst(0, ntConst);
+					else { var ntR = getGpr(ins.a, 0); if (ntR != 0) a.movR(true, 0, ntR); }
+					callHelperPreserveCaller(JitA64.H_NEW_CTOR_OBJ); // x0 = new.target
 					if (d != 0) a.movR(true, d, 0);
 					a.bLabel(done);
 				});

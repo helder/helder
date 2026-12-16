@@ -1797,6 +1797,41 @@ class Heap {
 		Mem.setI32(o, Val.OBJ_CAP, 0x40000000);
 		var rsh = useRootShape ? rootShape : newRootShape(inlineN);
 		Mem.setPtr(o, Val.OBJ_OVERFLOW, rsh);
+		if (!useRootShape) {
+			if (ctorKey.isNull()) ctorKey = internHx("constructor");
+			var c = dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), ctorKey);
+			if (Val.isFn(c)) noteCtorRoot(rsh, Mem.getI32(Val.asPtr(c), Val.FN_PROTO_ID));
+		}
+	}
+
+	// Root shapes of constructors' prototypes: root shape id -> the constructor's code (Proto id). Code that makes
+	// a new function or class each time it runs gives each its own prototype, so its objects new shapes each time.
+	// Code that makes classes once, at startup (a Class.create helper), has as many prototypes, and properties on
+	// its objects are as polymorphic as their classes. What tells re-creation apart is that it goes on: a new root
+	// for code that already had one, once code has been optimized (`optimized`, set by the SSA builder), marks
+	// that code's prototypes' objects as re-created (Proto.ctorRecreated).
+	static var rootOwner:Map<Int, Int> = new Map();
+	static var ctorKey:Ptr = Ptr.nil();
+	public static var optimized = false;
+
+	public static function noteCtorRoot(rsh:Ptr, pid:Int) {
+		if (pid < 0 || pid >= Ir.protos.length || rsh.isNull()) return;
+		var rsid = Mem.getI32(rsh, Val.SH_ID);
+		if (rootOwner.exists(rsid)) return;
+		rootOwner.set(rsid, pid);
+		var p = Ir.protos[pid];
+		if (++p.ctorRoots >= 2 && optimized) p.ctorRecreated = true;
+	}
+
+	// Shape `sid` descends from the root shape of a prototype of a constructor re-created as the program runs
+	// (see rootOwner): the next objects made the same way have the same layout, in other shapes
+	public static function recreatedShape(sid:Int):Bool {
+		var sh = shapeById(sid);
+		if (sh.isNull()) return false;
+		var par = Mem.getPtr(sh, Val.SH_PARENT);
+		while (!par.isNull()) { sh = par; par = Mem.getPtr(sh, Val.SH_PARENT); }
+		var pid = rootOwner.get(Mem.getI32(sh, Val.SH_ID));
+		return pid != null && Ir.protos[pid].ctorRecreated;
 	}
 
 	public static inline function newObj(proto:I64):Ptr {

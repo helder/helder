@@ -1359,8 +1359,10 @@ class Rt {
 				var po = Val.asPtr(val);
 				var rsh = Mem.getPtr(po, Val.OBJ_OVERFLOW);
 				if (!rsh.isNull() && rsh != Heap.rootShape && Mem.getI32(rsh, Val.SH_INLINE_N) < inlN) {
-					Mem.setPtr(po, Val.OBJ_OVERFLOW, Heap.newRootShape(inlN));
+					rsh = Heap.newRootShape(inlN);
+					Mem.setPtr(po, Val.OBJ_OVERFLOW, rsh);
 				}
+				if (rsh != Heap.rootShape) Heap.noteCtorRoot(rsh, pid);
 			}
 			Mem.setI64(f, Val.FN_CTOR_PROTO, val);
 			Heap.writeBarrierVal(f, val);
@@ -1659,6 +1661,53 @@ class Rt {
 	}
 
 	// Fast 6-way polymorphic GET_PROP IC (Obj, Arr, Str, Fn)
+	// Megamorphic caches: a site whose PropIC has gone megamorphic (more shapes than PIC_MAX_WAYS, e.g.
+	// constructors recreated per call, which give every call fresh shapes) looks (shape id, key) up here
+	// rather than searching the shape. Entries hold what a PIC way would: an own data slot (get), a slot
+	// and the shape a store moves to (set, untracked field types only). Shape ids are never reused and
+	// shapes and their keys are permanent, so a slot entry never goes stale and holds nothing to trace.
+	// A get entry can also hold a value found on the prototype chain (slot -1), valid while protoEpoch
+	// is the one it was found under, as a PIC way's is (a shape implies its prototype). Those hold a
+	// value: megaGcClear drops them at every collection, so the table never keeps or refers to garbage.
+	static inline var MEGA_BITS = 12;
+	static var megaGet:Ptr = Ptr.nil(); // (1 << MEGA_BITS) x 32: key, sid, slot (-1: proto value), value, epoch
+	static var megaSet:Ptr = Ptr.nil(); // (1 << MEGA_BITS) x 24: key, sid, slot, dst shape (nil: no transition)
+	static var megaProtoVals = false;
+
+	static inline function megaIdx(sid:Int, key:Ptr):Int {
+		return ((sid * -1640531535) ^ (key.toI64().toInt() >>> 4) * 40503) >>> (32 - MEGA_BITS);
+	}
+
+	static function megaGetFill(sid:Int, key:Ptr, sl:Int, val:I64) {
+		if (megaGet.isNull()) megaGet = Heap.permAllocZero(32 << MEGA_BITS);
+		var e = megaGet.add(megaIdx(sid, key) * 32);
+		Mem.setPtr(e, 0, key);
+		Mem.setI32(e, 8, sid);
+		Mem.setI32(e, 12, sl);
+		Mem.setI64(e, 16, val);
+		Mem.setI32(e, 24, Heap.protoEpoch);
+		if (sl < 0) megaProtoVals = true;
+	}
+
+	// (Gc, as a collection starts)
+	public static function megaGcClear() {
+		if (!megaProtoVals) return;
+		megaProtoVals = false;
+		for (i in 0...(1 << MEGA_BITS)) {
+			var e = megaGet.add(i * 32);
+			if (Mem.getI32(e, 12) < 0) { Mem.setI32(e, 8, 0); Mem.setI64(e, 16, (0 : I64)); }
+		}
+	}
+
+	static function megaSetFill(sid:Int, key:Ptr, sl:Int, dstSh:Ptr) {
+		if (megaSet.isNull()) megaSet = Heap.permAllocZero(24 << MEGA_BITS);
+		var e = megaSet.add(megaIdx(sid, key) * 24);
+		Mem.setPtr(e, 0, key);
+		Mem.setI32(e, 8, sid);
+		Mem.setI32(e, 12, sl);
+		Mem.setPtr(e, 16, dstSh);
+	}
+
 	public static function getPropIC(v:I64, ic:Ptr):I64 {
 		var key = Mem.getPtr(ic, Val.PIC_NAME);
 		if (Val.isObj(v)) {
@@ -1682,6 +1731,14 @@ class Rt {
 								if (Mem.getI32(ic, Val.PIC_EPOCH) == Heap.protoEpoch) return Mem.getI64(ic, off + 8);
 							}
 						}
+					}
+				} else if (cnt > Val.PIC_MAX_WAYS && !megaGet.isNull()) {
+					var key = Mem.getPtr(ic, Val.PIC_NAME);
+					var e = megaGet.add(megaIdx(sid, key) * 32);
+					if (Mem.getI32(e, 8) == sid && Mem.getPtr(e, 0) == key) {
+						var sl = Mem.getI32(e, 12);
+						if (sl >= 0) return Heap.objGetSlot(o, sl);
+						if (Mem.getI32(e, 24) == Heap.protoEpoch) return Mem.getI64(e, 16);
 					}
 				}
 			} else if (Heap.isProtoObj(o)) {
@@ -1811,6 +1868,7 @@ class Rt {
 						Mem.setI32(ic, Val.PIC_COUNT, Val.PIC_MAX_WAYS + 1); // megamorphic
 					}
 				}
+				if (Mem.getI32(ic, Val.PIC_COUNT) > Val.PIC_MAX_WAYS) megaGetFill(sid, key, sl, sl < 0 ? res : (0 : I64));
 				return res;
 			} else if (Heap.isProtoObj(o)) {
 				var rsh = Mem.getPtr(o, Val.OBJ_OVERFLOW);
@@ -2030,6 +2088,20 @@ class Rt {
 							return val;
 						}
 					}
+				} else if (cnt > Val.PIC_MAX_WAYS && !megaSet.isNull()) {
+					var key = Mem.getPtr(ic, Val.PIC_NAME);
+					var e = megaSet.add(megaIdx(sid, key) * 24);
+					if (Mem.getI32(e, 8) == sid && Mem.getPtr(e, 0) == key) {
+						var sl = Mem.getI32(e, 12);
+						var dstSh = Mem.getPtr(e, 16);
+						if (!dstSh.isNull()) {
+							Heap.objEnsureCap(o, sl + 1);
+							Mem.setPtr(o, Val.OBJ_SHAPE, dstSh);
+							Mem.setI32(o, Val.OBJ_SHAPE_ID, Mem.getI32(dstSh, Val.SH_ID));
+						}
+						Heap.objSetSlot(o, sl, val);
+						return val;
+					}
 				}
 			}
 		}
@@ -2073,6 +2145,7 @@ class Rt {
 					} else {
 						Mem.setI32(ic, Val.PIC_COUNT, Val.PIC_MAX_WAYS + 1);
 					}
+					if (wsid == oldSid && Mem.getI32(ic, Val.PIC_COUNT) > Val.PIC_MAX_WAYS) megaSetFill(oldSid, key, sl, dstSh);
 				}
 				return val;
 			}

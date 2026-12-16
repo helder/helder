@@ -226,6 +226,8 @@ class Proto {
 	public var funcKind:Int = 0; // 0=normal, 1=generator, 2=async, 3=async_generator
 	public var hasPriv:Bool = false;
 	public var ctorInlineN:Int = 4;
+	public var ctorRoots:Int = 0; // prototypes this code has had as a constructor (a root shape each): see Heap.rootOwner
+	public var ctorRecreated = false; // it had a new one after code was optimized: see Heap.recreatedShape
 
 	// Flat off-heap instruction buffer: 8 bytes/ins (word0, word1)
 	public var ins:Ptr;

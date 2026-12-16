@@ -1356,6 +1356,40 @@ class SsaX64 {
 				a.cmovRR(CC.E, 8, d, rf);
 				putGpr(ins.id, d);
 
+			case SsaOp.GUARD_SLOT:
+				// the shape id against the PropIC's way 0 (a store IC's is maybe tagged FT_WAY_BIT); a miss asks
+				// hGuardSlot whether the object has the key at the slot too (it then becomes way 0), else deopts
+				var d = gdst(ins.id);
+				var src = getGpr(ins.a, d);
+				var deopt = deoptLabels[ins.deoptId];
+				var miss = a.newLabel(), back = a.newLabel();
+				untagChecked(d, src, 4, deopt);
+				movI64(Asm.R11, ins.imm64);
+				a.load(4, Asm.RCX, JitX64.mem(Asm.R11, Val.PIC_WAYS));
+				if (ins.imm2 != 0) a.aluRI(Asm.AND, 4, Asm.RCX, ~Val.Heap.FT_WAY_BIT);
+				a.aluRM(Asm.CMP, 4, Asm.RCX, JitX64.mem(d, Val.OBJ_SHAPE_ID));
+				a.jcc(CC.NE, miss);
+				a.bind(back);
+				putGpr(ins.id, d);
+				var slotMode = ins.imm | (ins.imm2 << 24), icAddr = ins.imm64;
+				cold.push(() -> {
+					a.bind(miss);
+					a.aluRI(Asm.SUB, 8, Asm.RSP, 16);
+					a.store(8, JitX64.mem(Asm.RSP, 0), d); // (d may be RAX, which the call clobbers)
+					var saved = saveCallerRegs();
+					a.movRR(8, argReg(0), d);
+					movI64(argReg(1), icAddr);
+					a.movRI(4, argReg(2), slotMode);
+					callHelper(JitA64.H_GUARD_SLOT);
+					a.movRR(8, Asm.R11, Asm.RAX);
+					restoreCallerRegs(saved);
+					a.load(8, d, JitX64.mem(Asm.RSP, 0));
+					a.aluRI(Asm.ADD, 8, Asm.RSP, 16);
+					a.testRR(4, Asm.R11, Asm.R11);
+					a.jcc(CC.E, deopt);
+					a.jmp(back);
+				});
+
 			case SsaOp.GUARD_OBJ_SHAPES:
 				var d = gdst(ins.id);
 				var src = getGpr(ins.a, d);
@@ -3284,9 +3318,11 @@ class SsaX64 {
 					putGpr(ins.id, Asm.RAX);
 				}
 				// Any prototype: read its root shape (RCX = ntFn*, RDX = ctorProto Val)
+				// (a prototype not made yet: H_NEW_CTOR_OBJ makes it, unless a root shape was promised)
+				var lazyProto = known || ins.imm != 0 ? deopt : a.newLabel();
 				var emitGeneric = () -> {
 					a.bind(generic);
-					untagChecked(Asm.RCX, Asm.RDX, 4, deopt); // RCX = protoObj*
+					untagChecked(Asm.RCX, Asm.RDX, 4, lazyProto); // RCX = protoObj*
 					a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.RCX, Val.OBJ_SHAPE_ID), 0); a.jcc(CC.NE, deopt);
 					a.load(8, Asm.RCX, JitX64.mem(Asm.RCX, Val.OBJ_OVERFLOW)); // RCX = rootShape*
 					a.testRR(8, Asm.RCX, Asm.RCX); a.jcc(CC.E, deopt);
@@ -3325,6 +3361,15 @@ class SsaX64 {
 					var saved = saveCallerRegs();
 					a.movRR(8, argReg(0), Asm.RDX); // ctorProto Val
 					callHelper(JitA64.H_NEW_OBJ);
+					restoreCallerRegs(saved);
+					a.jmp(done);
+				});
+				if (lazyProto != deopt) cold.push(() -> {
+					a.bind(lazyProto);
+					if (ntConst != (0 : I64)) movI64(Asm.RAX, ntConst) else getGprIn(ins.a, Asm.RAX);
+					var saved = saveCallerRegs();
+					a.movRR(8, argReg(0), Asm.RAX); // new.target
+					callHelper(JitA64.H_NEW_CTOR_OBJ);
 					restoreCallerRegs(saved);
 					a.jmp(done);
 				});

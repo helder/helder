@@ -203,7 +203,9 @@ class JitA64 {
 	public static inline var H_OSR_T2              = 90; // (regs, fn, pid, loopPc) from a Tier-1 loop header: see hOsrT2
 	public static inline var H_DEOPT_CATCH         = 91; // (regs, fn, handlerPc, pid) an exception inside a try in Tier-2 code: see hDeoptCatch
 	public static inline var H_TO_INT32_VAL        = 92; // (v) ToInt32(v) as a value (H_TO_INT32 returns a raw int, for Tier 1)
-	public static inline var H_TOTAL               = 93;
+	public static inline var H_GUARD_SLOT          = 93; // (obj*, PropIC, slot | mode << 24) -> 1/0: see hGuardSlot
+	public static inline var H_NEW_CTOR_OBJ        = 94; // (newTarget fn) the object `new` makes for it, its prototype made first if need be
+	public static inline var H_TOTAL               = 95;
 
 	// Tier 1 enters Tier 2 at a loop header once the loop has run this many times in one call
 	public static inline var OSR_T2_ITERS = 2000;
@@ -342,6 +344,8 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_OSR_T2 * 8, Callback.addr(hOsrT2));
 		Mem.setPtr(helpersTable, H_DEOPT_CATCH * 8, Callback.addr(hDeoptCatch));
 		Mem.setPtr(helpersTable, H_TO_INT32_VAL * 8, Callback.addr(hToInt32Val));
+		Mem.setPtr(helpersTable, H_GUARD_SLOT * 8, Callback.addr(hGuardSlot));
+		Mem.setPtr(helpersTable, H_NEW_CTOR_OBJ * 8, Callback.addr(hNewCtorObj));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -691,6 +695,14 @@ class JitA64 {
 		return Rt.getProp(v, Rt.sLength);
 	}
 	@:hxmc.callback @:hxmc.fast static function hNewObj(proto:I64):I64 { prof(17); return Val.ofObj(Heap.newObj(proto)); }
+	// ALLOC_CTOR_OBJ when new.target's prototype is not an object yet: a function made (or given its prototype)
+	// since, which `new` gives one now (as Vm.construct does)
+	@:hxmc.callback @:hxmc.fast static function hNewCtorObj(nt:I64):I64 {
+		prof(17);
+		var cp = Rt.fnGetCtorProto(Val.asPtr(nt));
+		if (!Val.isObj(cp) && !Val.isArr(cp) && !Val.isFn(cp)) cp = Rt.objProto;
+		return Val.ofObj(Heap.newObj(cp));
+	}
 	@:hxmc.callback @:hxmc.fast static function hNewObjN(proto:I64, inlN:Int):I64 { prof(17); return Val.ofObj(Heap.newObjN(proto, inlN)); }
 	@:hxmc.callback @:hxmc.fast static function hNewArr(base:Ptr, n:Int):I64 {
 		prof(18);
@@ -933,6 +945,29 @@ class JitA64 {
 	// A Tier-1 loop at loopPc has run OSR_T2_ITERS times in this call: compile (or reuse) a Tier-2 body
 	// entered at that loop header and run the rest of the call in it, reading every live register from
 	// regs (Tier 1 stored them there). Returns the call's result, or OSR_NONE when Tier 2 cannot run it.
+	// A GUARD_SLOT (see SsaOp) missed: object `o` (an Obj*) is not in the shape of its PropIC's way 0. When `o`
+	// has the IC's key as an own data property at `slot` (and, for a store, its field has the type the code
+	// checks: mode 1 generic, 2 int32), its shape becomes way 0 (tagged as setPropICSlow tags ways to tracked
+	// fields) and the code goes on: 1. Else 0, and the code deopts. Changes nothing else.
+	@:hxmc.callback @:hxmc.fast static function hGuardSlot(o:Ptr, ic:Ptr, slotMode:Int):Int {
+		var slot = slotMode & 0xFFFFFF, mode = slotMode >>> 24;
+		var sid = Mem.getI32(o, Val.OBJ_SHAPE_ID);
+		if (sid <= 0) return 0;
+		var sh = Mem.getPtr(o, Val.OBJ_SHAPE);
+		if (Heap.shapeFind(sh, Mem.getPtr(ic, Val.PIC_NAME)) != slot) return 0;
+		var wsid = sid;
+		if (mode != 0) {
+			var ft = Heap.slotTypeOf(sh, slot);
+			if (ft != (mode == 2 ? Heap.FT_INT : Heap.FT_GENERIC)) return 0;
+			if (ft != Heap.FT_GENERIC) wsid = sid | Heap.FT_WAY_BIT;
+		}
+		Mem.setI32(ic, Val.PIC_WAYS, wsid);
+		Mem.setI32(ic, Val.PIC_WAYS + 4, slot);
+		Mem.setI64(ic, Val.PIC_WAYS + 8, (0 : I64));
+		if (Mem.getI32(ic, Val.PIC_COUNT) == 0) Mem.setI32(ic, Val.PIC_COUNT, 1);
+		return 1;
+	}
+
 	@:hxmc.callback @:hxmc.fast static function hOsrT2(regs:Ptr, fn:Ptr, pid:Int, loopPc:Int):I64 {
 		if (pid < 0 || pid >= Ir.protos.length) return OSR_NONE();
 		var p = Ir.protos[pid];

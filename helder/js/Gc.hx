@@ -1650,6 +1650,7 @@ class Gc {
 	static function collectFromSp(curSp:Ptr):Void {
 		Heap.gcInProgress = true;
 		RegExpRt.clearStrCache();
+		Rt.megaGcClear();
 		var t0 = haxe.Timer.stamp();
 		curGcStart = t0;
 		Heap.closeActiveSpan();

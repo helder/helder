@@ -191,6 +191,12 @@ class SsaOp {
 	public static inline var LOAD_CELL            = 129; // a = cell(VAL) -> VAL
 	public static inline var STORE_CELL           = 130; // a = cell(VAL), b = VAL (write barrier)
 	public static inline var GUARD_GLOB_EPOCH     = 132; // imm = Ir.globalEpoch() when compiled, deoptId: deopt if a global this code assumed constant was written
+	// a = VAL, imm = slot, imm2 = 0 (load) or 1 + the field type stores need (1: generic, 2: int32), imm64 = PropIC address
+	// -> PTR(Obj*) (deoptId): the object has the IC's key as an own data property at that slot, whatever its shape.
+	// For sites that see shape after shape with the key at one slot (constructors recreated per call give every call
+	// new shapes): compares the shape id with the IC's way 0, and on a miss asks hGuardSlot to check the new shape
+	// and make it way 0. See SsaBuilder.slotStableWay.
+	public static inline var GUARD_SLOT           = 133;
 		// (imm2 1: imm = Ir.shapeEpoch() when compiled: deopt if an object left a shape this code assumed stable)
 	public static inline var CLOSURE_H            = 131; // imm = child protoId, args = cells(VAL) of its local captures in closureVars order -> VAL(fn)
 
@@ -270,7 +276,7 @@ class SsaOp {
 
 	public static function hasSideEffect(op:Int):Bool {
 		return isCall(op) || op == STORE_SLOT || op == STORE_ARR_I32 || op == STORE_ARR_F64 || op == STORE_ARR_VAL || op == STORE_ARR_INT_HOLEY
-			|| op == STORE_GLOB || op == STORE_UPVAL || op == STORE_CELL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GET_PROP_POLY || op == GUARD_ARR
+			|| op == STORE_GLOB || op == STORE_UPVAL || op == STORE_CELL || op == GUARD_OBJ_SHAPE || op == GUARD_OBJ_SHAPES || op == GUARD_SLOT || op == GET_PROP_POLY || op == GUARD_ARR
 			|| op == GUARD_EPOCH || op == GUARD_GLOB_EPOCH || op == GUARD_BOUNDS || op == GUARD_RANGE || op == GUARD_FN_PID || op == GUARD_CTOR_SHAPE
 			|| op == GUARD_CTOR_PROTO || op == LOAD_ARR_HOLEY || op == LOAD_ARR_HOLEY_DBL || op == LOAD_ARR_INT_HOLEY || op == LOAD_ARR_INT_HOLEY_I32
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
@@ -503,6 +509,45 @@ class SsaFunc {
 class SsaBuilder {
 	// Whether pc is in a loop (a back edge to a header at or before it) that holds the loop header
 	// osrPc an OSR body enters at: code Tier 1 has most likely run, unlike code after those loops
+	// The slot every way of PropIC `ic` has its key at, when its shapes keep changing but not that slot: a
+	// GUARD_SLOT site. They do when they are a re-created constructor's objects' (Heap.recreatedShape): the
+	// next one is new, with the same layout. Else -1. (Not merely megamorphic: those have several shapes at
+	// once, which GUARD_SLOT's one remembered shape would keep missing; GET_PROP_IC has Rt's megamorphic cache.)
+	// Stores: ways to an existing field (no transition), all with the type of way 0's field, generic or int32.
+	static function slotStableWay(ic:Ptr, cnt:Int, store:Bool):Int {
+		if (cnt < 1 || cnt > Val.PIC_MAX_WAYS) return -1;
+		var n = cnt;
+		var slot = Mem.getI32(ic, Val.PIC_WAYS + 4);
+		if (slot < 0) return -1;
+		var ft0 = Val.Heap.FT_GENERIC;
+		for (k in 0...n) {
+			var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+			var wsid = Mem.getI32(ic, off);
+			if (store) wsid &= ~Val.Heap.FT_WAY_BIT;
+			if (wsid <= 0 || Mem.getI32(ic, off + 4) != slot) return -1;
+			if (store) {
+				if (!Mem.getPtr(ic, off + 8).isNull()) return -1;
+				var ft = Val.Heap.slotTypeOf(Val.Heap.shapeById(wsid), slot);
+				if (k == 0) ft0 = ft;
+				if (ft != ft0 || (ft != Val.Heap.FT_GENERIC && ft != Val.Heap.FT_INT)) return -1;
+			}
+			if (!Val.Heap.recreatedShape(wsid)) return -1;
+		}
+		return slot;
+	}
+
+	// Whether every way of get PropIC `ic` is a value found on the prototype of a re-created
+	// constructor's objects (Heap.recreatedShape): the next class's is another value.
+	static function recreatedProtoHits(ic:Ptr, cnt:Int):Bool {
+		if (cnt < 1 || cnt > Val.PIC_MAX_WAYS) return false;
+		for (k in 0...cnt) {
+			var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+			var wsid = Mem.getI32(ic, off);
+			if (wsid <= 0 || Mem.getI32(ic, off + 4) != -1 || !Val.Heap.recreatedShape(wsid)) return false;
+		}
+		return true;
+	}
+
 	static function inOsrLoop(p:Proto, osrPc:Int, pc:Int):Bool {
 		var n = p.insLen;
 		var lo = pc < osrPc ? pc : osrPc, hi = pc > osrPc ? pc : osrPc;
@@ -1037,6 +1082,7 @@ class SsaBuilder {
 	}
 
 	public static function buildRaw(p:Proto, osrPc:Int = -1):SsaFunc {
+		Val.Heap.optimized = true;
 		var n = p.insLen;
 		if (osrPc >= n || (osrPc >= 0 && (p.virtualArgs || osrPc >= p.loopHeaders.length || !p.loopHeaders[osrPc]))) return null;
 		var nreg = p.numRegs;
@@ -1906,7 +1952,19 @@ class SsaBuilder {
 						var objV = boxIfNeeded(rawObj);
 						var fusedBuiltinFn = cnt == 0 && ra == rb + 1 && (nameKey == Rt.sPush || nameKey == Rt.sPop) && !p.hasDeoptedPc(pc)
 							&& (osrPc >= 0 ? inOsrLoop(p, osrPc, pc) : p.deoptCount < 4) && fusedCallCicEmpty(p, pc, rb, nameKey == Rt.sPush ? 1 : 0) ? arrProtoBuiltin(nameKey) : Val.NULL();
-						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
+						var slotSl = slotStableWay(ic, cnt, false);
+						if (slotSl >= 0) {
+							var g = fn.addInst(b, SsaOp.GUARD_SLOT, SsaRep.PTR);
+							g.a = objV; g.imm = slotSl; g.imm2 = 0; g.imm64 = ic.toI64(); g.deoptId = deoptAt(pc);
+							var ld = fn.addInst(b, SsaOp.LOAD_SLOT, SsaRep.VAL);
+							ld.a = g.id; ld.imm = slotSl;
+							cur[ra] = ld.id;
+						} else if (recreatedProtoHits(ic, cnt)) {
+							// (a re-created class's method: each class has its own; calls guard the code, not the closure)
+							var gp = fn.addInst(b, SsaOp.GET_PROP_IC, SsaRep.VAL);
+							gp.a = objV; gp.imm = c;
+							cur[ra] = gp.id;
+						} else if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS);
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							if (sid > 0 && sl >= 0) {
@@ -2141,7 +2199,17 @@ class SsaBuilder {
 							}
 							return valV;
 						}
-						if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8)) {
+						var slotSl = slotStableWay(ic, cnt, true);
+						if (slotSl >= 0) {
+							// (slotStableWay checked every way's field has the type of way 0's)
+							var ft = wayType(Mem.getI32(ic, Val.PIC_WAYS), slotSl, Ptr.nil());
+							var g = fn.addInst(b, SsaOp.GUARD_SLOT, SsaRep.PTR);
+							g.a = objV; g.imm = slotSl; g.imm2 = ft == Val.Heap.FT_INT ? 2 : 1; g.imm64 = ic.toI64(); g.deoptId = deoptAt(pc);
+							var sv = checkedVal(ft);
+							var st = fn.addInst(b, SsaOp.STORE_SLOT, SsaRep.VAL);
+							st.a = g.id; st.b = sv; st.imm = slotSl;
+							specialized = true;
+						} else if (cnt == 1 && (!p.hasDeoptedPc(pc) || p.deoptCount < 8) && !Val.Heap.recreatedShape(Mem.getI32(ic, Val.PIC_WAYS) & ~Val.Heap.FT_WAY_BIT)) {
 							var sid = Mem.getI32(ic, Val.PIC_WAYS) & ~Val.Heap.FT_WAY_BIT;
 							var sl = Mem.getI32(ic, Val.PIC_WAYS + 4);
 							var dstSh = Mem.getPtr(ic, Val.PIC_WAYS + 8);
@@ -3088,7 +3156,7 @@ class SsaBuilder {
 							ins.a = -1;
 							ins.deoptId = -1;
 							changed = true;
-						} else if (src.op == SsaOp.GUARD_OBJ_SHAPE || src.op == SsaOp.GUARD_OBJ_SHAPES || src.op == SsaOp.GUARD_ARR
+						} else if (src.op == SsaOp.GUARD_OBJ_SHAPE || src.op == SsaOp.GUARD_OBJ_SHAPES || src.op == SsaOp.GUARD_SLOT || src.op == SsaOp.GUARD_ARR
 							|| src.op == SsaOp.ALLOC_CTOR_OBJ || src.op == SsaOp.NEW_OBJ_H || src.op == SsaOp.NEW_ARR_H || src.op == SsaOp.CLOSURE_H) {
 							// an object
 							ins.op = SsaOp.CONST_I32;
