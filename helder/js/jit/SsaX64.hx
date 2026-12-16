@@ -58,7 +58,9 @@ class SsaX64 {
 		var ssa = SsaBuilder.build(p);
 		if (ssa == null) return Ptr.nil();
 		var w = isWindows();
-		SsaRegAlloc.run(ssa, CALLEE_GPRS, w ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV, CALLEE_FPRS, w ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV, true);
+		// a parameter in the register the fast entry passes it in, if it can stay there
+		var paramReg = w ? null : (v:Int) -> v == p.thisReg ? FAST_THIS : v < 3 ? FAST_ARGS[v] : -1;
+		SsaRegAlloc.run(ssa, CALLEE_GPRS, w ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV, CALLEE_FPRS, w ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV, true, paramReg);
 		SsaBuilder.dumpFuncSsa(ssa);
 		var c = new SsaX64(ssa, w);
 		return c.emit();
@@ -3747,8 +3749,7 @@ class SsaX64 {
 				if (!fastCallable(Ir.protos[knownPid]) || (knownPid == fn.p.id && fastEntry)) movPtr(Asm.RCX, Val.asPtr(calleeConst)); // RCX = Fn*
 			} else {
 				knownPid = -1;
-				getGprIn(ins.b, Asm.RAX);
-				untagChecked(Asm.RCX, Asm.RAX, 6, slow); // RCX = Fn*
+				untagChecked(Asm.RCX, getGpr(ins.b, Asm.RAX), 6, slow); // RCX = Fn*
 				a.load(4, Asm.RDX, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID));
 			}
 
