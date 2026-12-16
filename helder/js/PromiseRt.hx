@@ -284,6 +284,7 @@ class PromiseRt {
 
 		var ctor = Rt.makeNativeFn(B_PROM_CTOR, 1);
 		Rt.defineCtorProto(ctor, promiseProto);
+		Rt.defineSpecies(ctor);
 		Rt.objSetOwn(Val.asPtr(promiseProto), Rt.sConstructor, ctor);
 		Rt.markNonEnum(promiseProto, Rt.sConstructor);
 		Rt.defBuiltin(ctor, sResolve, Rt.nativeFn("resolve", B_PROM_RESOLVE, 1));
