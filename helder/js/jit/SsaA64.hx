@@ -783,6 +783,138 @@ class SsaA64 {
 		a.bind(got);
 	}
 
+	// Values: a BOOL result's register (its own, else scratchOp2: apart from operands built in
+	// scratchOp0/1), v's value into r, a helper's result register
+	inline function defBool(valId:Int):Int return dstGpr(valId, 2);
+	inline function useRegIn(valId:Int, r:Int) getGprIn(valId, r);
+	static inline var helperRet = 0;
+	// d = the int32 in the boxed value s; with fail -1 s holds an int, else ints inline, integral
+	// doubles (not -0) out of line (through x16, d0, d1), anything else to fail (s is not x16, x17)
+	function unboxInt32(d:Int, s:Int, fail:Int, v:Int) {
+		if (fail < 0) {
+			a.movR(false, d, s);
+		} else {
+			var got = a.newLabel();
+			unboxI32(s, d, fail, got);
+			a.bind(got);
+		}
+	}
+	// fd = the number in the boxed value s (an int converted out of line), else to fail
+	function unboxDouble(fd:Int, s:Int, fail:Int) {
+		var isInt = a.newLabel(), got = a.newLabel();
+		cmpTmin(s);
+		a.bcond(Asm.HS, isInt);
+		a.fmovFromGpr(fd, s);
+		a.bind(got);
+		cold.push(() -> {
+			a.bind(isInt);
+			cmpTint(s);
+			a.bcond(Asm.LO, fail);
+			a.scvtf(false, fd, s);
+			a.bLabel(got);
+		});
+	}
+	// d = the boxed int of the low 32 bits of s (through x16; v: the I32 value, or -1)
+	function boxInt32(d:Int, s:Int, v:Int) {
+		a.movR(false, 16, s);
+		boxIntTag(d, 16);
+	}
+	// d = the boxed double fs (a double's bits are its Val)
+	inline function boxDouble(d:Int, fs:Int) a.fmovToGpr(d, fs);
+	// d = true if the low 32 bits of s are not 0, else false (through x16, x17)
+	function boxBool(d:Int, s:Int) {
+		a.cmpI(false, s, 0);
+		movI64(16, Val.TRUE());
+		movI64(17, Val.FALSE());
+		a.csel(true, d, 16, 17, Asm.NE);
+	}
+	// d = 1 if r compares c with the 64-bit constant v (built in x16), else 0
+	function cmpPtrImmSet(c:Cond, d:Int, r:Int, v:I64) {
+		movI64(16, v);
+		a.cmpR(true, r, 16);
+		a.cset(false, d, cc(c));
+	}
+	// d = 1 if s is (isNullish) or is not undefined or null, else 0: s - undefined <= 1 unsigned (null
+	// is undefined + 1; through x16)
+	function nullishSet(isNullish:Bool, d:Int, s:Int) {
+		movI64(16, Val.UNDEF());
+		a.addSubR(2, true, 16, s, 16);
+		a.cmpI(true, 16, 1);
+		a.cset(false, d, isNullish ? Asm.LS : Asm.HI);
+	}
+	// d = 1 if the low 32 bits of s compare c with 0, else 0
+	function test32Set(c:Cond, d:Int, s:Int) {
+		a.cmpI(false, s, 0);
+		a.cset(false, d, cc(c));
+	}
+	// Helper hid called with args (SsaLower.setArgs), the caller-saved registers not kept (the register
+	// allocator saw a call): its result in helperRet
+	function callHelperArgs(hid:Int, args:Array<HelperArg>) {
+		#if (hxmc.arch == "arm64")
+		SsaLower.setArgs(this, args);
+		#end
+		callHelper(hid);
+	}
+	// building v (useReg) keeps the flags (constants are built by moves)
+	inline function useKeepsFlags(v:Int):Bool return true;
+	// the flags of the low 32 bits of r against 0 (for select)
+	inline function test32(r:Int) a.cmpI(false, r, 0);
+	// d = t if the flags say c, else f (wide: all 64 bits, else the low 32 suffice)
+	inline function select(c:Cond, wide:Bool, d:Int, t:Int, f:Int) a.csel(wide, d, t, f, cc(c));
+	// to l if the low 32 bits of r are negative
+	inline function branchNeg32(r:Int, l:Int) a.tbz(r, 31, l, true);
+	// fd = the uint32 in the low 32 bits of s (UCVTF Dd, Wn)
+	inline function convertUint32ToF64(fd:Int, s:Int) a.b.u32(0x1E630000 | ((s & 31) << 5) | (fd & 31));
+	// to l if the value s is (isInt) or is not a boxed int (through x17, or x16 when s is x17)
+	function branchInt(isInt:Bool, s:Int, l:Int) {
+		cmpTint(s);
+		a.bcond(isInt ? Asm.HS : Asm.LO, l);
+	}
+	// to l if the value s is (isDbl) or is not a double (through x17, or x16 when s is x17)
+	function branchDouble(isDbl:Bool, s:Int, l:Int) {
+		cmpTmin(s);
+		a.bcond(isDbl ? Asm.LO : Asm.HS, l);
+	}
+	// to l if the double in the value s is 0, -0 or NaN (through d0)
+	function branchFalsyDouble(s:Int, l:Int) {
+		a.fmovFromGpr(0, s);
+		a.fcmpZero(0);
+		a.bcond(Asm.EQ, l);
+		a.bcond(Asm.VS, l);
+	}
+	// t = the tag of the value s (sign-extended), for branchTagIn
+	inline function loadTag(t:Int, s:Int) a.asrI(true, t, s, 48);
+	// to l if the tag t (loadTag) compares c with 0x10000 - negTag
+	function branchTagIn(c:Cond, t:Int, negTag:Int, l:Int) {
+		a.cmnI(true, t, negTag);
+		a.bcond(cc(c), l);
+	}
+	// to l if the value s is (isObj) or is not a function, an array or an object (through x16)
+	function branchObject(isObj:Bool, s:Int, l:Int) {
+		a.asrI(true, 16, s, 48);
+		a.addSubI(0, true, 16, 16, 0x10000 - Val.T_FN);
+		a.cmpI(true, 16, Val.T_OBJ - Val.T_FN);
+		a.bcond(isObj ? Asm.LS : Asm.HI, l);
+	}
+	// to l if the value s is (isNullish) or is not undefined or null: s - undefined <= 1 unsigned
+	// (through x16, x17)
+	function branchNullish(isNullish:Bool, s:Int, l:Int) {
+		movI64(17, Val.UNDEF());
+		a.addSubR(2, true, 16, s, 17);
+		a.cmpI(true, 16, 1);
+		a.bcond(isNullish ? Asm.LS : Asm.HI, l);
+	}
+	// d = 1 if x compares c with y (all 64 bits; cmp32RSet: the low 32), else 0; the flags stay those
+	// of the compare
+	function cmpPtrSet(c:Cond, d:Int, x:Int, y:Int) {
+		a.cmpR(true, x, y);
+		a.cset(false, d, cc(c));
+	}
+	function cmp32RSet(c:Cond, d:Int, x:Int, y:Int) {
+		a.cmpR(false, x, y);
+		a.cset(false, d, cc(c));
+	}
+
 	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
@@ -1415,99 +1547,6 @@ class SsaA64 {
 				}
 				putGpr(ins.id, d);
 
-			case SsaOp.CONST_VAL:
-				if (fn.loc[ins.id] == SsaRegAlloc.LOC_REMAT) return;
-				var d = dstGpr(ins.id, 0);
-				movI64(d, ins.imm64);
-				putGpr(ins.id, d);
-
-			case SsaOp.UNBOX_I32:
-				var s = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				if (ins.imm2 == 1) {
-					a.movR(false, d, s); // an int by its field's type (SsaOpt: Heap.fieldTypes)
-				} else {
-					var got = a.newLabel();
-					unboxI32(s, d, deoptLabels[ins.deoptId], got);
-					a.bind(got);
-				}
-				putGpr(ins.id, d);
-
-			case SsaOp.UNBOX_F64:
-				var s = getGpr(ins.a, 0);
-				var fd = dstFpr(ins.id, 0);
-				var isInt = a.newLabel(), got = a.newLabel();
-				cmpTmin(s);
-				a.bcond(Asm.HS, isInt);
-				a.fmovFromGpr(fd, s);
-				a.bind(got);
-				putFpr(ins.id, fd);
-				cold.push(() -> {
-					a.bind(isInt);
-					cmpTint(s);
-					a.bcond(Asm.LO, deoptLabels[ins.deoptId]);
-					a.scvtf(false, fd, s);
-					a.bLabel(got);
-				});
-
-			case SsaOp.BOX_I32:
-				var s = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				a.movR(false, 16, s);
-				boxIntTag(d, 16);
-				putGpr(ins.id, d);
-
-			case SsaOp.BOX_F64:
-				var fs = getFpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				a.fmovToGpr(d, fs);
-				putGpr(ins.id, d);
-
-			case SsaOp.BOX_BOOL:
-				var s = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				a.cmpI(false, s, 0);
-				movI64(16, Val.TRUE());
-				movI64(17, Val.FALSE());
-				a.csel(true, d, 16, 17, Asm.NE);
-				putGpr(ins.id, d);
-
-			case SsaOp.SELECT:
-				var rt = getGpr(ins.b, 16);
-				var rf = getGpr(ins.c, 17);
-				var d = dstGpr(ins.id, 0);
-				if (lastSelectCondId != ins.a) {
-					var rc = getGpr(ins.a, 0);
-					a.cmpI(false, rc, 0);
-					lastSelectCondId = ins.a;
-				}
-				a.csel(ins.rep != SsaRep.I32 && ins.rep != SsaRep.BOOL, d, rt, rf, Asm.NE);
-				putGpr(ins.id, d);
-
-			case SsaOp.USHR_VAL:
-				var r1 = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				var big = a.newLabel(), done = a.newLabel();
-				var bi = fn.insts[ins.b];
-				if (bi.op == SsaOp.CONST_I32) {
-					var k = bi.imm & 31;
-					if (k == 0) a.movR(false, 16, r1);
-					else a.b.u32(0x53007C00 | ((k & 31) << 16) | ((r1 & 31) << 5) | 16);
-				} else {
-					var r2 = getGpr(ins.b, 1);
-					a.dp2(3, false, 16, r1, r2); // lsrv w16, r1, r2 (zero-extends to x16)
-				}
-				a.tbz(16, 31, big, true);
-				boxIntTag(d, 16);
-				a.bind(done);
-				putGpr(ins.id, d);
-				cold.push(() -> {
-					a.bind(big);
-					a.scvtf(true, Asm.D0, 16);
-					a.fmovToGpr(d, Asm.D0);
-					a.bLabel(done);
-				});
-
 			case SsaOp.STR_CHARCODEAT:
 				var rs = getGpr(ins.a, 0), ri = getGpr(ins.b, 1);
 				var d = dstGpr(ins.id, 0);
@@ -1550,110 +1589,6 @@ class SsaA64 {
 				a.ldstR(true, 8, false, true, d, 16, rc, true, 3);
 				movI64(16, Val.TAG_STR());
 				a.logicR(1, true, d, d, 16);
-				putGpr(ins.id, d);
-
-			// ---- Comparisons -> BOOL ----
-			case SsaOp.CMP_VAL_EQ if (identityConstOf(ins.a) || identityConstOf(ins.b)):
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				a.cmpR(true, r1, r2);
-				a.cset(false, d, ins.imm != 0 ? Asm.EQ : Asm.NE);
-				putGpr(ins.id, d);
-
-			case SsaOp.CMP_VAL_EQ:
-				var r1 = getGpr(ins.a, 0), r2 = getGpr(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				var isEq = ins.imm != 0;
-				var slow = a.newLabel(), eqDone = a.newLabel();
-				// Fast identity/int/bool/spec/obj/arr/fn strict equality; cold non-deopting leaf helper for doubles/strings!
-				a.movI(true, 17, 0, 0xFFF90000);
-				a.cmpR(true, r1, 17); a.bcond(Asm.LO, slow);
-				a.cmpR(true, r2, 17); a.bcond(Asm.LO, slow);
-				a.cmpR(true, r1, r2);
-				a.cset(false, d, isEq ? Asm.EQ : Asm.NE);
-				a.bcond(Asm.EQ, eqDone);
-				var strs = a.newLabel();
-				checkTag(r1, 3); a.bcond(Asm.NE, eqDone);
-				checkTag(r2, 3); a.bcond(Asm.EQ, strs);
-				a.bind(eqDone);
-				putGpr(ins.id, d);
-				cold.push(() -> {
-					a.bind(strs);
-					var eqL = a.newLabel(), neL = a.newLabel();
-					emitStrPairEq(r1, r2, eqL, neL, slow);
-					a.bind(eqL);
-					a.movI(false, d, isEq ? 1 : 0, 0);
-					a.bLabel(eqDone);
-					a.bind(neL);
-					a.movI(false, d, isEq ? 0 : 1, 0);
-					a.bLabel(eqDone);
-					a.bind(slow);
-					if (r1 == 1 && r2 == 0) { a.movR(true, 16, 0); a.movR(true, 0, 1); a.movR(true, 1, 16); }
-					else if (r2 == 0) { a.movR(true, 1, 0); if (r1 != 0) a.movR(true, 0, r1); }
-					else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
-					callHelperPreserveCaller(JitA64.H_STRICT_EQ);
-					if (!isEq) { a.cmpI(false, 0, 0); a.cset(false, d, Asm.EQ); }
-					else if (d != 0) a.movR(false, d, 0);
-					a.bLabel(eqDone);
-				});
-
-			case SsaOp.IS_NULLISH:
-				var r1 = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				movI64(16, Val.UNDEF());
-				a.addSubR(2, true, 16, r1, 16);
-				a.cmpI(true, 16, 1);
-				a.cset(false, d, Asm.LS);
-				putGpr(ins.id, d);
-
-			case SsaOp.IS_UNDEF | SsaOp.IS_NULL:
-				var r1 = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				movI64(16, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
-				a.cmpR(true, r1, 16);
-				a.cset(false, d, Asm.EQ);
-				putGpr(ins.id, d);
-
-			case SsaOp.LNOT_BOOL:
-				var r1 = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				a.cmpI(false, r1, 0);
-				a.cset(false, d, Asm.EQ);
-				putGpr(ins.id, d);
-
-			case SsaOp.TRUTHY:
-				getGprIn(ins.a, 0);
-				var notInt = a.newLabel(), notDbl = a.newLabel(), notSpec = a.newLabel(), notStr = a.newLabel(), ret0 = a.newLabel(), done = a.newLabel();
-				var d = dstGpr(ins.id, 0);
-				// Fast 1: INT (>= TAG_INT)
-				cmpTint(0); a.bcond(Asm.LO, notInt);
-				a.cmpI(false, 0, 0); a.cset(false, d, Asm.NE); a.bLabel(done);
-				a.bind(notInt);
-				// Fast 2: DOUBLE (< TAG_MIN) -> truthy iff f != 0.0 && !isNaN(f)
-				cmpTmin(0); a.bcond(Asm.HS, notDbl);
-				a.fmovFromGpr(0, 0); a.fmovFromGpr(1, 31); a.fcmp(0, 1);
-				a.bcond(Asm.EQ, ret0);
-				a.bcond(Asm.VS, ret0);
-				a.movI(false, d, 1, 0); a.bLabel(done);
-				a.bind(ret0);
-				a.movI(false, d, 0, 0); a.bLabel(done);
-				a.bind(notDbl);
-				// Fast 3: SPEC (tag == -2): true iff code == 3 (TRUE) or Symbol (ptr > 5)
-				a.asrI(true, 16, 0, 48);
-				a.cmnI(true, 16, 2); a.bcond(Asm.NE, notSpec);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				a.cmpI(true, 16, 3); a.cset(false, d, Asm.HS); a.bLabel(done);
-				a.bind(notSpec);
-				// Fast 4: STR (tag == -3): truthy iff len != 0
-				a.cmnI(true, 16, 3); a.bcond(Asm.NE, notStr);
-				movI64(17, Val.PTR_MASK());
-				a.logicR(0, true, 16, 0, 17);
-				a.ldst(true, 4, false, false, 16, 16, Val.STR_LEN);
-				a.cmpI(false, 16, 0); a.cset(false, d, Asm.NE); a.bLabel(done);
-				a.bind(notStr);
-				// Fast 5: FN/ARR/OBJ (tags -6..-4): always truthy
-				a.movI(false, d, 1, 0);
-				a.bind(done);
 				putGpr(ins.id, d);
 
 			// ---- Memory: Object slots, Array elements, Globals ----
@@ -2579,114 +2514,6 @@ class SsaA64 {
 				if (d != 0) a.movR(true, d, 0);
 				putGpr(ins.id, d);
 
-			case SsaOp.BIN_VAL_HELPER:
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				callHelper(ins.imm);
-				checkExc();
-				putGpr(ins.id, 0);
-
-			case SsaOp.UNARY_VAL_HELPER:
-				getGprIn(ins.a, 0);
-				callHelper(ins.imm);
-				checkExc();
-				putGpr(ins.id, 0);
-
-			case SsaOp.REL_CMP_H:
-				// both ints: a signed compare inline; anything else: H_REL_CMP (Rt.relCmp; -1 = exception)
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				var slow = a.newLabel(), done = a.newLabel();
-				var cc = switch ins.imm { case SsaCmp.LT: Asm.LT; case SsaCmp.LTE: Asm.LE; case SsaCmp.GT: Asm.GT; case _: Asm.GE; };
-				a.movI(true, 17, 0, 0xFFFF0000);
-				a.cmpR(true, 0, 17); a.bcond(Asm.LO, slow);
-				a.cmpR(true, 1, 17); a.bcond(Asm.LO, slow);
-				a.cmpR(false, 0, 1); a.cset(false, d, cc);
-				a.bind(done);
-				putGpr(ins.id, d);
-				cold.push(() -> {
-					a.bind(slow);
-					a.movI(false, 2, ins.imm, 0);
-					callHelper(JitA64.H_REL_CMP);
-					a.cmpI(false, 0, 0);
-					a.bcond(Asm.LT, excTarget());
-					if (d != 0) a.movR(false, d, 0);
-					a.bLabel(done);
-				});
-
-			case SsaOp.LOOSE_EQ_H:
-				getGprIn(ins.a, 0);
-				getGprIn(ins.b, 1);
-				var d = dstGpr(ins.id, 0);
-				var cc = ins.imm == 1 ? Asm.EQ : Asm.NE;
-				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-				// Fast 0: both in the object family (FN/ARR/OBJ): identity. This op is chosen once the int
-				// speculation deopted, so objects come first.
-				if (!isBoxedInt(ins.a) && !isBoxedInt(ins.b)) {
-					var notObjPair = a.newLabel();
-					a.asrI(true, 16, 0, 48); a.addSubI(0, true, 16, 16, 6);
-					a.cmpI(true, 16, 2); a.bcond(Asm.HI, notObjPair);
-					a.asrI(true, 17, 1, 48); a.addSubI(0, true, 17, 17, 6);
-					a.cmpI(true, 17, 2); a.bcond(Asm.HI, notObjPair);
-					a.cmpR(true, 0, 1); a.cset(false, d, cc); a.bLabel(done);
-					a.bind(notObjPair);
-				}
-				// Fast 1: both INT (>= TAG_INT)
-				// (a side known to hold an int is not tested)
-				a.movI(true, 17, 0, 0xFFFF0000);
-				if (!isBoxedInt(ins.a)) { a.cmpR(true, 0, 17); a.bcond(Asm.LO, notBothInt); }
-				if (!isBoxedInt(ins.b)) { a.cmpR(true, 1, 17); a.bcond(Asm.LO, notBothInt); }
-				a.cmpR(false, 0, 1); a.cset(false, d, cc); a.bLabel(done);
-				a.bind(notBothInt);
-				// Fast 1b: both NUM (INT or DOUBLE: (< TAG_MIN) || (>= TAG_INT))
-				var aIsDbl = a.newLabel(), aGotF = a.newLabel(), bIsDbl = a.newLabel(), bGotF = a.newLabel();
-				a.movI(true, 16, 0, 0xFFF90000);
-				a.cmpR(true, 0, 16); a.bcond(Asm.LO, aIsDbl);
-				a.cmpR(true, 0, 17); a.bcond(Asm.LO, notBothNum);
-				a.scvtf(false, 0, 0); a.bLabel(aGotF);
-				a.bind(aIsDbl); a.fmovFromGpr(0, 0);
-				a.bind(aGotF);
-				a.cmpR(true, 1, 16); a.bcond(Asm.LO, bIsDbl);
-				a.cmpR(true, 1, 17); a.bcond(Asm.LO, notBothNum);
-				a.scvtf(false, 1, 1); a.bLabel(bGotF);
-				a.bind(bIsDbl); a.fmovFromGpr(1, 1);
-				a.bind(bGotF);
-				a.fcmp(0, 1);
-				a.cset(false, d, cc); // ARM64: EQ is Z==1 (false for NaN), NE is Z==0 (true for NaN) — exact IEEE754!
-				a.bLabel(done);
-				a.bind(notBothNum);
-				// Fast 2: both in Object family (FN/ARR/OBJ: signed top16 + 6 <= 2 unsigned)
-				a.asrI(true, 16, 0, 48); a.addSubI(0, true, 16, 16, 6);
-				a.cmpI(true, 16, 2); a.bcond(Asm.HI, notBothObj);
-				a.asrI(true, 17, 1, 48); a.addSubI(0, true, 17, 17, 6);
-				a.cmpI(true, 17, 2); a.bcond(Asm.HI, notBothObj);
-				a.cmpR(true, 0, 1); a.cset(false, d, cc); a.bLabel(done);
-				a.bind(notBothObj);
-				// Fast 3: either is null/undefined ((v - UNDEF) <= 1 unsigned)
-				movI64(16, Val.UNDEF());
-				a.addSubR(2, true, 17, 0, 16); a.cmpI(true, 17, 1); a.bcond(Asm.HI, notANull);
-				a.addSubR(2, true, 17, 1, 16); a.cmpI(true, 17, 1);
-				a.cset(false, d, ins.imm == 1 ? Asm.LS : Asm.HI); a.bLabel(done);
-				a.bind(notANull);
-				a.addSubR(2, true, 17, 1, 16); a.cmpI(true, 17, 1); a.bcond(Asm.HI, slow);
-				a.movI(false, d, ins.imm == 1 ? 0 : 1, 0);
-				a.bind(done);
-				putGpr(ins.id, d);
-				cold.push(() -> {
-					a.bind(slow);
-					callHelper(JitA64.H_LOOSE_EQ);
-					a.cmpI(false, 0, 0);
-					a.bcond(Asm.LT, excTarget());
-					if (ins.imm == 0) {
-						a.cmpI(false, 0, 0);
-						a.cset(false, d, Asm.EQ);
-					} else if (d != 0) {
-						a.movR(false, d, 0);
-					}
-					a.bLabel(done);
-				});
-
 			case SsaOp.NEW_OBJ_H:
 				var inlN = ins.imm == 2 || ins.imm == 8 ? ins.imm : 4;
 				var allocSz = Val.objAllocSize(inlN);
@@ -2990,18 +2817,6 @@ class SsaA64 {
 				a.addSubI(0, true, 16, 16, 6); // FN=-6->0, ARR=-5->1, OBJ=-4->2
 				a.cmpI(true, 16, 2);
 				a.csel(true, d, rRet, rInst, Asm.LS);
-				putGpr(ins.id, d);
-
-			case SsaOp.INSTANCEOF_FAST:
-				var d = dstGpr(ins.id, 0);
-				var retF = a.newLabel(), retT = a.newLabel(), done = a.newLabel();
-				emitInstanceof(ins, retT, retF);
-				a.bind(retT);
-				a.movI(false, d, 1, 0);
-				a.bLabel(done);
-				a.bind(retF);
-				a.movI(false, d, 0, 0);
-				a.bind(done);
 				putGpr(ins.id, d);
 
 			case SsaOp.RX_EXEC_FAST:
