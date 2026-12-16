@@ -80,6 +80,12 @@ class SsaX64 {
 	// Flags of r - TAG_MIN (unsigned: AE = not a double)
 	inline function cmpTmin(r:Int) aluRipConst(Asm.CMP, r, Val.TAG_MIN());
 
+	// A VAL that always holds an int: BOX_I32, or an int constant
+	function isBoxedInt(id:Int):Bool {
+		var x = fn.insts[id];
+		return x.op == SsaOp.BOX_I32 || (x.op == SsaOp.CONST_VAL && (x.imm64 >>> 48).toInt() == 0xFFFF);
+	}
+
 	function cmpTint(r:Int) {
 		aluRipConst(Asm.CMP, r, Val.TAG_INT());
 	}
@@ -2582,12 +2588,12 @@ class SsaX64 {
 				getGprIn(ins.b, Asm.RCX);
 				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
 				var eqCC = ins.imm == 1 ? CC.E : CC.NE;
-				// Fast 1: both INT (>= TAG_INT)
-				cmpTint(Asm.RAX); a.jcc(CC.B, notBothInt);
-				cmpTint(Asm.RCX); a.jcc(CC.B, notBothInt);
-				a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
+				// Fast 1: both INT (>= TAG_INT); a side known to hold an int is not tested
+				if (!isBoxedInt(ins.a)) { cmpTint(Asm.RAX); a.jcc(CC.B, notBothInt); }
+				if (!isBoxedInt(ins.b)) { cmpTint(Asm.RCX); a.jcc(CC.B, notBothInt); }
+				a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
 				a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.RCX);
-				a.cmovRR(eqCC, 4, Asm.RDX, Asm.R11);
+				a.setcc(eqCC, Asm.RDX);
 				a.movRR(4, Asm.RAX, Asm.RDX);
 				a.jmp(done);
 				a.bind(notBothInt);

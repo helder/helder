@@ -149,6 +149,12 @@ class SsaA64 {
 		a.movI(true, sc, 0, 0xFFFF0000);
 		a.cmpR(true, r, sc);
 	}
+	// A VAL that always holds an int: BOX_I32, or an int constant
+	function isBoxedInt(id:Int):Bool {
+		var x = fn.insts[id];
+		return x.op == SsaOp.BOX_I32 || (x.op == SsaOp.CONST_VAL && (x.imm64 >>> 48).toInt() == 0xFFFF);
+	}
+
 	function cmpTmin(r:Int) {
 		var sc = r == 17 ? 16 : 17;
 		a.movI(true, sc, 0, 0xFFF90000);
@@ -2474,9 +2480,10 @@ class SsaA64 {
 				var cc = ins.imm == 1 ? Asm.EQ : Asm.NE;
 				var notBothInt = a.newLabel(), notBothNum = a.newLabel(), notBothObj = a.newLabel(), notANull = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
 				// Fast 1: both INT (>= TAG_INT)
+				// (a side known to hold an int is not tested)
 				a.movI(true, 17, 0, 0xFFFF0000);
-				a.cmpR(true, 0, 17); a.bcond(Asm.LO, notBothInt);
-				a.cmpR(true, 1, 17); a.bcond(Asm.LO, notBothInt);
+				if (!isBoxedInt(ins.a)) { a.cmpR(true, 0, 17); a.bcond(Asm.LO, notBothInt); }
+				if (!isBoxedInt(ins.b)) { a.cmpR(true, 1, 17); a.bcond(Asm.LO, notBothInt); }
 				a.cmpR(false, 0, 1); a.cset(false, d, cc); a.bLabel(done);
 				a.bind(notBothInt);
 				// Fast 1b: both NUM (INT or DOUBLE: (< TAG_MIN) || (>= TAG_INT))
