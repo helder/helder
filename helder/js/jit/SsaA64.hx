@@ -7,6 +7,7 @@ import helder.js.Val;
 import helder.js.jit.JitA64;
 import helder.js.jit.SsaIr;
 import helder.js.jit.SsaOpt;
+import helder.js.jit.SsaLower;
 import helder.js.jit.JitMem;
 import hxmc.I64;
 import hxmc.a64.Asm;
@@ -17,6 +18,7 @@ import hxmc.unsafe.Ptr;
 // Uses SsaRegAlloc over 12 GPRs (x23..x26 callee, x8..x15 caller) + 14 FPRs (d8..d15 callee, d2..d7 caller).
 // Shared cold deopt stubs materialize live bytecode regs[] and resume via Vm.interpLoop (H_DEOPT).
 @:hxmc.unsafe(gc)
+@:allow(helder.js.jit.SsaLower)
 class SsaA64 {
 	static inline var R_REGS = 19;
 	static inline var R_FN   = 20;
@@ -438,6 +440,54 @@ class SsaA64 {
 		a.asrI(true, 16, r, 48);
 		a.cmnI(true, 16, negTag);
 	}
+
+	// SsaLower's operations (see there): a result's register, an operand's (built in x0 when not in
+	// one; the hint is x64's), a deopt's label, untagging and compare-and-branch.
+	inline function defReg(valId:Int):Int return dstGpr(valId, 0);
+	inline function useReg(valId:Int, hint:Int):Int return getGpr(valId, 0);
+	inline function deoptLabel(ins:SsaInst):Int return deoptLabels[ins.deoptId];
+	static inline function cc(c:Cond):Int return c; // Cond is ARM64's numbering
+	// d = the pointer in s, whose tag is known (the low 48 bits)
+	inline function untagKnown(d:Int, s:Int, negTag:Int) {
+		a.logicI(0, true, d, s, -1, 0xFFFF);
+	}
+	// d = the pointer in s, which must carry tag 0x10000 - negTag, else to fail
+	function untagChecked(d:Int, s:Int, negTag:Int, fail:Int) {
+		if (negTag == 4) {
+			checkUntagObj(d, s, fail);
+		} else {
+			checkTag(s, negTag);
+			a.bcond(Asm.NE, fail);
+			a.logicI(0, true, d, s, -1, 0xFFFF);
+		}
+	}
+	// to l if the 32 bits at [base + off] compare c with imm
+	function branch32(c:Cond, base:Int, off:Int, imm:Int, l:Int) {
+		a.ldst(true, 4, false, false, 17, base, off);
+		branch32RI(c, 17, imm, l);
+	}
+	// to l if the low 32 bits of r compare c with imm (built in x16, or x17 when r is x16, where cmp's
+	// immediate cannot hold it)
+	function branch32RI(c:Cond, r:Int, imm:Int, l:Int) {
+		if (imm >= 0 && imm < 4096) {
+			a.cmpI(false, r, imm);
+		} else {
+			var t = r == 16 ? 17 : 16;
+			a.movI(false, t, imm, 0);
+			a.cmpR(false, r, t);
+		}
+		a.bcond(cc(c), l);
+	}
+	inline function load32(d:Int, base:Int, off:Int) a.ldst(true, 4, false, false, d, base, off);
+	inline function newLabel():Int return a.newLabel();
+	inline function bind(l:Int) a.bind(l);
+	inline function jump(l:Int) a.bLabel(l);
+	// Scratch registers (IP0, IP1): a pointer an op untags, a value it loads (branch32 loads into x17,
+	// branch32RI may build its immediate in x16)
+	static inline var scratchPtr = 16;
+	static inline var scratchVal = 17;
+	// Where an operand not in a register is built
+	static inline var scratchUse = 0;
 
 	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
@@ -1053,6 +1103,9 @@ class SsaA64 {
 	}
 
 	function emitInst(ins:SsaInst) {
+		#if (hxmc.arch == "arm64")
+		if (SsaLower.emit(this, ins)) return;
+		#end
 		var p = fn.p;
 		switch ins.op {
 			case SsaOp.NOP:
@@ -1144,21 +1197,6 @@ class SsaA64 {
 				a.scvtf(false, fd, s);
 				putFpr(ins.id, fd);
 
-			case SsaOp.GUARD_OBJ_SHAPE:
-				var s = getGpr(ins.a, 0);
-				var d = dstGpr(ins.id, 0);
-				if (ins.imm2 == 1) {
-					a.logicI(0, true, d, s, -1, 0xFFFF); // proven fresh-object shape: untag-only!
-				} else {
-					var deopt = deoptLabels[ins.deoptId];
-					checkUntagObj(d, s, deopt);
-					a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
-					if (ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-					else { a.movI(false, 16, ins.imm, 0); a.cmpR(false, 17, 16); }
-					a.bcond(Asm.NE, deopt);
-				}
-				putGpr(ins.id, d);
-
 			case SsaOp.SELECT:
 				var rt = getGpr(ins.b, 16);
 				var rf = getGpr(ins.c, 17);
@@ -1201,61 +1239,6 @@ class SsaA64 {
 					a.cbz(false, 17, deopt);
 					a.bLabel(back);
 				});
-
-			case SsaOp.GUARD_OBJ_SHAPES:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				var d = dstGpr(ins.id, 0);
-				checkUntagObj(d, s, deopt);
-				a.ldst(true, 4, false, false, 17, d, Val.OBJ_SHAPE_ID);
-				var ok = a.newLabel();
-				var last = ins.sids.length - 1;
-				for (i in 0...ins.sids.length) {
-					var sid = ins.sids[i];
-					if (sid < 4096) a.cmpI(false, 17, sid);
-					else { a.movI(false, 16, sid, 0); a.cmpR(false, 17, 16); }
-					if (i < last) a.bcond(Asm.EQ, ok);
-					else a.bcond(Asm.NE, deopt);
-				}
-				a.bind(ok);
-				putGpr(ins.id, d);
-
-			case SsaOp.GUARD_ARR:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 5); // T_ARR (-5)
-				a.bcond(Asm.NE, deopt);
-				var d = dstGpr(ins.id, 0);
-				a.logicI(0, true, d, s, -1, 0xFFFF); // Arr*
-				if (ins.imm >= 0) {
-					a.ldst(true, 4, false, false, 17, d, Val.ARR_KIND);
-					a.cmpI(false, 17, ins.imm);
-					a.bcond(Asm.NE, deopt);
-				} else if (ins.imm <= -2) {
-					var mask = -(ins.imm + 2);
-					a.ldst(true, 4, false, false, 17, d, Val.ARR_KIND);
-					var ok = a.newLabel();
-					for (k in 0...8) {
-						if ((mask & (1 << k)) != 0) {
-							a.cmpI(false, 17, k);
-							a.bcond(Asm.EQ, ok);
-						}
-					}
-					a.bLabel(deopt);
-					a.bind(ok);
-				}
-				putGpr(ins.id, d);
-
-			case SsaOp.GUARD_FN_PID:
-				var s = getGpr(ins.a, 0);
-				var deopt = deoptLabels[ins.deoptId];
-				checkTag(s, 6); // T_FN (-6)
-				a.bcond(Asm.NE, deopt);
-				a.logicI(0, true, 16, s, -1, 0xFFFF); // Fn*
-				a.ldst(true, 4, false, false, 17, 16, Val.FN_PROTO_ID);
-				if (ins.imm >= 0 && ins.imm < 4096) a.cmpI(false, 17, ins.imm);
-				else { movI64(16, (ins.imm : I64)); a.cmpR(false, 17, 16); }
-				a.bcond(Asm.NE, deopt);
 
 			case SsaOp.GUARD_CTOR_PROTO:
 				var s = getGpr(ins.a, 0);

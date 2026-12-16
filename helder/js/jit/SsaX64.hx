@@ -7,6 +7,7 @@ import helder.js.Val;
 import helder.js.jit.JitA64;
 import helder.js.jit.SsaIr;
 import helder.js.jit.SsaOpt;
+import helder.js.jit.SsaLower;
 import helder.js.jit.JitMem;
 import hxmc.I64;
 import hxmc.x64.Asm;
@@ -19,6 +20,7 @@ import hxmc.unsafe.Ptr;
 // Uses SsaRegAlloc over GPRs (R15 callee; R8,R9,R10[,RSI,RDI] caller) + FPRs (XMM2..XMM15 SysV / XMM2..XMM5 Win64).
 // Shared cold deopt stubs materialize live bytecode regs[] and resume via Vm.interpLoop (H_DEOPT).
 @:hxmc.unsafe(gc)
+@:allow(helder.js.jit.SsaLower)
 class SsaX64 {
 	// The interpreter register file (Val* regs) lives in a frame slot (slotRegs), so RBX is allocatable.
 	// Deopt stubs alone keep it in RBX, after saving RBX's value to slotRbx (getGpr reads it there).
@@ -420,6 +422,43 @@ class SsaX64 {
 		aluRipConst(Asm.CMP, d, (1 : I64) << 48);
 		a.jcc(CC.AE, fail);
 	}
+
+	// SsaLower's operations (see there): a result's register, an operand's (built in hint when not in
+	// one), a deopt's label, untagging and compare-and-branch.
+	inline function defReg(valId:Int):Int return gdst(valId);
+	inline function useReg(valId:Int, hint:Int):Int return getGpr(valId, hint);
+	inline function deoptLabel(ins:SsaInst):Int return deoptLabels[ins.deoptId];
+	static inline function cc(c:Cond):CC {
+		return switch c {
+			case EQ: CC.E; case NE: CC.NE; case HS: CC.AE; case LO: CC.B; case MI: CC.S; case PL: CC.NS;
+			case VS: CC.O; case VC: CC.NO; case HI: CC.A; case LS: CC.BE; case GE: CC.GE; case LT: CC.L;
+			case GT: CC.G; case LE: CC.LE;
+		}
+	}
+	// d = the pointer in s, whose tag is known to be 0x10000 - negTag
+	function untagKnown(d:Int, s:Int, negTag:Int) {
+		if (d != s) a.movRR(8, d, s);
+		aluRipConst(Asm.SUB, d, (0x10000 - negTag : I64) << 48);
+	}
+	// to l if the 32 bits at [base + off] compare c with imm
+	function branch32(c:Cond, base:Int, off:Int, imm:Int, l:Int) {
+		a.aluMI(Asm.CMP, 4, JitX64.mem(base, off), imm);
+		a.jcc(cc(c), l);
+	}
+	// to l if the low 32 bits of r compare c with imm
+	function branch32RI(c:Cond, r:Int, imm:Int, l:Int) {
+		a.aluRI(Asm.CMP, 4, r, imm);
+		a.jcc(cc(c), l);
+	}
+	inline function load32(d:Int, base:Int, off:Int) a.load(4, d, JitX64.mem(base, off));
+	inline function newLabel():Int return a.newLabel();
+	inline function bind(l:Int) a.bind(l);
+	inline function jump(l:Int) a.jmp(l);
+	// Scratch registers (one here: hold one at a time): a pointer an op untags, a value it loads
+	static inline var scratchPtr = Asm.RCX;
+	static inline var scratchVal = Asm.RCX;
+	// Where an operand not in a register is built when the op needs no particular one
+	static inline var scratchUse = Asm.RAX;
 
 	function callHelper(hid:Int) {
 		loadHelpers(Asm.R11);
@@ -1236,6 +1275,7 @@ class SsaX64 {
 	}
 
 	function emitInst(ins:SsaInst) {
+		if (SsaLower.emit(this, ins)) return;
 		var p = fn.p;
 		switch ins.op {
 			case SsaOp.NOP:
@@ -1351,21 +1391,6 @@ class SsaX64 {
 				a.cvtsi2sd(4, xd, r);
 				putFpr(ins.id, xd);
 
-			case SsaOp.GUARD_OBJ_SHAPE:
-				var d = gdst(ins.id);
-				var src = getGpr(ins.a, d);
-				if (ins.imm2 == 1) {
-					// a fresh object: its tag is T_OBJ
-					if (d != src) a.movRR(8, d, src);
-					aluRipConst(Asm.SUB, d, Val.TAG_OBJ());
-				} else {
-					var deopt = deoptLabels[ins.deoptId];
-					untagChecked(d, src, 4, deopt);
-					a.aluMI(Asm.CMP, 4, JitX64.mem(d, Val.OBJ_SHAPE_ID), ins.imm);
-					a.jcc(CC.NE, deopt);
-				}
-				putGpr(ins.id, d);
-
 			case SsaOp.SELECT:
 				// d is no operand's register (SELECT is never coalesced, see SsaRegAlloc.coalesceSrc)
 				var d = gdst(ins.id);
@@ -1413,52 +1438,6 @@ class SsaX64 {
 					a.jcc(CC.E, deopt);
 					a.jmp(back);
 				});
-
-			case SsaOp.GUARD_OBJ_SHAPES:
-				var d = gdst(ins.id);
-				var src = getGpr(ins.a, d);
-				var deopt = deoptLabels[ins.deoptId];
-				untagChecked(d, src, 4, deopt);
-				a.load(4, Asm.RCX, JitX64.mem(d, Val.OBJ_SHAPE_ID));
-				var ok = a.newLabel();
-				var last = ins.sids.length - 1;
-				for (i in 0...ins.sids.length) {
-					a.aluRI(Asm.CMP, 4, Asm.RCX, ins.sids[i]);
-					if (i < last) a.jcc(CC.E, ok);
-					else a.jcc(CC.NE, deopt);
-				}
-				a.bind(ok);
-				putGpr(ins.id, d);
-
-			case SsaOp.GUARD_ARR:
-				var d = gdst(ins.id);
-				var src = getGpr(ins.a, d);
-				var deopt = deoptLabels[ins.deoptId];
-				untagChecked(d, src, 5, deopt);
-				if (ins.imm >= 0) {
-					a.aluMI(Asm.CMP, 4, JitX64.mem(d, Val.ARR_KIND), ins.imm);
-					a.jcc(CC.NE, deopt);
-				} else if (ins.imm <= -2) {
-					var mask = -(ins.imm + 2);
-					a.load(4, Asm.RCX, JitX64.mem(d, Val.ARR_KIND));
-					var ok = a.newLabel();
-					for (k in 0...8) {
-						if ((mask & (1 << k)) != 0) {
-							a.aluRI(Asm.CMP, 4, Asm.RCX, k);
-							a.jcc(CC.E, ok);
-						}
-					}
-					a.jmp(deopt);
-					a.bind(ok);
-				}
-				putGpr(ins.id, d);
-
-			case SsaOp.GUARD_FN_PID:
-				var s = getGpr(ins.a, Asm.RAX);
-				var deopt = deoptLabels[ins.deoptId];
-				untagChecked(Asm.RCX, s, 6, deopt);
-				a.aluMI(Asm.CMP, 4, JitX64.mem(Asm.RCX, Val.FN_PROTO_ID), ins.imm);
-				a.jcc(CC.NE, deopt);
 
 			case SsaOp.GUARD_CTOR_PROTO:
 				var s = getGpr(ins.a, Asm.RAX);
