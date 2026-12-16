@@ -2650,17 +2650,21 @@ class Rt {
 
 	@:noInline
 	static function relCmpSlow(a:I64, b:I64, op:Int):Bool {
+		if (Val.isStr(a) && Val.isStr(b)) return strRel(a, b, op);
 		var pa = (Val.isObj(a) || Val.isArr(a) || Val.isFn(a)) ? toPrimitive(a, false) : a;
 		if (hasExc || pa == Val.EXC()) return false;
 		var pb = (Val.isObj(b) || Val.isArr(b) || Val.isFn(b)) ? toPrimitive(b, false) : b;
 		if (hasExc || pb == Val.EXC()) return false;
-		if (Val.isStr(pa) && Val.isStr(pb)) {
-			var c = Heap.strCmp(Val.asPtr(pa), Val.asPtr(pb));
-			return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
-		}
+		if (Val.isStr(pa) && Val.isStr(pb)) return strRel(pa, pb, op);
 		var fa = toNum(pa); if (hasExc) return false;
 		var fb = toNum(pb); if (hasExc) return false;
 		return switch op { case 0: fa < fb; case 1: fa <= fb; case 2: fa > fb; case _: fa >= fb; };
+	}
+
+	// a op b for two strings (op: 0 <, 1 <=, 2 >, 3 >=), by code units
+	public static inline function strRel(a:I64, b:I64, op:Int):Bool {
+		var c = Heap.strCmp(Val.asPtr(a), Val.asPtr(b));
+		return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
 	}
 
 	public static function typeofVal(v:I64):I64 {

@@ -78,6 +78,7 @@ class SsaOp {
 	public static inline var MUL_I32         = 34; // wrapping 32-bit Math.imul
 	public static inline var USHR_VAL        = 35; // a = I32, b = I32 -> VAL (int32 if <2^31 else f64!)
 	public static inline var USHR_I32        = 36; // a = I32, b = I32 -> I32 holding the uint32 a >>> b (only for unsigned uses: MOD_U32)
+	public static inline var REL_CMP_H       = 38; // a = VAL, b = VAL, imm = SsaCmp.LT..GTE -> BOOL (ints inline, else H_REL_CMP: may run JS)
 	public static inline var MOD_U32         = 37; // a = I32 as uint32, b = I32 -> I32 a % b (exact: 0 <= result < |b|; deopts if b == 0)
 
 	// Unboxed F64 arithmetic
@@ -190,7 +191,7 @@ class SsaOp {
 		return op == GET_PROP_IC || op == SET_PROP_IC || op == GET_ELEM_IC || op == SET_ELEM_IC
 			|| op == GET_LEN_IC || op == CALL_IC || op == BIN_VAL_HELPER
 			|| op == NEW_OBJ_H || op == NEW_ARR_H || op == CALL_NEW_IC || op == UNARY_VAL_HELPER
-			|| op == LOOSE_EQ_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
+			|| op == LOOSE_EQ_H || op == REL_CMP_H || op == ARR_PUSH_FAST || op == ARR_POP_FAST || op == ALLOC_CTOR_OBJ
 			|| op == RX_EXEC_FAST || op == STR_REPLACE_FAST
 			|| op == POW_F64 || op == MOD_F64 || op == STR_ADD3
 			|| op == NEW_CELL_H || op == CLOSURE_H;
@@ -1137,6 +1138,11 @@ class SsaBuilder {
 				u.deoptId = deoptAt(pc);
 				return u.id;
 			}
+			// A relational compare goes generic once its number paths deopted at pc: twice, or once
+			// on operands that were not doubles (the interpreter marks doubles there as it resumes).
+			function relGeneric(pc:Int):Bool {
+				return p.hasDeoptedPc(pc) || (p.hasDeoptedPc1(pc) && !p.hasSawDbl(pc));
+			}
 			function isF64Hint(valId:Int):Bool {
 				var ins0 = fn.insts[valId];
 				return ins0.rep == SsaRep.F64 || ins0.op == SsaOp.BOX_F64 || (ins0.op == SsaOp.CONST_VAL && Val.isDbl(ins0.imm64));
@@ -1526,7 +1532,10 @@ class SsaBuilder {
 						var va = readVal(rb), vb = readVal(c);
 						var cmp = op - IrOp.LT;
 						var r:SsaInst;
-						if (p.hasSawDbl(pc) || isF64Hint(va) || isF64Hint(vb)) {
+						if (relGeneric(pc)) {
+							r = fn.addInst(b, SsaOp.REL_CMP_H, SsaRep.BOOL);
+							r.a = boxIfNeeded(va); r.b = boxIfNeeded(vb); r.imm = cmp;
+						} else if (p.hasSawDbl(pc) || isF64Hint(va) || isF64Hint(vb)) {
 							var fa = ensureF64(va, pc), fb = ensureF64(vb, pc);
 							r = fn.addInst(b, SsaOp.CMP_F64, SsaRep.BOOL);
 							r.a = fa; r.b = fb; r.imm = cmp;
@@ -2416,6 +2425,14 @@ class SsaBuilder {
 								b.termB = boxIfNeeded(vb);
 								b.termDeopt = deoptAt(pc);
 							}
+						} else if (relGeneric(pc)) {
+							// (a relational compare whose number paths deopted: the generic compare, then a branch)
+							var neg = baseOp >= SsaCmp.NLT;
+							var r = fn.addInst(b, SsaOp.REL_CMP_H, SsaRep.BOOL);
+							r.a = boxIfNeeded(va); r.b = boxIfNeeded(vb); r.imm = neg ? baseOp - SsaCmp.NLT : baseOp;
+							b.term = SsaTerm.BRANCH_BOOL;
+							b.termA = r.id;
+							if (neg) { var t = tTgt; tTgt = fTgt; fTgt = t; }
 						} else {
 							var useF64 = p.hasSawDbl(pc) || isF64Hint(va) || isF64Hint(vb);
 							if (useF64) {

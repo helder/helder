@@ -2492,6 +2492,29 @@ class SsaA64 {
 				checkExc();
 				putGpr(ins.id, 0);
 
+			case SsaOp.REL_CMP_H:
+				// both ints: a signed compare inline; anything else: H_REL_CMP (Rt.relCmp; -1 = exception)
+				getGprIn(ins.a, 0);
+				getGprIn(ins.b, 1);
+				var d = dstGpr(ins.id, 0);
+				var slow = a.newLabel(), done = a.newLabel();
+				var cc = switch ins.imm { case SsaCmp.LT: Asm.LT; case SsaCmp.LTE: Asm.LE; case SsaCmp.GT: Asm.GT; case _: Asm.GE; };
+				a.movI(true, 17, 0, 0xFFFF0000);
+				a.cmpR(true, 0, 17); a.bcond(Asm.LO, slow);
+				a.cmpR(true, 1, 17); a.bcond(Asm.LO, slow);
+				a.cmpR(false, 0, 1); a.cset(false, d, cc);
+				a.bind(done);
+				putGpr(ins.id, d);
+				cold.push(() -> {
+					a.bind(slow);
+					a.movI(false, 2, ins.imm, 0);
+					callHelper(JitA64.H_REL_CMP);
+					a.cmpI(false, 0, 0);
+					a.bcond(Asm.LT, excLabel);
+					if (d != 0) a.movR(false, d, 0);
+					a.bLabel(done);
+				});
+
 			case SsaOp.LOOSE_EQ_H:
 				getGprIn(ins.a, 0);
 				getGprIn(ins.b, 1);

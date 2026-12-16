@@ -2593,6 +2593,37 @@ class SsaX64 {
 				callHelper(ins.imm); checkExc();
 				putGpr(ins.id, Asm.RAX);
 
+			case SsaOp.REL_CMP_H:
+				// both ints: a signed compare inline; anything else: H_REL_CMP (Rt.relCmp; -1 = exception)
+				getGprIn(ins.a, Asm.RAX);
+				getGprIn(ins.b, Asm.RCX);
+				var slow = a.newLabel(), done = a.newLabel();
+				cmpTint(Asm.RAX); a.jcc(CC.B, slow);
+				cmpTint(Asm.RCX); a.jcc(CC.B, slow);
+				var cc = switch ins.imm { case SsaCmp.LT: CC.L; case SsaCmp.LTE: CC.LE; case SsaCmp.GT: CC.G; case _: CC.GE; };
+				a.movRI(4, Asm.RDX, 0); a.movRI(4, Asm.R11, 1);
+				a.aluRR(Asm.CMP, 4, Asm.RAX, Asm.RCX);
+				a.cmovRR(cc, 4, Asm.RDX, Asm.R11);
+				a.movRR(4, Asm.RAX, Asm.RDX);
+				a.bind(done);
+				putGpr(ins.id, Asm.RAX);
+				cold.push(() -> {
+					a.bind(slow);
+					if (win) {
+						a.movRR(8, Asm.RDX, Asm.RCX);
+						a.movRR(8, Asm.RCX, Asm.RAX);
+						a.movRI(4, Asm.R8, ins.imm);
+					} else {
+						a.movRR(8, Asm.RDI, Asm.RAX);
+						a.movRR(8, Asm.RSI, Asm.RCX);
+						a.movRI(4, Asm.RDX, ins.imm);
+					}
+					callHelper(JitA64.H_REL_CMP);
+					a.testRR(4, Asm.RAX, Asm.RAX);
+					a.jcc(CC.S, excLabel);
+					a.jmp(done);
+				});
+
 			case SsaOp.LOOSE_EQ_H:
 				getGprIn(ins.a, Asm.RAX);
 				getGprIn(ins.b, Asm.RCX);
