@@ -183,7 +183,12 @@ class Vm {
 		var narg = p.argCount;
 		var copy = argc < narg ? argc : narg;
 		for (i in 0...copy) Mem.setI64(regs, i * 8, Mem.getI64(args, i * 8));
-		for (i in copy...nregs) Mem.setI64(regs, i * 8, Val.UNDEF());
+		// Compiled code, as a JIT-to-JIT call (FM_LOCAL_CNT), needs only the locals undefined: it writes
+		// a temporary before reading it (the GC scans the register stack conservatively).
+		var jitEntry = Mem.getPtr(meta, Val.FM_ENTRY);
+		var toJit = !jitEntry.isNull() && (!p.virtualArgs || argc <= 8);
+		var fillEnd = toJit && p.localCount < nregs ? p.localCount : nregs;
+		for (i in copy...fillEnd) Mem.setI64(regs, i * 8, Val.UNDEF());
 		Mem.setI64(regs, p.thisReg * 8, self);
 		if (p.virtualArgs && argc <= 8) {
 			for (i in 0...argc) Mem.setI64(regs, (p.vaBaseReg + i) * 8, Mem.getI64(args, i * 8));
@@ -191,8 +196,7 @@ class Vm {
 		}
 
 		// Check if JIT compiled (and re-tier when cold ICs warm up!)
-		var jitEntry = Mem.getPtr(meta, Val.FM_ENTRY);
-		if (!jitEntry.isNull() && (!p.virtualArgs || argc <= 8)) {
+		if (toJit) {
 			if (p.recompileCount < 3 && jitMaybeRecompile != null) {
 				var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
 				Mem.setI32(meta, Val.FM_HOT, hc);
