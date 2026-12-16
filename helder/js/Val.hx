@@ -532,6 +532,7 @@ class Heap {
 	public static inline function bumpEpoch() {
 		protoEpoch++;
 		if (!protoEpochPtr.isNull()) Mem.setI32(protoEpochPtr, 0, protoEpoch);
+		Ir.bumpGlobalEpoch();
 	}
 
 	public static function permAllocZero(bytes:Int):Ptr {

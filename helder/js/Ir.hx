@@ -350,6 +350,12 @@ class Ir {
 		Mem.setI8(globals, GLOB_STATE_OFF - id, GLOB_ASSUMED);
 	}
 
+	// Every proto epoch bump bumps the globals epoch too, so optimized code checks the globals epoch alone
+	// for both kinds of assumption (SsaOpt.run turns its proto epoch guards into globals epoch guards).
+	public static function bumpGlobalEpoch() {
+		if (!globals.isNull()) Mem.setI32(globals, GLOB_EPOCH_OFF, Mem.getI32(globals, GLOB_EPOCH_OFF) + 1);
+	}
+
 	public static inline function noteGlobalWrite(id:Int) {
 		var st = Mem.getU8(globals, GLOB_STATE_OFF - id);
 		if (st == GLOB_ASSUMED) Mem.setI32(globals, GLOB_EPOCH_OFF, Mem.getI32(globals, GLOB_EPOCH_OFF) + 1);

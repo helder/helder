@@ -81,6 +81,13 @@ class SsaOpt {
 	}
 
 	public static function run(fn:SsaFunc) {
+		// A proto epoch guard for the current proto epoch becomes a guard on the current globals epoch, which
+		// every proto epoch bump also bumps (Heap.bumpEpoch): one cheaper guard that GVN shares with the
+		// constant-globals guards. (A guard for a stale epoch keeps failing as before.)
+		for (ins in fn.insts) if (!ins.dead && ins.op == SsaOp.GUARD_EPOCH && ins.imm == Heap.protoEpoch) {
+			ins.op = SsaOp.GUARD_GLOB_EPOCH;
+			ins.imm = Ir.globalEpoch();
+		}
 		if (fn.rpo.length <= 1 && fn.blocks[0].insts.length < 4) return;
 
 		// 0. Fuse single-use chained string concats: H_STR_ADD(H_STR_ADD(x, y), c) -> STR_ADD3(x, y, c)
