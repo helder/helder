@@ -266,8 +266,13 @@ class ProxyRt {
 		Mem.setI64(a4, 8, keyToVal(key));
 		Mem.setI64(a4, 16, val);
 		Mem.setI64(a4, 24, recv);
+		// (the trap's own code starts from sloppy writes; a falsy result is a refused write)
+		var owner = Rt.writeOwner;
+		Rt.writeOwner = -1;
 		var r = Rt.callJsFn(trap, handler, a4, 4);
-		return r == Val.EXC() ? Val.EXC() : val;
+		Rt.writeOwner = owner;
+		if (r == Val.EXC() || Rt.hasExc) return Val.EXC();
+		return Rt.truthy(r) ? val : Rt.refusedWrite(proxy, key, val);
 	}
 
 	public static function trapHas(proxy:I64, key:I64):Bool {
@@ -359,6 +364,10 @@ class ProxyRt {
 			return t;
 		}
 		if (Val.isArr(v)) return Val.ofBool(Rt.arrayIsExtensible(Val.asPtr(v)));
+		if (Val.isFn(v)) {
+			var pr = Mem.getPtr(Val.asPtr(v), Val.FN_PROPS);
+			return Val.ofBool(pr.isNull() || (Rt.getObjFlags(pr) & 1) == 0);
+		}
 		return Val.ofBool(!Val.isObj(v) || (Rt.getObjFlags(Val.asPtr(v)) & 1) == 0);
 	}
 
@@ -387,6 +396,10 @@ class ProxyRt {
 		}
 		if (Val.isObj(v)) Rt.setObjFlags(Val.asPtr(v), Rt.getObjFlags(Val.asPtr(v)) | 1);
 		else if (Val.isArr(v)) Rt.arrayPreventExtensions(Val.asPtr(v));
+		else if (Val.isFn(v)) {
+			var pr = Rt.fnEnsureProps(Val.asPtr(v));
+			Rt.setObjFlags(pr, Rt.getObjFlags(pr) | 1);
+		}
 		return Val.TRUE();
 	}
 
@@ -540,8 +553,13 @@ class ProxyRt {
 					var idx = Rt.parseArrayIdx(kp);
 					if (idx >= 0 && idx >= Mem.getI32(Val.asPtr(t), Val.ARR_LEN)) return Val.TRUE();
 				}
+				// ([[Set]]'s result: false where the write was refused, never a throw for it)
+				var owner = Rt.writeOwner;
+				Rt.writeOwner = -1;
+				Rt.writeRefused = false;
 				var r = Rt.setProp(t, kp, val);
-				return r == Val.EXC() ? Val.EXC() : Val.TRUE();
+				Rt.writeOwner = owner;
+				return r == Val.EXC() ? Val.EXC() : Val.ofBool(!Rt.writeRefused);
 
 			case B_REF_HAS:
 				var t = argAt(0);

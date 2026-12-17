@@ -2788,6 +2788,33 @@ class Heap {
 		}
 	}
 
+	// arrSet's in-place store, where the array takes it as it is (an index it holds, a value of its kind, no
+	// attributes): false where arrSetSlow's work is needed
+	public static inline function arrSetFast(a:Ptr, idx:Int, val:I64):Bool {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		if (!Mem.spanUlt(idx, len)) return false;
+		var data = Mem.getPtr(a, Val.ARR_DATA);
+		if (kind == Val.ELEM_INT && Val.isInt(val)) {
+			Mem.setI32(data, idx * 4, Val.asInt(val));
+			return true;
+		}
+		if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) && Val.isNum(val)) {
+			Mem.setI64(data, idx * 8, Val.ofDbl(Val.toNumFast(val)));
+			return true;
+		}
+		if (kind == Val.ELEM_HOLEY_INT && Val.isInt(val) && Val.asInt(val) != Val.HOLE_I32) {
+			Mem.setI32(data, idx * 4, Val.asInt(val));
+			return true;
+		}
+		if (kind == Val.ELEM_VAL || (kind == Val.ELEM_HOLEY && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0)) {
+			Mem.setI64(data, idx * 8, val);
+			writeBarrierVal(a, val);
+			return true;
+		}
+		return false;
+	}
+
 	public static function arrSet(a:Ptr, idx:Int, val:I64) {
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		var kind = Mem.getI32(a, Val.ARR_KIND);
@@ -2820,7 +2847,7 @@ class Heap {
 		if (idx < 0 || (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) {
 			if (Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) {
 				if (idx < 0) Rt.setProp(Val.ofArr(a), internStr(Rt.intToStrPtr(idx)), val);
-				else Rt.arraySetIndex(a, idx, val);
+				else if (!Rt.arraySetIndex(a, idx, val) && !Rt.hasExc) Rt.refusedWrite(Val.ofArr(a), Ptr.nil(), val);
 				return;
 			}
 		}

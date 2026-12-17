@@ -1394,6 +1394,8 @@ class Vm {
 					var wo = Mem.getI64(regs, a * 8);
 					var wk = Mem.getI64(regs, b * 8);
 					if ((Val.isObj(wo) || Val.isArr(wo) || Val.isFn(wo)) && Rt.inOp(wk, wo)) {
+						// (a with statement's write: sloppy code only)
+						Rt.writeOwner = -1;
 						var r = Rt.setProp(wo, Val.asPtr(wk), Mem.getI64(regs, (a - 1) * 8));
 						if (r == Val.EXC()) {
 							if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }

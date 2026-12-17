@@ -164,6 +164,7 @@ neither side sees the other's later writes.
 | engine, with BigInt64Array, BigUint64Array, DataView's BigInt methods | 31544 | 75.3% |
 | engine, with ES modules (`ModuleRt`) | 32561 | 77.8% |
 | engine, with array element attributes, the mutating Array methods by the spec | 33387 | 79.7% |
+| engine, with strict-mode refused writes, frozen functions | 33615 | 80.3% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -376,6 +377,19 @@ programs, `validate.mjs`), independently, on `jit3`.
    `test262/Interp.hx`; the `#if helder_jit3` branches in the front end.
 
 ## Log
+
+- Dec 17: a refused write throws in strict code (PutValue): a read-only
+  property or element, an accessor without a setter, an object, array or
+  function not extensible, a read-only or non-shrinkable length, a
+  primitive's property, a proxy's falsy `set`. Strictness comes from the
+  write's inline cache (its function's id, `PIC_OWNER`/`EIC_OWNER`), kept
+  in `Rt.writeOwner` by the slow write paths on the branches that can
+  refuse and read only in `Rt.refusedWrite`; inline cache hits never cover
+  a refused write, so the JIT needed no change (the JIT session's design).
+  Reflect.set answers false for a refused write. Functions: writes honour
+  their properties' attributes (they ignored them), freeze/seal/
+  preventExtensions/isFrozen/isSealed/isExtensible. Math.min/max's -0.
+  Not yet: strict `delete` of a non-configurable property (80.3%).
 
 - Dec 17: array elements with attributes (reported by the JIT session):
   an array frozen, sealed or not extensible, or with an element of other

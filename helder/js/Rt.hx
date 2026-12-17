@@ -584,10 +584,13 @@ class Rt {
 	// assignment gives it)
 	public static function callSetter(cell:I64, recv:I64, val:I64):I64 {
 		var st = pairSetter(cell);
-		if (!Val.isFn(st)) return val;
+		if (!Val.isFn(st)) return refusedWrite(recv, Ptr.nil(), val);
 		var a1 = Mem.stack(8);
 		Mem.setI64(a1, 0, val);
+		var prev = writeOwner;
+		writeOwner = -1;
 		var r = callJsFn(st, recv, a1, 1);
+		writeOwner = prev;
 		return r == Val.EXC() ? Val.EXC() : val;
 	}
 
@@ -835,6 +838,26 @@ class Rt {
 		return Val.ofArr(a);
 	}
 
+	// SetIntegrityLevel of a function: its virtual name and length made own properties (to be made not
+	// configurable), its prototype property (not configurable already) read-only when frozen, then its
+	// properties object's
+	static function fnSetIntegrity(f:Ptr, frozen:Bool) {
+		fnMaterialize(f, sName);
+		fnMaterialize(f, sLength);
+		if (frozen && fnHasProtoProp(f)) {
+			fnGetCtorProto(f);
+			setFnProtoReadOnly(f);
+		}
+		setIntegrityLevel(fnEnsureProps(f), frozen);
+	}
+
+	static function fnTestIntegrity(f:Ptr, frozen:Bool):Bool {
+		if (fnVirtual(f, sName) || fnVirtual(f, sLength)) return false;
+		if (frozen && fnHasProtoProp(f) && !fnProtoReadOnly(f)) return false;
+		var pr = Mem.getPtr(f, Val.FN_PROPS);
+		return !pr.isNull() && testIntegrityLevel(pr, frozen);
+	}
+
 	static function arrayTestIntegrity(a:Ptr, frozen:Bool):Bool {
 		var pr = Mem.getPtr(a, Val.ARR_PROPS);
 		if (pr.isNull()) return false;
@@ -872,6 +895,27 @@ class Rt {
 			}
 		}
 		return true;
+	}
+
+	// ---- A write refused ([[Set]] false): a TypeError in strict code (PutValue, ECMA-262 6.2.5.6) ----
+	// Whether the code doing the write is strict comes from the write's inline cache: setPropICSlow and
+	// setElemSlow keep its function's id in writeOwner, looked at only where a write is refused (an inline
+	// cache hit never covers one). A setter's or a proxy trap's own code starts from -1 (not strict) and the
+	// owner is restored after it; `with`'s writes and Reflect.set's are not strict. A builtin's own write
+	// refused sees the last owner: the spec's Set for them throws anyway.
+	public static var writeOwner = -1;
+	// set by every refused write (Reflect.set's result)
+	public static var writeRefused = false;
+
+	static inline function icOwner(ic:Ptr, ownerOff:Int):Int return ic.isNull() ? -1 : Mem.getI32(ic, ownerOff);
+
+	public static function refusedWrite(v:I64, key:Ptr, val:I64):I64 {
+		writeRefused = true;
+		if (writeOwner < 0 || writeOwner >= Ir.protos.length || !Ir.protos[writeOwner].strict) return val;
+		var name = key.isNull() ? "" : Heap.isSymPtr(key) ? Heap.toHx(symToStr(key)) : Heap.toHx(key);
+		var what = Val.isStr(v) ? "string '" + Heap.toHx(Val.asPtr(v)) + "'"
+			: Val.isArr(v) ? "object '[object Array]'" : Val.isFn(v) ? "function" : Val.isObj(v) ? "object '#<Object>'" : Heap.toHx(toStrPtr(v));
+		return throwError("TypeError", "Cannot assign to read only property '" + name + "' of " + what);
 	}
 
 	// whether a prototype chain has a flagged object (header bit 0: an accessor, a read-only property, a host
@@ -912,7 +956,7 @@ class Rt {
 			if (r != Val.HOLE()) {
 				if ((Mem.getU16(cur, -2) & 1) == 0) return Val.HOLE();
 				if (Val.isCell(r)) return callSetter(r, recv, val);
-				return (ownAttrs(cur, key) & Val.A_READONLY) != 0 ? val : Val.HOLE();
+				return (ownAttrs(cur, key) & Val.A_READONLY) != 0 ? refusedWrite(recv, key, val) : Val.HOLE();
 			}
 			curVal = Mem.getI64(cur, Val.OBJ_PROTO);
 		}
@@ -2746,13 +2790,13 @@ class Rt {
 				// (an accessor or a read-only property: only on a flagged object)
 				if (flagged) {
 					if (Val.isCell(own)) return callSetter(own, v, val);
-					if ((ownAttrs(o, key) & Val.A_READONLY) != 0) return val;
+					if ((ownAttrs(o, key) & Val.A_READONLY) != 0) return refusedWrite(v, key, val);
 				}
 			} else {
 				// (the first prototype with the key decides: its setter, a read-only property, else a new own one)
 				var inherited = inheritedSet(Mem.getI64(o, Val.OBJ_PROTO), key, v, val);
 				if (inherited != Val.HOLE()) return inherited;
-				if (flagged && (getObjFlags(o) & Val.DF_NOT_EXTENSIBLE) != 0) return val;
+				if (flagged && (getObjFlags(o) & Val.DF_NOT_EXTENSIBLE) != 0) return refusedWrite(v, key, val);
 			}
 			objSetOwn(o, key, val);
 			if (Heap.isProtoObj(o)) Heap.bumpEpoch();
@@ -2765,54 +2809,66 @@ class Rt {
 					var nl = Val.isInt(val) && Val.asInt(val) >= 0 ? Val.asInt(val) : arrayLengthOf(val);
 					if (nl < 0) return hasExc ? Val.EXC() : val;
 					var cur = Mem.getI32(a, Val.ARR_LEN);
-					if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) arraySetLength(a, nl);
-					else if (nl < cur) Mem.setI32(a, Val.ARR_LEN, nl);
+					if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) {
+						if (!arraySetLength(a, nl)) return refusedWrite(v, key, val);
+					} else if (nl < cur) Mem.setI32(a, Val.ARR_LEN, nl);
 					else if (nl > cur) Heap.arrExtendHoley(a, nl);
+					return val;
 				}
-				return val;
+				// (a typed array's length: an accessor of %TypedArray%.prototype without a setter)
+				return refusedWrite(v, key, val);
 			}
 			var idx = parseArrayIdx(key);
 			if (idx >= 0) {
 				Heap.arrSet(a, idx, val);
 				return hasExc ? Val.EXC() : val;
 			}
-			var pr = Mem.getPtr(a, Val.ARR_PROPS);
-			if (!pr.isNull() && (Mem.getU16(pr, -2) & 1) != 0) {
-				// (an own accessor or read-only property, or an array not extensible: [[Set]]'s slow path)
-				var own = objGetOwnRaw(pr, key);
-				if (own != Val.HOLE()) {
-					var at = ownAttrs(pr, key);
-					if ((at & Val.A_ACCESSOR) != 0) return callSetter(own, v, val);
-					if ((at & Val.A_READONLY) != 0) return val;
-					defineOwnRaw(pr, key, val, at);
-					return val;
-				}
-			}
-			if (pr.isNull() || objGetOwnRaw(pr, key) == Val.HOLE()) {
-				var inherited = inheritedSet(Mem.getI64(a, Val.ARR_PROTO), key, v, val);
-				if (inherited != Val.HOLE()) return inherited;
-				if (!pr.isNull() && (getObjFlags(pr) & Val.DF_NOT_EXTENSIBLE) != 0) return val;
-			}
-			if (pr.isNull()) pr = objBackingPtr(v);
-			objSetOwn(pr, key, val);
+			var r = backingSet(v, Mem.getPtr(a, Val.ARR_PROPS), Mem.getI64(a, Val.ARR_PROTO), key, val);
+			if (r != Val.HOLE()) return r;
+			objSetOwn(objBackingPtr(v), key, val);
 			return val;
 		}
 		if (t == Val.T_FN) {
+			var f = Val.asPtr(v);
 			// (a virtual name or length: not writable)
-			if (fnVirtual(Val.asPtr(v), key)) return val;
-			if (key == sPrototype) {
-				var f = Val.asPtr(v);
-				// (one that has none: an ordinary property)
-				if (!fnHasProtoProp(f)) { objSetOwn(fnEnsureProps(f), key, val); Heap.bumpEpoch(); return val; }
-				if (fnProtoReadOnly(f)) return val;
+			if (fnVirtual(f, key)) return refusedWrite(v, key, val);
+			if (key == sPrototype && fnHasProtoProp(f)) {
+				if (fnProtoReadOnly(f)) return refusedWrite(v, key, val);
+				fnSetProp(f, key, val);
+				return val;
 			}
-			fnSetProp(Val.asPtr(v), key, val);
+			var r = backingSet(v, Mem.getPtr(f, Val.FN_PROPS), fnProtoOf(f), key, val);
+			if (r != Val.HOLE()) return r;
+			fnSetProp(f, key, val);
 			return val;
 		}
 		if (v == Val.UNDEF() || v == Val.NULL()) {
 			return throwError("TypeError", "Cannot set property '" + Heap.toHx(key) + "' of " + (v == Val.NULL() ? "null" : "undefined"));
 		}
-		return val;
+		// (a primitive: a setter its prototypes have, else nothing can be set on it)
+		var pv = getPrototypeOf(v);
+		if (hasExc) return Val.EXC();
+		var inherited = inheritedSet(pv, key, v, val);
+		return inherited != Val.HOLE() ? inherited : refusedWrite(v, key, val);
+	}
+
+	// [[Set]] on an array's or a function's properties object (pr, null while it has none) for a key that is not
+	// an element: its own accessor or read-only property, else the first prototype with the key, else a new one
+	// where it is extensible. HOLE: the caller adds or writes it as a plain property.
+	static function backingSet(v:I64, pr:Ptr, protoVal:I64, key:Ptr, val:I64):I64 {
+		var own = pr.isNull() ? Val.HOLE() : objGetOwnRaw(pr, key);
+		if (own != Val.HOLE()) {
+			if ((Mem.getU16(pr, -2) & 1) == 0) return Val.HOLE();
+			var at = ownAttrs(pr, key);
+			if ((at & Val.A_ACCESSOR) != 0) return callSetter(own, v, val);
+			if ((at & Val.A_READONLY) != 0) return refusedWrite(v, key, val);
+			defineOwnRaw(pr, key, val, at);
+			return val;
+		}
+		var inherited = inheritedSet(protoVal, key, v, val);
+		if (inherited != Val.HOLE()) return inherited;
+		if (!pr.isNull() && (getObjFlags(pr) & Val.DF_NOT_EXTENSIBLE) != 0) return refusedWrite(v, key, val);
+		return Val.HOLE();
 	}
 
 	// Fast 6-way polymorphic GET_PROP IC (Obj, Arr, Str, Fn)
@@ -3268,6 +3324,7 @@ class Rt {
 
 	@:noInline
 	public static function setPropICSlow(v:I64, ic:Ptr, val:I64):I64 {
+		writeOwner = icOwner(ic, Val.PIC_OWNER);
 		var key = Mem.getPtr(ic, Val.PIC_NAME);
 		if (key == sProto) return setProp(v, key, val);
 		if (Val.isObj(v)) {
@@ -3431,6 +3488,9 @@ class Rt {
 	}
 
 	public static inline function setElemIC(obj:I64, key:I64, val:I64, eic:Ptr):I64 {
+		// (an array's element stored in place; everything else, appends included, by setElemSlow, which knows
+		// whether the write is strict)
+		var done = false;
 		if (Val.isArr(obj) && Val.isInt(key)) {
 			var a = Val.asPtr(obj);
 			var idx = Val.asInt(key);
@@ -3438,16 +3498,27 @@ class Rt {
 				Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << Mem.getI32(a, Val.ARR_KIND)));
 				if (idx == Mem.getI32(a, Val.ARR_LEN)) Mem.setI32(eic, Val.EIC_FLAGS, Mem.getI32(eic, Val.EIC_FLAGS) | Val.EIC_F_APPEND);
 			}
-			Heap.arrSet(a, idx, val);
-			return val;
+			// (an array without slow elements cannot refuse an index: an append or a kind change here; a slow
+			// array's, a negative index, a typed array's element (its value's conversion can throw) by setElemSlow)
+			if (Heap.arrSetFast(a, idx, val)) done = true;
+			else if (idx >= 0 && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0 && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) {
+				Heap.arrSetSlow(a, idx, val);
+				done = true;
+			}
 		}
-		return setElemSlow(obj, key, val, eic);
+		return done ? val : setElemSlow(obj, key, val, eic);
 	}
 
 	@:noInline
 	public static function setElemSlow(obj:I64, key:I64, val:I64, eic:Ptr):I64 {
+		// (writeOwner set where the write can be refused: an array's element, setProp, a proxy's trap)
 		if (Val.isArr(obj)) {
+			writeOwner = icOwner(eic, Val.EIC_OWNER);
 			var a = Val.asPtr(obj);
+			if (Val.isInt(key)) {
+				Heap.arrSet(a, Val.asInt(key), val);
+				return hasExc ? Val.EXC() : val;
+			}
 			if (Val.isDbl(key)) {
 				var f = Val.asDbl(key);
 				var idx = Std.int(f);
@@ -3463,12 +3534,14 @@ class Rt {
 				Heap.arrSet(a, idx, val);
 				return val;
 			}
+			writeOwner = icOwner(eic, Val.EIC_OWNER);
 			return setProp(obj, Heap.internStr(ks), val);
 		}
 		if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | Val.EIC_BIT_OBJ);
 		if (Val.isObj(obj)) {
 			if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(obj)) {
 				var kp = toPropKey(key);
+				writeOwner = icOwner(eic, Val.EIC_OWNER);
 				return hasExc ? Val.EXC() : ProxyRt.trapSet(obj, kp, val, obj);
 			}
 			var o = Val.asPtr(obj);
@@ -3490,7 +3563,10 @@ class Rt {
 				var ks = (Val.isStr(key) || Val.isSym(key)) ? Val.asPtr(key) : toStrPtr(key);
 				if (hasExc) return Val.EXC();
 				// (an own accessor or read-only property, an inherited one for a new key: [[Set]]'s slow path)
-				if ((Mem.getU16(o, -2) & 1) != 0 || chainFlagged(Mem.getI64(o, Val.OBJ_PROTO))) return setProp(obj, Heap.internStr(ks), val);
+				if ((Mem.getU16(o, -2) & 1) != 0 || chainFlagged(Mem.getI64(o, Val.OBJ_PROTO))) {
+					writeOwner = icOwner(eic, Val.EIC_OWNER);
+					return setProp(obj, Heap.internStr(ks), val);
+				}
 				if (!Heap.isProtoObj(o)) {
 					var si = Heap.parseSmallIdx(ks);
 					if (si >= 0) { Heap.objSetElemFast(o, si, val); return val; }
@@ -3502,6 +3578,7 @@ class Rt {
 				var ks = Val.asPtr(key);
 				var ik = (Mem.getI32(ks, Val.STR_FLAGS) & Val.STR_FLAG_INTERN) != 0 ? ks : Heap.internStr(ks);
 				if ((Mem.getU16(o, -2) & 1) != 0 || chainFlagged(Mem.getI64(o, Val.OBJ_PROTO)) && Heap.shapeFind(Mem.getPtr(o, Val.OBJ_SHAPE), ik) < 0) {
+					writeOwner = icOwner(eic, Val.EIC_OWNER);
 					return setProp(obj, ik, val);
 				}
 				var sl = objSetOwn(o, ik, val);
@@ -3531,6 +3608,8 @@ class Rt {
 		}
 		var ks = Val.isSym(key) ? Val.asPtr(key) : toStrPtr(key);
 		if (hasExc) return Val.EXC();
+		// (the key's conversion can have run code that did writes of its own)
+		writeOwner = icOwner(eic, Val.EIC_OWNER);
 		return setProp(obj, Heap.internStr(ks), val);
 	}
 
@@ -6625,6 +6704,7 @@ class Rt {
 				var a = argAt(args, argc, 0);
 				if (Val.isObj(a)) setIntegrityLevel(Val.asPtr(a), bid == B_OBJ_FREEZE);
 				else if (Val.isArr(a)) return arraySetIntegrity(Val.asPtr(a), bid == B_OBJ_FREEZE);
+				else if (Val.isFn(a)) fnSetIntegrity(Val.asPtr(a), bid == B_OBJ_FREEZE);
 				return a;
 			case B_OBJ_PREVENTEXT:
 				var a = argAt(args, argc, 0);
@@ -6635,6 +6715,7 @@ class Rt {
 			case B_OBJ_ISFROZEN | B_OBJ_ISSEALED:
 				var a = argAt(args, argc, 0);
 				if (Val.isArr(a)) return Val.ofBool(arrayTestIntegrity(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
+				if (Val.isFn(a)) return Val.ofBool(fnTestIntegrity(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
 				if (!Val.isObj(a)) return Val.TRUE();
 				return Val.ofBool(testIntegrityLevel(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
 			case B_OBJ_ISEXT:
