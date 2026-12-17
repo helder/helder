@@ -1569,7 +1569,7 @@ class SsaOpt {
 								eligible = (canHoistGuard || !checkedVals.exists(ins.a)) && (L.killMask & KILL_SHAPE) == 0;
 								needsGuardDeopt = true;
 
-							case SsaOp.GUARD_STR:
+							case SsaOp.GUARD_STR | SsaOp.GUARD_NUM:
 								eligible = canHoistGuard || !checkedVals.exists(ins.a);
 								needsGuardDeopt = true;
 
@@ -1698,6 +1698,7 @@ class SsaOpt {
 	static inline var GK_SEL = 34; // "sel"
 	static inline var GK_GG = 35; // GUARD_DEPS
 	static inline var GK_GSL = 36; // GUARD_SLOT
+	static inline var GK_GNUM = 37; // "gnum"
 
 	// Fill a GVN key: a tag (GK_*) and up to five ints (unused ones 0). (True, for use in expressions.)
 	static inline function setKey(k:Array<Int>, tag:Int, a:Int, b:Int, c:Int, d:Int, e:Int):Bool {
@@ -2495,6 +2496,15 @@ class SsaOpt {
 							continue;
 						}
 						hasKey = setKey(kb, GK_GSTR, ins.a, 0, 0, 0, 0);
+						noResultGuard = true;
+					case SsaOp.GUARD_NUM:
+						var ai = fn.insts[ins.a];
+						if (ai.op == SsaOp.BOX_I32 || ai.op == SsaOp.BOX_F64 || (ai.op == SsaOp.CONST_VAL && Val.isNum(ai.imm64))) {
+							ins.dead = true;
+							anyDead = true;
+							continue;
+						}
+						hasKey = setKey(kb, GK_GNUM, ins.a, 0, 0, 0, 0);
 						noResultGuard = true;
 					case SsaOp.GUARD_PROTO_OBJ:
 						hasKey = setKey(kb, GK_GPO, shapeEp, ins.a, ins.imm, 0, 0);

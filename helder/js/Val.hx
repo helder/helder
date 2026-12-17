@@ -59,7 +59,9 @@ class Val {
 	public static inline function isArr(v:I64):Bool  return tagOf(v) == T_ARR;
 	public static inline function isFn(v:I64):Bool   return tagOf(v) == T_FN;
 	public static inline function isCell(v:I64):Bool return tagOf(v) == T_CELL;
-	public static inline function isSym(v:I64):Bool  return tagOf(v) == T_SPEC && (v & PTR_MASK()) > (5 : I64);
+	// (a symbol and a BigInt are both T_SPEC pointers: their GC kinds tell them apart)
+	public static inline function isSym(v:I64):Bool  return tagOf(v) == T_SPEC && (v & PTR_MASK()) > (5 : I64) && Mem.getU8(asPtr(v), -4) == GC_SYM;
+	public static inline function isBigInt(v:I64):Bool return tagOf(v) == T_SPEC && (v & PTR_MASK()) > (5 : I64) && Mem.getU8(asPtr(v), -4) == GC_BIGINT;
 	public static inline function isBool(v:I64):Bool return v == FALSE() || v == TRUE();
 	public static inline function isNullish(v:I64):Bool return v == UNDEF() || v == NULL();
 	public static inline function isPtr(v:I64):Bool {
@@ -391,6 +393,12 @@ class Val {
 	public static inline var GC_ITER      = 8;
 	public static inline var GC_SYM       = 9;
 	public static inline var GC_ROPE      = 10;
+	// A BigInt (T_SPEC | ptr, as a symbol): [0]=limb count(i32), [4]=negative(i32), [8]=0 (where a string's or
+	// symbol's flags are: never a symbol's), [16..]=limbs (i32, 30 bits each, the least first; BigNum's)
+	public static inline var GC_BIGINT    = 11;
+	public static inline var BIG_COUNT    = 0;
+	public static inline var BIG_NEG      = 4;
+	public static inline var BIG_LIMBS    = 16;
 	public static inline var GC_OBJ_ALLOC = OBJ_SIZE + GC_HDR; // 88
 	public static inline var GC_ARR_ALLOC = ARR_SIZE + GC_HDR; // 96
 	public static inline var GC_FN_ALLOC  = FN_SIZE + GC_HDR;  // 72
@@ -1097,6 +1105,21 @@ class Heap {
 	public static inline function strLen(s:Ptr):Int return Mem.getI32(s, Val.STR_LEN);
 	public static inline function strIsU16(s:Ptr):Bool return (Mem.getI32(s, Val.STR_FLAGS) & Val.STR_FLAG_UTF16) != 0;
 	public static inline function isSymPtr(p:Ptr):Bool return !p.isNull() && (Mem.getI32(p, Val.STR_FLAGS) & Val.STR_FLAG_SYMBOL) != 0;
+
+	// a BigInt's cell for n (a leaf: nothing in it for the GC to trace)
+	public static function newBigInt(n:BigNum):Ptr {
+		var count = n.mag.length;
+		var p = allocGcZero(Val.BIG_LIMBS + count * 4, Val.GC_BIGINT);
+		Mem.setI32(p, Val.BIG_COUNT, count);
+		Mem.setI32(p, Val.BIG_NEG, n.neg ? 1 : 0);
+		for (i in 0...count) Mem.setI32(p, Val.BIG_LIMBS + i * 4, n.mag[i]);
+		return p;
+	}
+
+	public static function bigIntOf(p:Ptr):BigNum {
+		var count = Mem.getI32(p, Val.BIG_COUNT);
+		return new BigNum(Mem.getI32(p, Val.BIG_NEG) != 0, [for (i in 0...count) Mem.getI32(p, Val.BIG_LIMBS + i * 4)]);
+	}
 
 	public static function newSym(desc:Ptr, gkey:Ptr, isPrivate:Bool = false):Ptr {
 		var id = nextSymId++;

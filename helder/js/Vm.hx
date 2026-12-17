@@ -656,10 +656,11 @@ class Vm {
 					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(r)));
 				case IrOp.POST_INC | IrOp.POST_DEC:
 					var rawV = Mem.getI64(regs, b * 8);
-					var oldV = Val.isNum(rawV) ? rawV : Val.ofNum(Rt.toNum(rawV));
+					var oldV = Val.isNum(rawV) ? rawV : Rt.numericUnary(IrOp.TO_NUM, rawV);
 					Mem.setI64(regs, a * 8, oldV);
 					var delta = op == IrOp.POST_INC ? 1 : -1;
-					Mem.setI64(regs, b * 8, Val.isInt(oldV) ? Rt.addVals(oldV, Val.ofInt(delta)) : Val.ofDbl(Val.asDbl(oldV) + delta));
+					if (Val.isNum(oldV)) Mem.setI64(regs, b * 8, Val.isInt(oldV) ? Rt.addVals(oldV, Val.ofInt(delta)) : Val.ofDbl(Val.asDbl(oldV) + delta));
+					else if (oldV != Val.EXC()) Mem.setI64(regs, b * 8, Rt.numericUnary(delta > 0 ? IrOp.INC : IrOp.DEC, oldV));
 
 				case IrOp.ADD_INT:
 					var va = Mem.getI64(regs, b * 8);
@@ -722,26 +723,36 @@ class Vm {
 					Mem.setI64(regs, a * 8, Rt.modVals(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8)));
 
 				case IrOp.POW:
-					Mem.setI64(regs, a * 8, Val.ofNum(Rt.numberPow(Rt.toNum(Mem.getI64(regs, b * 8)), Rt.toNum(Mem.getI64(regs, c * 8)))));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					Mem.setI64(regs, a * 8, Val.isNum(va) && Val.isNum(vb) ? Val.ofNum(Rt.numberPow(Val.toNumFast(va), Val.toNumFast(vb))) : Rt.numericBinary(op, va, vb));
 
+				// (an operand that is not a number: Rt.numericBinary, BigInts included)
 				case IrOp.BAND:
-					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(Mem.getI64(regs, b * 8)) & Rt.toInt32(Mem.getI64(regs, c * 8))));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					Mem.setI64(regs, a * 8, Val.isInt(va) && Val.isInt(vb) ? Val.ofInt(Val.asInt(va) & Val.asInt(vb)) : Rt.numericBinary(op, va, vb));
 
 				case IrOp.BOR:
-					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(Mem.getI64(regs, b * 8)) | Rt.toInt32(Mem.getI64(regs, c * 8))));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					Mem.setI64(regs, a * 8, Val.isInt(va) && Val.isInt(vb) ? Val.ofInt(Val.asInt(va) | Val.asInt(vb)) : Rt.numericBinary(op, va, vb));
 
 				case IrOp.BXOR:
-					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(Mem.getI64(regs, b * 8)) ^ Rt.toInt32(Mem.getI64(regs, c * 8))));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					Mem.setI64(regs, a * 8, Val.isInt(va) && Val.isInt(vb) ? Val.ofInt(Val.asInt(va) ^ Val.asInt(vb)) : Rt.numericBinary(op, va, vb));
 
 				case IrOp.SHL:
-					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(Mem.getI64(regs, b * 8)) << (Rt.toInt32(Mem.getI64(regs, c * 8)) & 31)));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					Mem.setI64(regs, a * 8, Val.isInt(va) && Val.isInt(vb) ? Val.ofInt(Val.asInt(va) << (Val.asInt(vb) & 31)) : Rt.numericBinary(op, va, vb));
 
 				case IrOp.SAR:
-					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(Mem.getI64(regs, b * 8)) >> (Rt.toInt32(Mem.getI64(regs, c * 8)) & 31)));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					Mem.setI64(regs, a * 8, Val.isInt(va) && Val.isInt(vb) ? Val.ofInt(Val.asInt(va) >> (Val.asInt(vb) & 31)) : Rt.numericBinary(op, va, vb));
 
 				case IrOp.SHR:
-					var u = ((Rt.toInt32(Mem.getI64(regs, b * 8)) : I64) & Val.LOW32()) >>> (Rt.toInt32(Mem.getI64(regs, c * 8)) & 31);
-					Mem.setI64(regs, a * 8, u <= (0x7FFFFFFF : I64) ? Val.ofInt(u.toInt()) : Val.ofDbl((u.toInt() : Float) + 4294967296.0));
+					var va = Mem.getI64(regs, b * 8), vb = Mem.getI64(regs, c * 8);
+					if (Val.isInt(va) && Val.isInt(vb)) {
+						var u = ((Val.asInt(va) : I64) & Val.LOW32()) >>> (Val.asInt(vb) & 31);
+						Mem.setI64(regs, a * 8, u <= (0x7FFFFFFF : I64) ? Val.ofInt(u.toInt()) : Val.ofDbl((u.toInt() : Float) + 4294967296.0));
+					} else Mem.setI64(regs, a * 8, Rt.numericBinary(op, va, vb));
 
 				case IrOp.NEG:
 					var v = Mem.getI64(regs, b * 8);
@@ -750,17 +761,19 @@ class Vm {
 						if (iv == 0) Mem.setI64(regs, a * 8, Val.ofDbl(-0.0));
 						else if (iv == -2147483647 - 1) Mem.setI64(regs, a * 8, Val.ofDbl(2147483648.0));
 						else Mem.setI64(regs, a * 8, Val.ofInt(-iv));
-					} else {
-						if (Val.isDbl(v)) p.markDbl(pc - 1);
-						Mem.setI64(regs, a * 8, Val.ofDbl(-Rt.toNum(v)));
-					}
+					} else if (Val.isDbl(v)) {
+						p.markDbl(pc - 1);
+						Mem.setI64(regs, a * 8, Val.ofDbl(-Val.asDbl(v)));
+					} else Mem.setI64(regs, a * 8, Rt.numericUnary(IrOp.NEG, v));
 
+				// (unary +, ToNumber: a BigInt is a TypeError; TO_NUM, a postfix ++'s ToNumeric: a BigInt stays one)
 				case IrOp.POS | IrOp.TO_NUM:
 					var v = Mem.getI64(regs, b * 8);
-					Mem.setI64(regs, a * 8, Val.isNum(v) ? v : Val.ofNum(Rt.toNum(v)));
+					Mem.setI64(regs, a * 8, Val.isNum(v) ? v : Rt.numericUnary(op, v));
 
 				case IrOp.BNOT:
-					Mem.setI64(regs, a * 8, Val.ofInt(~Rt.toInt32(Mem.getI64(regs, b * 8))));
+					var v = Mem.getI64(regs, b * 8);
+					Mem.setI64(regs, a * 8, Val.isInt(v) ? Val.ofInt(~Val.asInt(v)) : Rt.numericUnary(IrOp.BNOT, v));
 
 				case IrOp.LNOT:
 					Mem.setI64(regs, a * 8, Val.ofBool(!Rt.truthy(Mem.getI64(regs, b * 8))));
@@ -774,7 +787,7 @@ class Vm {
 						var iv = Val.asInt(v);
 						Mem.setI64(regs, a * 8, iv != 0x7FFFFFFF ? Val.ofInt(iv + 1) : Val.ofDbl(2147483648.0));
 					} else {
-						Mem.setI64(regs, a * 8, Val.ofNum(Rt.toNum(v) + 1.0));
+						Mem.setI64(regs, a * 8, Rt.numericUnary(IrOp.INC, v));
 					}
 
 				case IrOp.DEC:
@@ -783,7 +796,7 @@ class Vm {
 						var iv = Val.asInt(v);
 						Mem.setI64(regs, a * 8, iv != -2147483647 - 1 ? Val.ofInt(iv - 1) : Val.ofDbl(-2147483649.0));
 					} else {
-						Mem.setI64(regs, a * 8, Val.ofNum(Rt.toNum(v) - 1.0));
+						Mem.setI64(regs, a * 8, Rt.numericUnary(IrOp.DEC, v));
 					}
 
 				// ---- Comparisons ----
@@ -1093,7 +1106,8 @@ class Vm {
 				case IrOp.INC_UPVAL:
 					var cell = Mem.getPtr(upvals, c * 8);
 					var v = Mem.getI64(cell, 0);
-					Mem.setI64(cell, 0, Val.isInt(v) && Val.asInt(v) != 0x7FFFFFFF ? Val.ofInt(Val.asInt(v) + 1) : Val.ofNum(Rt.toNum(v) + 1.0));
+					var nv = Val.isInt(v) && Val.asInt(v) != 0x7FFFFFFF ? Val.ofInt(Val.asInt(v) + 1) : Rt.numericUnary(IrOp.INC, v);
+					if (nv != Val.EXC()) { Mem.setI64(cell, 0, nv); Heap.writeBarrierVal(cell, nv); }
 
 				case IrOp.CLOSURE:
 					Mem.setI64(regs, a * 8, makeClosure(c, p, regs, upvals));

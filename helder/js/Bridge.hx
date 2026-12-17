@@ -310,6 +310,10 @@ class Bridge {
 		if (Std.isOfType(v, Int)) return Val.ofInt((v : Int));
 		if (Std.isOfType(v, Float)) return Val.ofNum((v : Float));
 		if (Std.isOfType(v, String)) return Val.ofStr(Heap.fromHx((v : String)));
+		if (Std.isOfType(v, helder.js.BigInts.JsBigInt)) {
+			var jb:helder.js.BigInts.JsBigInt = v;
+			return BigIntRt.make(new BigNum(jb.neg, jb.mag.copy()));
+		}
 		if (Std.isOfType(v, JsFunction)) {
 			var jf:JsFunction = v;
 			// If this JsFunction is a wrapper around a VM Fn, unwrap it directly!
@@ -413,6 +417,10 @@ class Bridge {
 		if (Val.isInt(v)) return Val.asInt(v);
 		if (Val.isDbl(v)) return Val.asDbl(v);
 		if (Val.isStr(v)) return Heap.toHx(Val.asPtr(v));
+		if (Val.isBigInt(v)) {
+			var n = BigIntRt.num(v);
+			return new helder.js.BigInts.JsBigInt(n.neg, n.mag);
+		}
 		if (Val.isObj(v)) {
 			var h = Host.getHostObj(v);
 			if (h != null) return h;

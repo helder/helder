@@ -963,7 +963,8 @@ class Parser extends Emitter {
 				else {
 					emitOp(Op.push_const);
 					#if helder_jit3
-					fail("BigInt not supported");
+					// (the engine's: Ir makes the value)
+					emitInt(fd.consts.push(helder.js.BigNum.parse(big)) - 1);
 					#else
 					emitInt(fd.consts.push(BigInts.parse(big)) - 1);
 					#end
