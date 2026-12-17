@@ -52,11 +52,7 @@ class JitX64 extends JsMasmX64 {
 	inline function slotTmp0():Int return slotBase - 16;
 	inline function slotTmp1():Int return slotBase - 24;
 	inline function slotTmp2():Int return slotBase - 32;
-	inline function slotTmp3():Int return slotBase - 40;
-	inline function slotTmp4():Int return slotBase - 48;
 	inline function slotOsrCnt():Int return slotBase - 56; // loop-header passes left before trying Tier 2 (osrT2)
-
-	static inline var isWin:Bool = false;
 
 	static inline function isWindows():Bool return hxmc.Platform.os() == 2;
 
@@ -460,12 +456,6 @@ class JitX64 extends JsMasmX64 {
 		if (pinVreg >= 0) a.load(8, R_PIN0, mem(R_REGS, pinVreg * 8));
 	}
 
-	// Box signed 32-bit int in r (low 32 bits) into NaN-boxed Val in r
-	function boxInt32(r:Int) {
-		a.movRR(4, r, r); // zero-extend low 32 bits to 64 bits
-		a.aluRR(Asm.OR, 8, r, R_TINT);
-	}
-
 	// At a loop header: count a pass, and after OSR_T2_ITERS in this call ask hOsrT2 to run the rest of
 	// the call in Tier 2 (every register is in regs here but the pinned one). Its result is the call's.
 	function emitOsrT2Check(pc:Int) {
@@ -501,28 +491,6 @@ class JitX64 extends JsMasmX64 {
 		movI64(Asm.R11, Val.EXC());
 		a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.R11);
 		a.jcc(CC.E, excLabel);
-	}
-
-	// ptrReg = a Str*, flagsReg = its STR_FLAGS: continues with ptrReg a flat Latin-1 string (for a rope, its
-	// flat copy, made by the H_STR_FLAT stub the first time), else (UTF-16) jumps to slow. Clobbers R11.
-	function emitStrLatin1(ptrReg:Int, flagsReg:Int, slow:Int) {
-		var ropeL = a.newLabel(), back = a.newLabel();
-		a.testRI(4, flagsReg, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE); a.jcc(CC.NE, ropeL);
-		a.bind(back);
-		addCold(() -> {
-			var flatL = a.newLabel();
-			a.bind(ropeL);
-			a.testRI(4, flagsReg, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
-			a.load(8, Asm.R11, mem(ptrReg, Val.STR_ROPE_R));
-			a.testRR(8, Asm.R11, Asm.R11); a.jcc(CC.E, flatL);
-			a.movRR(8, Asm.R11, ptrReg);
-			a.callM(mem(R_HELP, JitA64.H_STR_FLAT * 8));
-			a.movRR(8, ptrReg, Asm.R11);
-			a.jmp(back);
-			a.bind(flatL);
-			a.load(8, ptrReg, mem(ptrReg, Val.STR_ROPE_L));
-			a.jmp(back);
-		});
 	}
 
 	function addCold(fn:Void -> Void) {
@@ -848,32 +816,6 @@ class JitX64 extends JsMasmX64 {
 			JitA64.totalCodeBytes += a.b.len;
 		}
 		return ptr;
-	}
-
-	// ---- Unbox double/int into XMM0 / XMM1; jumps to slow if non-number ----
-	function unboxToXmm(rVal:Int, xmm:Int, slow:Int) {
-		var isDbl = a.newLabel(), done = a.newLabel();
-		a.aluRR(Asm.CMP, 8, rVal, R_TMIN);
-		a.jcc(CC.B, isDbl);
-		a.aluRR(Asm.CMP, 8, rVal, R_TINT);
-		a.jcc(CC.B, slow);
-		a.cvtsi2sd(4, xmm, rVal);
-		a.jmp(done);
-		a.bind(isDbl);
-		a.movqXR(xmm, rVal);
-		a.bind(done);
-	}
-
-	// Box double in XMM0 -> RAX (canonicalize NaN!)
-	function boxXmm0() {
-		var isNan = a.newLabel(), done = a.newLabel();
-		a.ucomisdRR(Asm.XMM0, Asm.XMM0);
-		a.jcc(CC.P, isNan);
-		a.movqRX(Asm.RAX, Asm.XMM0);
-		a.jmp(done);
-		a.bind(isNan);
-		movI64(Asm.RAX, Val.CANON_NAN());
-		a.bind(done);
 	}
 
 	function emitOp(pc:Int, op:Int, ra:Int, rb:Int, c:Int) {
@@ -1461,75 +1403,6 @@ class JitX64 extends JsMasmX64 {
 		a.jmp(dictProbe);
 	}
 
-	// ---- Direct Polymorphic JS-to-JS Call (any already-JIT'd non-ctor JS function!) ----
-	function emitPolyCallChecked(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, slow:Int, done:Int) {
-		loadV(Asm.RAX, fnReg);
-		checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN (-6)
-		untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-		a.load(4, Asm.RDX, mem(Asm.RCX, Val.FN_PROTO_ID));
-		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, slow); // negative protoId -> builtin -> slow
-		a.load(8, Asm.R8, mem(Asm.RCX, Val.FN_META)); // R8 = FnMeta*
-		a.load(4, Asm.RDX, mem(Asm.R8, Val.FM_FLAGS));
-		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.NE, slow); // class ctor / needsNewTarget -> slow
-		a.load(8, Asm.R10, mem(Asm.R8, Val.FM_ENTRY));
-		a.testRR(8, Asm.R10, Asm.R10); a.jcc(CC.E, slow); // not yet JIT-compiled -> slow
-
-		// Save old RSP, Fn*, FnMeta*, jitEntry in RBP-relative slots
-		a.store(8, mem(Asm.RBP, slotTmp0()), Asm.RSP);
-		a.store(8, mem(Asm.RBP, slotTmp1()), Asm.RCX);
-		a.store(8, mem(Asm.RBP, slotTmp2()), Asm.R8);
-		a.store(8, mem(Asm.RBP, slotTmp3()), Asm.R10);
-
-		// Allocate dynamic callee frame on native stack (FM_FRAME_BYTES is 16-aligned!)
-		var extraShadow = win ? 32 : 0;
-		a.load(4, Asm.RDX, mem(Asm.R8, Val.FM_FRAME_BYTES)); // zero-extended 32->64
-		if (extraShadow > 0) a.aluRI(Asm.ADD, 8, Asm.RDX, extraShadow);
-		a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.RDX);
-		a.lea(8, Asm.R9, mem(Asm.RSP, extraShadow)); // R9 = calleeRegs
-
-		// Fill 0..localCount-1 with UNDEF
-		a.load(4, Asm.RCX, mem(Asm.R8, Val.FM_LOCAL_CNT));
-		var fillEnd = a.newLabel(), fillLoop = a.newLabel();
-		a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, fillEnd);
-		movI64(Asm.RAX, Val.UNDEF());
-		a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
-		a.bind(fillLoop);
-		a.store(8, mem(Asm.R9, 0, Asm.RDX, 8), Asm.RAX);
-		a.aluRI(Asm.ADD, 4, Asm.RDX, 1);
-		a.aluRR(Asm.CMP, 4, Asm.RDX, Asm.RCX);
-		a.jcc(CC.B, fillLoop);
-		a.bind(fillEnd);
-
-		// Copy 0..min(nargs, argCount)-1 args
-		if (nargs > 0) {
-			a.load(4, Asm.RCX, mem(Asm.R8, Val.FM_ARG_COUNT));
-			for (i in 0...nargs) {
-				var skipA = a.newLabel();
-				a.aluRI(Asm.CMP, 4, Asm.RCX, i);
-				a.jcc(CC.BE, skipA);
-				loadV(Asm.RAX, argBase + i);
-				a.store(8, mem(Asm.R9, i * 8), Asm.RAX);
-				a.bind(skipA);
-			}
-		}
-		// Set callee `this`
-		a.load(4, Asm.RCX, mem(Asm.R8, Val.FM_THIS_REG));
-		if (isMethod) loadV(Asm.RAX, rb) else movI64(Asm.RAX, Val.UNDEF());
-		a.store(8, mem(Asm.R9, 0, Asm.RCX, 8), Asm.RAX);
-
-		// Set up C ABI args: (calleeRegs, Fn*, globals, helpers) & call R10!
-		a.lea(8, argReg(0), mem(Asm.RSP, extraShadow));
-		a.load(8, argReg(1), mem(Asm.RBP, slotTmp1()));
-		a.load(8, argReg(2), mem(Asm.RBP, slotGlob()));
-		a.movRR(8, argReg(3), R_HELP);
-		a.load(8, Asm.R10, mem(Asm.RBP, slotTmp3()));
-		a.callR(Asm.R10);
-		if (inCold) restoreColdFpr() else clearFprShadow();
-		a.load(8, Asm.RSP, mem(Asm.RBP, slotTmp0()));
-		checkExc();
-		a.jmp(done);
-	}
-
 	// ---- Calls (Direct JIT-to-JIT + Polymorphic CallIC + Inline Builtins + Fallback) ----
 
 	// JitLower.call's: the register keeping the callee's Fn* while its frame is filled, the one values go
@@ -1575,12 +1448,12 @@ class JitX64 extends JsMasmX64 {
 	// (no prototype epoch is kept checked here)
 	inline function forgetProtoEpoch() {}
 	inline function callSlow(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr)
-		emitCallSlow(-1, rb, fnReg, argBase, nargs, isMethod, false, cic);
-	inline function callNewSlow(rb:Int, nargs:Int, cic:Ptr) emitCallSlow(-1, rb, rb, rb + 2, nargs, false, true, cic);
+		emitCallSlow(rb, fnReg, argBase, nargs, isMethod, false, cic);
+	inline function callNewSlow(rb:Int, nargs:Int, cic:Ptr) emitCallSlow(rb, rb, rb + 2, nargs, false, true, cic);
 	// (no call's result is known to be unread here)
 	inline function isDeadDst(pc:Int):Bool return false;
 
-	function emitCallSlow(ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, isNew:Bool, cic:Ptr) {
+	function emitCallSlow(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, isNew:Bool, cic:Ptr) {
 		flushPin();
 		if (isNew) {
 			a.lea(8, argReg(0), mem(R_REGS, rb * 8));

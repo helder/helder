@@ -1605,28 +1605,6 @@ class JitA64 extends JsMasmA64 {
 		});
 	}
 
-	// x16 = a Str*, w17 = its STR_FLAGS: continues with x16 a flat Latin-1 string (for a rope, its flat copy,
-	// made by the H_STR_FLAT stub the first time), else (UTF-16) jumps to slow. Clobbers x17 and x30.
-	function emitStrLatin1(slow:Int) {
-		var ropeL = a.newLabel(), back = a.newLabel();
-		a.tbz(17, 4, ropeL, true); // STR_FLAG_ROPE
-		a.tbz(17, 1, slow, true); // STR_FLAG_UTF16
-		a.bind(back);
-		addCold(() -> {
-			var flatL = a.newLabel();
-			a.bind(ropeL);
-			a.tbz(17, 1, slow, true);
-			ldr64(17, 16, Val.STR_ROPE_R);
-			a.cbz(true, 17, flatL);
-			ldr64(17, R_HELP, H_STR_FLAT * 8);
-			a.blr(17);
-			a.bLabel(back);
-			a.bind(flatL);
-			ldr64(16, 16, Val.STR_ROPE_L);
-			a.bLabel(back);
-		});
-	}
-
 	function addCold(fn:Void -> Void) {
 		var capP = p;
 		var capPin = pinReg;
@@ -1699,16 +1677,6 @@ class JitA64 extends JsMasmA64 {
 	}
 	function setKnownF64(vreg:Int, v:Bool) {
 		if (vreg >= 0 && vreg < knownF64.length) knownF64[vreg] = v;
-	}
-
-	// Extra ARM64 instruction encodings not in hxmc.a64.Asm
-	inline function frintz(d:Int, n:Int) a.b.u32(0x1E65C000 | ((n & 31) << 5) | (d & 31));
-	inline function fmin(d:Int, n:Int, m:Int) a.b.u32(0x1E605800 | ((m & 31) << 16) | ((n & 31) << 5) | (d & 31));
-	inline function fmax(d:Int, n:Int, m:Int) a.b.u32(0x1E604800 | ((m & 31) << 16) | ((n & 31) << 5) | (d & 31));
-	inline function cneg(x:Bool, d:Int, n:Int, cond:Int) a.b.u32((x ? 0x80000000 : 0) | 0x5A800400 | (n << 16) | ((cond ^ 1) << 12) | (n << 5) | d);
-	function checkTagIn(r:Int, tmp:Int, negTag:Int) {
-		a.asrI(true, tmp, r, 48);
-		a.cmnI(true, tmp, negTag);
 	}
 
 	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
@@ -1892,14 +1860,6 @@ class JitA64 extends JsMasmA64 {
 			var hw = pinHwRegs[i];
 			if (hw >= 32) strD(hw - 32 + 8, R_REGS, pinVregs[i] * 8);
 			else str64(hw, R_REGS, pinVregs[i] * 8);
-		}
-	}
-
-	function reloadPins() {
-		for (i in 0...pinVregs.length) {
-			var hw = pinHwRegs[i];
-			if (hw >= 32) ldrD(hw - 32 + 8, R_REGS, pinVregs[i] * 8);
-			else ldr64(hw, R_REGS, pinVregs[i] * 8);
 		}
 	}
 
@@ -3009,16 +2969,6 @@ class JitA64 extends JsMasmA64 {
 				JitLower.homeObject(this, ra);
 				#end
 
-			case IrOp.DEF_CLASS:
-				loadV(0, ra); loadV(1, rb);
-				callHelper(H_DEF_CLASS);
-				// regs[ra] = ctor (was rb), regs[rb] = proto (in x0)
-				loadV(1, rb);
-				storeV(ra, 1);
-				storeV(rb, 0);
-				setKnownInt(ra, false);
-				setKnownInt(rb, false);
-
 			case _:
 				// Fallback
 		}
@@ -3265,64 +3215,6 @@ class JitA64 extends JsMasmA64 {
 		a.addSubI(0, false, 1, 1, 1);
 		a.logicR(0, false, 1, 1, 6);
 		a.bLabel(dictProbe);
-	}
-
-	// ---- Inline Packed-Array SET_ELEM ----
-	// Direct polymorphic JS-to-JS call helper: checks fnReg is compiled JS Fn, allocates frame, calls native!
-	function emitPolyCallChecked(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, slow:Int, done:Int) {
-		loadV(1, fnReg);
-		checkTag(1, 6); // T_FN (-6)
-		a.bcond(Asm.NE, slow);
-		a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
-		a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-		a.tbz(16, 31, slow, true); // negative protoId -> builtin -> slow
-		ldr64(4, 1, Val.FN_META);  // x4 = FnMeta*
-		a.ldst(true, 4, false, false, 16, 4, Val.FM_FLAGS);
-		a.cbz(false, 16, slow, true); // class ctor / needsNewTarget -> slow (enforces curNewTarget=UNDEF!)
-		ldr64(17, 4, Val.FM_ENTRY); // x17 = jitEntry
-		a.cbz(true, 17, slow);      // not yet JIT-compiled -> slow
-		// Allocate [old_sp (16B), calleeRegs (frameBytes)] dynamically on native stack
-		a.ldst(true, 4, false, false, 5, 4, Val.FM_FRAME_BYTES);
-		a.addSubI(0, true, 5, 5, 16);
-		a.movSp(6, Asm.SP);
-		a.addSubR(2, true, 7, 6, 5);
-		a.movSp(Asm.SP, 7);
-		str64(6, Asm.SP, 0);
-		a.addSubI(0, true, 0, 7, 16);
-		// Fill 0..localCount-1 with UNDEF
-		a.ldst(true, 4, false, false, 7, 4, Val.FM_LOCAL_CNT);
-		var fillEnd = a.newLabel(), fillLoop = a.newLabel();
-		a.cbz(false, 7, fillEnd);
-		movI64(8, Val.UNDEF());
-		a.movI(true, 9, 0, 0);
-		a.bind(fillLoop);
-		a.ldstR(false, 8, false, true, 8, 0, 9, true, 3);
-		a.addSubI(0, false, 9, 9, 1);
-		a.cmpR(false, 9, 7);
-		a.bcond(Asm.LO, fillLoop);
-		a.bind(fillEnd);
-		if (nargs > 0) {
-			a.ldst(true, 4, false, false, 7, 4, Val.FM_ARG_COUNT);
-			for (i in 0...nargs) {
-				var skipA = a.newLabel();
-				a.cmpI(false, 7, i);
-				a.bcond(Asm.LS, skipA);
-				loadV(8, argBase + i);
-				str64(8, 0, i * 8);
-				a.bind(skipA);
-			}
-		}
-		a.ldst(true, 4, false, false, 7, 4, Val.FM_THIS_REG);
-		if (isMethod) loadV(8, rb) else movI64(8, Val.UNDEF());
-		a.ldstR(false, 8, false, true, 8, 0, 7, true, 3);
-		loadGlobalsReg(2);
-		a.movR(true, 3, R_HELP);
-		a.blr(17);
-		ldr64(16, Asm.SP, 0);
-		a.movSp(Asm.SP, 16);
-		checkExc();
-		if (inCold) restoreColdShadow() else clearShadow();
-		a.bLabel(done);
 	}
 
 	// JitLower.call's: the register keeping the callee's Fn* while its frame is filled (its argument

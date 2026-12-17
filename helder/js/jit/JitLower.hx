@@ -2499,7 +2499,7 @@ class JitLower {
 				getPropCall(g, rb, pic);
 				g.bind(got);
 				g.storeV(rb + 1, Masm.helperRet);
-				g.emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, call, done);
+				polyCall(g, rb, rb + 1, argBase, nargs, true, call, done);
 			} else {
 				getPropCall(g, rb, pic);
 				g.storeV(rb + 1, Masm.helperRet);
@@ -2577,7 +2577,7 @@ class JitLower {
 			g.checkExc();
 			g.afterJsCall();
 		} else if (nargs <= 6) {
-			g.emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
+			polyCall(g, rb, fnReg, argBase, nargs, isMethod, slow, done);
 		} else {
 			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
 			g.storeV(ra, Masm.helperRet);
@@ -2591,7 +2591,7 @@ class JitLower {
 			g.bind(slow);
 			if (direct && nargs <= 6) {
 				var call = g.newLabel();
-				g.emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, call, done);
+				polyCall(g, rb, fnReg, argBase, nargs, isMethod, call, done);
 				g.bind(call);
 			}
 			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
@@ -2790,12 +2790,33 @@ class JitLower {
 		g.setKnownInt(ra, false);
 	}
 
+	// helperRet = rb(nargs arguments at argBase; CALL_METHOD: rb + 1 of them, this rb) of any compiled
+	// function but a class constructor or one that reads new.target, called directly into a frame of its
+	// FM_FRAME_BYTES; then to done; else to slow
+	public static function polyCall(g:JitGen, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, slow:Int, done:Int) {
+		var f = JitGen.callFnReg, m = JitGen.tmp0, r = JitGen.tmp1;
+		var fv = g.regOf(fnReg, f);
+		g.branchTag(NE, fv, 6, slow);
+		g.untagKnown(f, fv, 6);
+		g.branch32(LT, f, Val.FN_PROTO_ID, 0, slow); // a builtin
+		g.loadPtr(m, f, Val.FN_META);
+		g.branchTest32(NE, m, Val.FM_FLAGS, slow);
+		g.loadPtr(r, m, Val.FM_ENTRY);
+		g.branchTestPtr(EQ, r, slow);
+		if (isMethod) g.loadV(Masm.scratchOp0, rb) else g.movePtrImm(Masm.scratchOp0, Val.UNDEF());
+		dynFrame(g, f, m, argBase, nargs, Masm.scratchOp0);
+		g.callJs(f, dynFrameRegs);
+		g.callFrameDynLeave();
+		g.checkExc();
+		g.afterJsCall();
+		g.jump(done);
+	}
+
 	// helperRet = new rb(nargs arguments at argBase) of any compiled constructor but a derived class's,
-	// called directly into a frame of its FM_FRAME_BYTES (slots 0 to 3: the stack pointer before it, the
-	// object made, the new target before, unused; then its registers), then to done; else to slow
+	// called directly into a frame of its FM_FRAME_BYTES (slot 1: the object made, slot 2: the new
+	// target before), then to done; else to slow
 	static function polyNew(g:JitGen, rb:Int, argBase:Int, nargs:Int, slow:Int, done:Int) {
-		var f = JitGen.callFnReg, m = JitGen.tmp0, r = JitGen.tmp1, n = JitGen.tmp2, i = Masm.scratchOp2;
-		var d = Masm.scratchOp0, r0 = 4;
+		var f = JitGen.callFnReg, m = JitGen.tmp0, r = JitGen.tmp1, d = Masm.scratchOp0;
 		var fv = g.regOf(rb, f);
 		g.branchTag(NE, fv, 6, slow);
 		g.untagKnown(f, fv, 6);
@@ -2806,17 +2827,29 @@ class JitLower {
 		g.branchTestPtr(EQ, r, slow);
 		ctorProtoOf(g, rb + 1, slow);
 		objFromProto(g, Masm.scratchOp2);
-		// (FnMeta* again: the allocation used its register)
+		// (Fn* and FnMeta* again: the allocation used their registers)
 		g.loadV(f, rb);
 		g.untagKnown(f, f, 6);
 		g.loadPtr(m, f, Val.FN_META);
-		g.load32(r, m, Val.FM_FRAME_BYTES);
-		g.callFrameDynEnter(r, n);
+		dynFrame(g, f, m, argBase, nargs, d);
 		g.storeCallFrame(1, d);
 		pushNewTarget(g, rb + 1, t -> g.storeCallFrame(2, t));
-		// its locals undefined, this the object, its arguments (as many as it has)
-		var fill = g.newLabel(), filled = g.newLabel(), u = Masm.scratchTmp;
-		g.callFrameAddr(r, r0);
+		g.callJs(f, dynFrameRegs);
+		newResult(g, (d, k) -> g.loadCallFrame(d, 1 + k), () -> g.callFrameDynLeave(), done);
+	}
+
+	// dynFrame's: the slot its callee's registers start at
+	static inline var dynFrameRegs = 4;
+
+	// A frame for the function f (FnMeta* m) of its FM_FRAME_BYTES, slots 0 to 3 before its registers
+	// (slot 0: the stack pointer before it), the registers: its locals undefined, this th, its arguments
+	// (as many of nargs at argBase as it has) (through m, scratchOp2, scratchTmp, tmp1, tmp2)
+	static function dynFrame(g:JitGen, f:Int, m:Int, argBase:Int, nargs:Int, th:Int) {
+		var r = JitGen.tmp1, n = JitGen.tmp2, i = Masm.scratchOp2, u = Masm.scratchTmp;
+		var fill = g.newLabel(), filled = g.newLabel();
+		g.load32(r, m, Val.FM_FRAME_BYTES);
+		g.callFrameDynEnter(r, n);
+		g.callFrameAddr(r, dynFrameRegs);
 		g.load32(n, m, Val.FM_LOCAL_CNT);
 		g.branchTest32R(EQ, n, filled);
 		g.movePtrImm(u, Val.UNDEF());
@@ -2828,21 +2861,18 @@ class JitLower {
 		g.branchFlags(LO, fill);
 		g.bind(filled);
 		g.load32(i, m, Val.FM_THIS_REG);
-		g.storePtrIndex(r, i, d);
+		g.storePtrIndex(r, i, th);
 		if (nargs > 0) {
+			var v = m;
 			g.load32(n, m, Val.FM_ARG_COUNT);
 			for (k in 0...nargs) {
 				var skip = g.newLabel();
 				g.branch32RI(LS, n, k, skip);
-				g.loadV(d, argBase + k);
-				g.storePtr(r, k * 8, d);
+				g.loadV(v, argBase + k);
+				g.storePtr(r, k * 8, v);
 				g.bind(skip);
 			}
 		}
-		g.loadV(f, rb);
-		g.untagKnown(f, f, 6);
-		g.callJs(f, r0);
-		newResult(g, (d, k) -> g.loadCallFrame(d, 1 + k), () -> g.callFrameDynLeave(), done);
 	}
 
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
