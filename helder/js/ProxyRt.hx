@@ -483,6 +483,11 @@ class ProxyRt {
 					}
 					t = Heap.arrGet(st, 0);
 				}
+				// (a typed array's [[Set]] for another receiver: an index outside it is true, nothing converted)
+				if (recv != t && ArrayRt.isTyped(t)) {
+					var idx = Rt.parseArrayIdx(kp);
+					if (idx >= 0 && idx >= Mem.getI32(Val.asPtr(t), Val.ARR_LEN)) return Val.TRUE();
+				}
 				var r = Rt.setProp(t, kp, val);
 				return r == Val.EXC() ? Val.EXC() : Val.TRUE();
 

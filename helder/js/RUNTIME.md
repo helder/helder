@@ -159,6 +159,7 @@ neither side sees the other's later writes.
 | engine, with async generators, `for await`, async `yield*` | 30329 | 72.4% |
 | engine, with Array's iteration methods by the spec, HasProperty | 31115 | 74.3% |
 | engine, with BigInt (values, operators, BigInt and its prototype) | 31293 | 74.7% |
+| engine, with BigInt64Array, BigUint64Array, DataView's BigInt methods | 31544 | 75.3% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -390,8 +391,15 @@ programs, `validate.mjs`), independently, on `jit3`.
   comparison, Map keys, typeof, JSON, `Number(1n)`, the Bridge. Under
   the JIT, bitwise operators, shifts, unary `-`/`~`, `**`, `++`/`--` and
   `===` on two BigInts still need the JIT session's change (they have the
-  list). Not yet: BigInt64Array/BigUint64Array, DataView's BigInt
-  methods, `Object(1n)` (no wrapper objects) (74.7%).
+  list). Not yet: `Object(1n)` (no wrapper objects) (74.7%).
+- Dec 17: BigInt64Array and BigUint64Array (element kinds 15 and 16:
+  read as BigInts, written through ToBigInt), DataView's
+  get/setBigInt64 and get/setBigUint64. A typed array's element write
+  now converts its value (ToNumber, or ToBigInt) before the bounds are
+  checked, as IntegerIndexedElementSet does: a string or an object was
+  stored as 0. Reflect.set on a typed array with another receiver and an
+  index outside it is true, nothing converted. Still missing for every
+  typed array: `%TypedArray%.from`/`of` (75.3%).
 - Dec 16: Array.prototype's iteration methods (forEach, map, filter, some,
   every, find*, reduce*, indexOf, lastIndexOf, includes, at) by the spec in
   `ArrayRt.hx`, ported from `Arrays.hx` (ToObject, LengthOfArrayLike,

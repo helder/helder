@@ -67,7 +67,7 @@ class Rt {
 	public static var typedKindProtos:Array<I64> = [];
 	public static var typedKindCtors:Array<I64> = [];
 	static final typedKindNames = ["", "", "", "", "", "", "Uint8Array", "Int32Array", "Float64Array", "Uint32Array", "Int8Array",
-		"Int16Array", "Uint16Array", "Float32Array", "Uint8ClampedArray"];
+		"Int16Array", "Uint16Array", "Float32Array", "Uint8ClampedArray", "BigInt64Array", "BigUint64Array"];
 
 	// the prototype a typed array of this element kind is made with
 	public static inline function typedProtoFor(kind:Int):I64 return kind < typedKindProtos.length ? typedKindProtos[kind] : typedProto;
@@ -390,6 +390,12 @@ class Rt {
 	public static inline var B_BOOL_TOSTR     = 289;
 	public static inline var B_BOOL_VALUEOF   = 290;
 	public static inline var B_SPECIES_GET    = 300;
+	public static inline var B_TA_I64         = 330;
+	public static inline var B_TA_U64         = 331;
+	public static inline var B_DV_GET_BI64    = 332;
+	public static inline var B_DV_GET_BU64    = 333;
+	public static inline var B_DV_SET_BI64    = 334;
+	public static inline var B_DV_SET_BU64    = 335;
 	// %TypedArray%.prototype's iteration methods (ArrayRt, with ValidateTypedArray and TypedArraySpeciesCreate)
 	public static inline var B_TA_IT_FOREACH = 301;
 	public static inline var B_TA_IT_MAP = 302;
@@ -1615,6 +1621,10 @@ class Rt {
 		defM(dvProto, "setUint32", B_DV_SET_U32, 2);
 		defM(dvProto, "setFloat32", B_DV_SET_F32, 2);
 		defM(dvProto, "setFloat64", B_DV_SET_F64, 2);
+		defM(dvProto, "getBigInt64", B_DV_GET_BI64, 1);
+		defM(dvProto, "getBigUint64", B_DV_GET_BU64, 1);
+		defM(dvProto, "setBigInt64", B_DV_SET_BI64, 2);
+		defM(dvProto, "setBigUint64", B_DV_SET_BU64, 2);
 
 		// Map / Set prototypes
 		defM(mapProto, "get", B_MAP_GET, 1);
@@ -1887,8 +1897,8 @@ class Rt {
 		taGetter("byteOffset", B_TA_GET_BYTEOFF, sByteOffset);
 		taGetter("length", B_TA_GET_LENGTH, sLength);
 		taGetter("[Symbol.toStringTag]", B_TA_GET_TAG, symToStringTag);
-		typedKindProtos = [for (_ in 0...Val.ELEM_U8C + 1) typedProto];
-		typedKindCtors = [for (_ in 0...Val.ELEM_U8C + 1) typedCtor];
+		typedKindProtos = [for (_ in 0...Val.ELEM_U64 + 1) typedProto];
+		typedKindCtors = [for (_ in 0...Val.ELEM_U64 + 1) typedCtor];
 		// each kind: its constructor (whose [[Prototype]] is %TypedArray%) and its prototype (whose is
 		// %TypedArray%.prototype), BYTES_PER_ELEMENT on both
 		inline function regTa(name:String, bid:Int, bpe:Int, kind:Int) {
@@ -1916,6 +1926,8 @@ class Rt {
 		regTa("Int16Array", B_TA_I16, 2, Val.ELEM_I16);
 		regTa("Uint16Array", B_TA_U16, 2, Val.ELEM_U16);
 		regTa("Float32Array", B_TA_F32, 4, Val.ELEM_F32);
+		regTa("BigInt64Array", B_TA_I64, 8, Val.ELEM_I64);
+		regTa("BigUint64Array", B_TA_U64, 8, Val.ELEM_U64);
 
 		// Map / Set / Date / performance
 		var mapCtor = makeNativeFn(B_MAP_CTOR, 0);
@@ -3305,7 +3317,7 @@ class Rt {
 		return Val.TRUE();
 	}
 
-	static function parseArrayIdx(s:Ptr):Int {
+	public static function parseArrayIdx(s:Ptr):Int {
 		if (Heap.isSymPtr(s) || Heap.strIsU16(s)) return -1;
 		var len = Heap.strLen(s);
 		if (len <= 0 || len > 9) return -1;
@@ -6671,6 +6683,28 @@ class Rt {
 				var tmp = Mem.stack(8);
 				for (i in 0...8) Mem.setI8(tmp, 7 - i, Mem.getU8(p, i));
 				return Val.ofDbl(Mem.getF64(tmp, 0));
+			case B_DV_GET_BI64 | B_DV_GET_BU64:
+				var off = toInt32(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				var p = dvDataPtr(self, off, 8);
+				if (hasExc) return Val.EXC();
+				var le = argc > 1 && truthy(Mem.getI64(args, 8));
+				var tmp = Mem.stack(8);
+				for (i in 0...8) Mem.setI8(tmp, le ? i : 7 - i, Mem.getU8(p, i));
+				return BigIntRt.make(BigNum.ofInt64(Mem.getI64(tmp, 0), bid == B_DV_GET_BI64));
+			case B_DV_SET_BI64 | B_DV_SET_BU64:
+				// (the value is ToBigInt before the bounds are checked)
+				var off = toInt32(argAt(args, argc, 0));
+				if (hasExc) return Val.EXC();
+				var b = BigIntRt.toBigInt(argAt(args, argc, 1));
+				if (b == Val.EXC() || hasExc) return Val.EXC();
+				var p = dvDataPtr(self, off, 8);
+				if (hasExc) return Val.EXC();
+				var le = argc > 2 && truthy(Mem.getI64(args, 16));
+				var tmp = Mem.stack(8);
+				Mem.setI64(tmp, 0, BigNum.toInt64(BigIntRt.num(b)));
+				for (i in 0...8) Mem.setI8(p, le ? i : 7 - i, Mem.getU8(tmp, i));
+				return Val.UNDEF();
 			case B_DV_SET_I8 | B_DV_SET_U8:
 				var p = dvDataPtr(self, toInt32(argAt(args, argc, 0)), 1);
 				if (hasExc) return Val.EXC();
@@ -6719,8 +6753,10 @@ class Rt {
 				return Val.UNDEF();
 
 			// ---- TypedArrays ----
-			case B_TA_I32 | B_TA_F64 | B_TA_U8 | B_TA_U8C | B_TA_U32 | B_TA_I8 | B_TA_I16 | B_TA_U16 | B_TA_F32:
+			case B_TA_I32 | B_TA_F64 | B_TA_U8 | B_TA_U8C | B_TA_U32 | B_TA_I8 | B_TA_I16 | B_TA_U16 | B_TA_F32 | B_TA_I64 | B_TA_U64:
 				var kind = switch bid {
+					case B_TA_I64: Val.ELEM_I64;
+					case B_TA_U64: Val.ELEM_U64;
 					case B_TA_I32: Val.ELEM_I32;
 					case B_TA_F64: Val.ELEM_F64;
 					case B_TA_U8:  Val.ELEM_U8;

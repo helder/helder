@@ -284,6 +284,8 @@ class Bridge {
 			case TypedArrays.UINT32: Val.ELEM_U32;
 			case TypedArrays.FLOAT32: Val.ELEM_F32;
 			case TypedArrays.FLOAT64: Val.ELEM_F64;
+			case TypedArrays.BIGINT64: Val.ELEM_I64;
+			case TypedArrays.BIGUINT64: Val.ELEM_U64;
 			default: Val.ELEM_U8;
 		};
 	}
@@ -299,6 +301,8 @@ class Bridge {
 			case Val.ELEM_U32: TypedArrays.UINT32;
 			case Val.ELEM_F32: TypedArrays.FLOAT32;
 			case Val.ELEM_F64: TypedArrays.FLOAT64;
+			case Val.ELEM_I64: TypedArrays.BIGINT64;
+			case Val.ELEM_U64: TypedArrays.BIGUINT64;
 			default: TypedArrays.UINT8;
 		};
 	}
