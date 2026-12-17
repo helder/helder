@@ -2039,6 +2039,130 @@ class JitLower {
 		}
 	}
 
+	// The builtin a cold method call (its IC saw no callee) speculates on, from the GET_PROP of fnReg
+	// within the 8 ops before pc (0: none); each processor inlines those it can, else calls
+	static function speculatedBuiltin(g:JitGen, pc:Int, fnReg:Int, nargs:Int):Int {
+		var scan = pc - 1, lim = pc > 8 ? pc - 8 : 0;
+		while (scan >= lim) {
+			var w = Mem.getI32(g.p.ins, scan * 8);
+			if ((w & 0xFF) == IrOp.GET_PROP && ((w >>> 8) & 0xFFF) == fnReg) {
+				var picIdx = Mem.getI32(g.p.ins, scan * 8 + 4);
+				var name = Mem.getPtr(g.p.propIcs, picIdx * Val.PIC_SIZE + Val.PIC_NAME);
+				if (name == Rt.sPush && nargs == 1) return Rt.B_ARR_PUSH;
+				if (name == Rt.sPop && nargs == 0) return Rt.B_ARR_POP;
+				if (name == Rt.sCharCodeAt && nargs == 1) return Rt.B_STR_CHARCODEAT;
+				if (name == Rt.sCharAt && nargs == 1) return Rt.B_STR_CHARAT;
+				if (name == Rt.sIsArray && nargs == 1) return Rt.B_ARR_ISARRAY;
+				if (name == Rt.sSubstring && nargs == 1) return Rt.B_STR_SUBSTRING;
+				if (name == Rt.sImul && nargs == 2) return Rt.B_MATH_IMUL;
+				return switch Heap.toHx(name) {
+					case "floor" if (nargs == 1): Rt.B_MATH_FLOOR;
+					case "ceil" if (nargs == 1): Rt.B_MATH_CEIL;
+					case "round" if (nargs == 1): Rt.B_MATH_ROUND;
+					case "trunc" if (nargs == 1): Rt.B_MATH_TRUNC;
+					case "sqrt" if (nargs == 1): Rt.B_MATH_SQRT;
+					case "abs" if (nargs == 1): Rt.B_MATH_ABS;
+					case "sin" if (nargs == 1): Rt.B_MATH_SIN;
+					case "cos" if (nargs == 1): Rt.B_MATH_COS;
+					case "min" if (nargs == 2): Rt.B_MATH_MIN;
+					case "max" if (nargs == 2): Rt.B_MATH_MAX;
+					case "pow" if (nargs == 2): Rt.B_MATH_POW;
+					case _: 0;
+				}
+			}
+			scan--;
+		}
+		return 0;
+	}
+
+	// ra = a call of rb (CALL_METHOD: of rb + 1 with rb as this) with nargs arguments after it, through
+	// its call IC cicIdx: a builtin inlined (fused with the GET_PROP before it, seen by the IC, or
+	// speculated on at a cold method call); a direct call of the one JS function the IC saw, into a
+	// frame on the native stack; any compiled JS function's (up to 6 arguments); else H_CALL / H_CALL_METH
+	public static function call(g:JitGen, pc:Int, ra:Int, rb:Int, nargs:Int, cicIdx:Int, isMethod:Bool) {
+		var cic = g.p.callIcs.add(cicIdx * Val.CIC_SIZE);
+		var targetPid = Mem.getI32(cic, Val.CIC_PID);
+		var fnReg = isMethod ? rb + 1 : rb;
+		var argBase = fnReg + 1;
+		if (isMethod && g.fusedCallBid.exists(pc)) {
+			if (g.tryFusedBuiltin(pc, g.fusedCallBid.get(pc), g.fusedCallPic.get(pc), ra, rb, argBase, nargs, cic)) return;
+		}
+		g.forgetProtoEpoch();
+		if (targetPid <= -3 && g.tryInlineBuiltin(-(targetPid + 1), ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
+		if (targetPid == -1 && isMethod) {
+			var bid = speculatedBuiltin(g, pc, fnReg, nargs);
+			if (bid > 0 && g.tryInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		var direct = false;
+		var cp = targetPid >= 0 && targetPid < Ir.protos.length ? Ir.protos[targetPid] : null;
+		if (cp != null && (JitA64.isEligible(cp) || (cp.virtualArgs && nargs <= 8)) && cp.numRegs <= JitGen.maxCallRegs
+			&& !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor) {
+			// (compiled now if it is not yet: a recursive call finds its entry when it runs)
+			direct = true;
+			var entry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
+			if (entry.isNull() && cp.id != g.p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) entry = JitGen.compileFn(cp);
+			var f = JitGen.callFnReg, t = JitGen.callTmp;
+			var fv = g.regOf(fnReg, f);
+			g.branchTag(NE, fv, 6, slow);
+			g.untagKnown(f, fv, 6);
+			g.branch32(NE, f, Val.FN_PROTO_ID, targetPid, slow);
+			if (entry.isNull()) {
+				var e = Masm.scratchTmp;
+				g.loadPtr(e, f, Val.FN_META);
+				g.loadPtr(e, e, Val.FM_ENTRY);
+				g.branchTestPtr(EQ, e, slow);
+			}
+			// the callee's registers: its arguments, undefined up to its locals, its virtual arguments, this
+			var bytes = (cp.numRegs * 8 + 15) & ~15;
+			g.callFrameEnter(bytes);
+			var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+			for (i in 0...copyN) {
+				g.loadV(t, argBase + i);
+				g.storeCallFrame(i, t);
+			}
+			if (copyN < cp.localCount) {
+				g.movePtrImm(t, Val.UNDEF());
+				for (i in copyN...cp.localCount) g.storeCallFrame(i, t);
+			}
+			if (cp.virtualArgs) {
+				for (i in 0...nargs) {
+					g.loadV(t, argBase + i);
+					g.storeCallFrame(cp.vaBaseReg + i, t);
+				}
+				g.movePtrImm(t, Val.ofInt(nargs));
+				g.storeCallFrame(cp.vaLenReg, t);
+			}
+			if (isMethod) g.loadV(t, rb) else g.movePtrImm(t, Val.UNDEF());
+			g.storeCallFrame(cp.thisReg, t);
+			// (the entry FM_ENTRY has when the call runs: Tier 2's, once it replaces this one)
+			g.callJs(f);
+			g.callFrameLeave(bytes);
+			g.checkExc();
+			g.afterJsCall();
+		} else if (nargs <= 6) {
+			g.emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
+		} else {
+			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+			g.storeV(ra, Masm.helperRet);
+			g.setKnownInt(ra, false);
+			return;
+		}
+		g.bind(done);
+		g.storeV(ra, Masm.helperRet);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (direct && nargs <= 6) {
+				var call = g.newLabel();
+				g.emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, call, done);
+				g.bind(call);
+			}
+			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+			g.jump(done);
+		});
+	}
+
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
 	// all inline, for code already out of line
 	static function boxNumber(g:JitGen, d:Int, fd:Int) {
