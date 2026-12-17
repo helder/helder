@@ -2729,6 +2729,8 @@ class JitA64 extends JsMasmA64 {
 					addCold(() -> {
 						a.bind(slow);
 						if (r1 != 0) a.movR(true, 0, r1);
+						callHelper(H_TO_NUM); // ++x is ToNumber(x) + 1, never a string concat
+						checkExc();
 						movI64(1, Val.ofInt(1));
 						callHelper(op == IrOp.INC ? H_ADD : H_SUB);
 						a.bLabel(done);
