@@ -107,6 +107,7 @@ class Main {
 				compiled: compiledFns,
 				compileMs: Math.round(JitA64.compileMs * 100) / 100,
 				codeBytes: codeBytes,
+				t2: {count: JitA64.t2Count, bytes: JitA64.t2Bytes, cold: JitA64.t2ColdBytes, deopt: JitA64.t2DeoptBytes, deopts: JitA64.t2Deopts, table: JitA64.t2TableBytes},
 				heapMB: Math.round(((Heap.currentSlabBytes >>> 10).toInt() : Float) / 1024.0 * 10) / 10,
 				allocMB: Math.round(((Heap.totalBytes >>> 10).toInt() : Float) / 1024.0 * 10) / 10,
 				gcCount: Heap.gcCount,

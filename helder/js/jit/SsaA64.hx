@@ -1303,6 +1303,8 @@ class SsaA64 {
 		#if (hxmc.arch == "arm64")
 		SsaLower.epilogue(this);
 		#end
+		var coldStartL = a.newLabel();
+		a.bind(coldStartL);
 
 		// ---- Cold stubs ----
 		var ci = 0;
@@ -1321,6 +1323,36 @@ class SsaA64 {
 			if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-fail] ${p.name}#${p.id}: an exception inside a try has no way to its handler\n');
 			return Ptr.nil();
 		}
+		var deoptStartL = a.newLabel();
+		a.bind(deoptStartL);
+		emitDeoptExits(excTramps, excTrampL);
+		var deoptEndL = a.newLabel();
+		a.bind(deoptEndL);
+
+		emitLitPool();
+		if (!patchLitRefs(a.finish(0, p.name))) return Ptr.nil();
+		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
+		if (!ptr.isNull()) {
+			p.jitCodeBytes += a.b.len;
+			JitA64.totalCodeBytes += a.b.len;
+			var nd = 0;
+			for (d in fn.deopts) if (d.used) nd++;
+			JitA64.noteT2Code(a.b.len, a.b.len - a.labelPos(coldStartL), a.labelPos(deoptEndL) - a.labelPos(deoptStartL), nd, 0);
+			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
+			// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry); not for an OSR body
+			if (fn.osrPc < 0) {
+				p.t2Code = ptr;
+				p.t2Fast = fastEntry ? ptr.add(fastOff) : Ptr.nil();
+			}
+			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
+			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
+		}
+		return ptr;
+	}
+
+	// The deopt exits after the cold code: each exception-in-try trampoline, then each used deopt's stub
+	function emitDeoptExits(excTramps:Array<SsaInst>, excTrampL:Array<Int>) {
+		var p = fn.p;
 		// An exception inside a try: the values the call kept in caller-saved registers are back where its
 		// snapshot reads them, then on to the handler (H_DEOPT_CATCH)
 		for (ti in 0...excTramps.length) {
@@ -1554,22 +1586,6 @@ class SsaA64 {
 			a.ret();
 		}
 
-		emitLitPool();
-		if (!patchLitRefs(a.finish(0, p.name))) return Ptr.nil();
-		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
-		if (!ptr.isNull()) {
-			p.jitCodeBytes += a.b.len;
-			JitA64.totalCodeBytes += a.b.len;
-			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
-			// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry); not for an OSR body
-			if (fn.osrPc < 0) {
-				p.t2Code = ptr;
-				p.t2Fast = fastEntry ? ptr.add(fastOff) : Ptr.nil();
-			}
-			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
-			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
-		}
-		return ptr;
 	}
 
 	// Every instruction is lowered by SsaLower (NOP: nothing)

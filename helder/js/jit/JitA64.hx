@@ -242,6 +242,22 @@ class JitA64 {
 	public static var compileCount:Int = 0;
 	public static var compileMs:Float = 0.0;
 	public static var totalCodeBytes:Int = 0;
+	// Tier-2 code (--stats): bodies installed, their bytes, the bytes after the epilogue (the cold tail),
+	// those of the deopt exits in it, the deopts with an exit, and the bytes of deopt tables (outside the code)
+	public static var t2Count:Int = 0;
+	public static var t2Bytes:Int = 0;
+	public static var t2ColdBytes:Int = 0;
+	public static var t2DeoptBytes:Int = 0;
+	public static var t2Deopts:Int = 0;
+	public static var t2TableBytes:Int = 0;
+	public static function noteT2Code(bytes:Int, cold:Int, deopt:Int, deopts:Int, table:Int) {
+		t2Count++;
+		t2Bytes += bytes;
+		t2ColdBytes += cold;
+		t2DeoptBytes += deopt;
+		t2Deopts += deopts;
+		t2TableBytes += table;
+	}
 	public static var trace:Bool = false;
 	public static var profile:Bool = false;
 	static var profName:Array<String> = [
