@@ -654,6 +654,11 @@ class MasmA64 {
 	// where a function returns its result (helperRet: where a called one leaves it)
 	static inline var returnReg = 0;
 	inline function moveF64(fd:Int, fs:Int) fmovD(fd, fs);
+	// to l if the double x compares c with 0
+	function branchF64Zero(c:Cond, x:Int, l:Int) {
+		a.fcmpZero(x);
+		a.bcond(cc(c), l);
+	}
 	// to l if the doubles x and y compare c (a double condition, see Cond)
 	function branchF64(c:Cond, x:Int, y:Int, l:Int) {
 		a.fcmp(x, y);

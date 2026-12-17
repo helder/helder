@@ -170,6 +170,18 @@ class JsMasmA64 extends MasmA64 {
 		movI64(17, Val.FALSE());
 		a.csel(true, d, 16, 17, Asm.NE);
 	}
+	// d = true if the flags say c, else false (through x16, x17)
+	function boxBoolIf(c:Cond, d:Int) {
+		movI64(16, Val.TRUE());
+		movI64(17, Val.FALSE());
+		a.csel(true, d, 16, 17, MasmA64.cc(c));
+	}
+	// d = true if the doubles x and y compare c (a double condition, see Cond), else false (through x16,
+	// x17)
+	function boxCmpF64(c:Cond, d:Int, x:Int, y:Int) {
+		a.fcmp(x, y);
+		boxBoolIf(c, d);
+	}
 	// d = 1 if s is (isNullish) or is not undefined or null, else 0: s - undefined <= 1 unsigned (null
 	// is undefined + 1; through x16)
 	function nullishSet(isNullish:Bool, d:Int, s:Int) {
@@ -296,6 +308,40 @@ class JsMasmA64 extends MasmA64 {
 		ldr64(17, R_HELP, hid * 8);
 		a.cmpR(true, 16, 17);
 		a.bcond(Asm.LO, l);
+	}
+	// The flags of comparing the strings in the values x and y, by their code units and then their lengths,
+	// for an unsigned condition (LO <, LS <=, HI >, HS >=); to slow unless both are flat one-byte strings.
+	// Through x2-x7, x16 and x17 (for Tier 1, which keeps nothing there).
+	function compareFlatStrings(x:Int, y:Int, slow:Int) {
+		var cmpLen = a.newLabel(), loop = a.newLabel(), done = a.newLabel();
+		checkTag(x, 3); a.bcond(Asm.NE, slow);
+		checkTag(y, 3); a.bcond(Asm.NE, slow);
+		a.logicI(0, true, 16, x, -1, 0xFFFF);
+		a.logicI(0, true, 17, y, -1, 0xFFFF);
+		a.ldst(true, 4, false, false, 2, 16, Val.STR_FLAGS);
+		a.ldst(true, 4, false, false, 3, 17, Val.STR_FLAGS);
+		a.logicR(1, false, 2, 2, 3);
+		a.tbz(2, 1, slow, true); // STR_FLAG_UTF16
+		a.tbz(2, 4, slow, true); // STR_FLAG_ROPE
+		a.ldst(true, 4, false, false, 4, 16, Val.STR_LEN);
+		a.ldst(true, 4, false, false, 5, 17, Val.STR_LEN);
+		a.cmpR(false, 4, 5);
+		a.csel(false, 6, 4, 5, Asm.LO); // w6 = the shorter length
+		a.cbz(false, 6, cmpLen);
+		a.addSubI(0, true, 16, 16, Val.STR_DATA);
+		a.addSubI(0, true, 17, 17, Val.STR_DATA);
+		a.movI(true, 7, 0, 0);
+		a.bind(loop);
+		a.ldstR(true, 1, false, false, 2, 16, 7, false, 3);
+		a.ldstR(true, 1, false, false, 3, 17, 7, false, 3);
+		a.cmpR(false, 2, 3);
+		a.bcond(Asm.NE, done);
+		a.addSubI(0, true, 7, 7, 1);
+		a.cmpR(false, 7, 6);
+		a.bcond(Asm.LO, loop);
+		a.bind(cmpLen);
+		a.cmpR(false, 4, 5);
+		a.bind(done);
 	}
 	// r1, r2: two strings, not the same one. Branches to `equal` or `differ` when that is quick to tell: lengths
 	// differ, both are interned (the intern table holds one string per content), or one code unit each in the

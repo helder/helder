@@ -674,6 +674,12 @@ class MasmX64 {
 	// where a function returns its result (helperRet: where a called one leaves it)
 	static inline var returnReg = Asm.RAX;
 	inline function moveF64(fd:Int, fs:Int) a.movsdRR(fd, fs);
+	// to l if the double x compares c with 0 (through XMM1, or XMM0 when x is XMM1)
+	function branchF64Zero(c:Cond, x:Int, l:Int) {
+		var z = x == Asm.XMM0 + 1 ? Asm.XMM0 : Asm.XMM0 + 1;
+		a.xorpd(z, z);
+		branchF64(c, x, z, l);
+	}
 	// to l if the doubles x and y compare c (a double condition, see Cond)
 	function branchF64(c:Cond, x:Int, y:Int, l:Int) {
 		a.ucomisdRR(x, y);
