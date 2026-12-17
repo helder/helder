@@ -1644,6 +1644,12 @@ class JitA64 extends JsMasmA64 {
 	// r kept across a helper call (16 bytes of stack)
 	inline function saveAcrossCall(r:Int) pushPair(r, Masm.scratchTmp);
 	inline function restoreAfterCall(r:Int) popPair(r, Masm.scratchTmp);
+	inline function isAlwaysInt(vreg:Int):Bool return inlineFpOff == 0 && vreg < alwaysInt.length && alwaysInt[vreg];
+	// storeV in cold code, also into the shadow register that caches vreg where the code goes back to
+	function storeVInCold(vreg:Int, rs:Int) {
+		storeV(vreg, rs);
+		for (k in 0...4) if (coldShadowSnap[k] == vreg) a.movR(true, 10 + k, rs);
+	}
 	function isKnownInt(vreg:Int):Bool {
 		return vreg >= 0 && vreg < knownInt.length && knownInt[vreg];
 	}
@@ -2605,91 +2611,19 @@ class JitA64 extends JsMasmA64 {
 				#end
 
 			case IrOp.DIV_I32:
-				var k1 = isKnownInt(rb), k2 = isKnownInt(c);
-				var r1 = regOf(rb, 0), r2 = regOf(c, 1);
-				var slow = a.newLabel(), okDiv = a.newLabel(), done = a.newLabel();
-				if (!k1) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, slow); }
-				if (!k2) { a.cmpR(true, r2, R_TINT); a.bcond(Asm.LO, slow); }
-				a.cbz(false, r2, slow);
-				a.cmnI(false, r2, 1); // check r2 == -1 (could overflow INT_MIN / -1)
-				a.bcond(Asm.NE, okDiv);
-				a.movI(false, 16, 0x80000000, 0);
-				a.cmpR(false, r1, 16);
-				a.bcond(Asm.EQ, slow);
-				a.bind(okDiv);
-				a.dp2(1, false, 2, r1, r2); // sdiv w2, w1, w2
-				a.logicR(1, true, 0, 2, R_TINT);
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, true);
-				addCold(() -> {
-					a.bind(slow);
-					loadV(0, rb); loadV(1, c);
-					callHelper(H_DIV);
-					callHelper(H_TO_INT32);
-					a.movR(false, 2, 0);
-					a.logicR(1, true, 0, 2, R_TINT);
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.divInt32(this, ra, rb, c);
+				#end
 
 			case IrOp.POST_INC | IrOp.POST_DEC:
-				var kB = isKnownInt(rb);
-				var r1 = regOf(rb, 0);
-				var isInc = op == IrOp.POST_INC;
-				var slow = a.newLabel(), done = a.newLabel();
-				if (!kB) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, slow); }
-				a.addSubI(isInc ? 1 : 3, false, 2, r1, 1);
-				a.bcond(Asm.VS, slow);
-				if (r1 != 0) a.movR(true, 0, r1);
-				a.logicR(1, true, 1, 2, R_TINT);
-				storeV(rb, 1);
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, kB);
-				setKnownInt(rb, false);
-				addCold(() -> {
-					a.bind(slow);
-					loadV(0, rb);
-					callHelper(H_TO_NUM);
-					checkExc();
-					a.pair(false, 0, 1, Asm.SP, -16, 1);
-					movI64(1, Val.ofInt(isInc ? 1 : -1));
-					callHelper(H_ADD);
-					storeV(rb, 0);
-					for (k in 0...4) if (coldShadowSnap[k] == rb) a.movR(true, 10 + k, 0);
-					a.pair(true, 0, 1, Asm.SP, 16, 2);
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.postIncDec(this, op == IrOp.POST_INC, ra, rb);
+				#end
 
 			case IrOp.ADD_INT:
-				var kB = isKnownInt(rb);
-				var r1 = regOf(rb, 0);
-				var slow = a.newLabel(), done = a.newLabel();
-				if (!kB) {
-					a.cmpR(true, r1, R_TINT);
-					a.bcond(Asm.LO, slow);
-				}
-				if (c >= 0 && c < 4096) {
-					a.addSubI(1, false, 2, r1, c); // adds w2, w1, #c
-				} else if (c < 0 && -c < 4096) {
-					a.addSubI(3, false, 2, r1, -c); // subs w2, w1, #-c
-				} else {
-					a.movI(false, 3, c, 0);
-					a.addSubR(1, false, 2, r1, 3);
-				}
-				a.bcond(Asm.VS, slow);
-				a.logicR(1, true, 0, 2, R_TINT); // orr x0, x2, x27
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-				addCold(() -> {
-					a.bind(slow);
-					if (r1 != 0) a.movR(true, 0, r1);
-					movI64(1, Val.ofInt(c));
-					callHelper(H_ADD);
-					checkExc();
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.addInt(this, ra, rb, c);
+				#end
 
 			case IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K:
 				var kv = Mem.getI64(p.consts, c * 8);
@@ -2706,36 +2640,9 @@ class JitA64 extends JsMasmA64 {
 				}
 
 			case IrOp.INC | IrOp.DEC:
-				var kA = isKnownInt(ra);
-				var isAlwaysI = inlineFpOff == 0 && ra < alwaysInt.length && alwaysInt[ra];
-				var r1 = regOf(ra, 0);
-				if (kA && isAlwaysI && op == IrOp.INC) {
-					a.addSubI(0, false, 2, r1, 1);
-					a.logicR(1, true, 0, 2, R_TINT);
-					storeV(ra, 0);
-					setKnownInt(ra, true);
-				} else {
-					var slow = a.newLabel(), done = a.newLabel();
-					if (!kA) {
-						a.cmpR(true, r1, R_TINT);
-						a.bcond(Asm.LO, slow);
-					}
-					a.addSubI(op == IrOp.INC ? 1 : 3, false, 2, r1, 1); // adds/subs w2, w1, #1
-					a.bcond(Asm.VS, slow);
-					a.logicR(1, true, 0, 2, R_TINT);
-					a.bind(done);
-					storeV(ra, 0);
-					setKnownInt(ra, isAlwaysI);
-					addCold(() -> {
-						a.bind(slow);
-						if (r1 != 0) a.movR(true, 0, r1);
-						callHelper(H_TO_NUM); // ++x is ToNumber(x) + 1, never a string concat
-						checkExc();
-						movI64(1, Val.ofInt(1));
-						callHelper(op == IrOp.INC ? H_ADD : H_SUB);
-						a.bLabel(done);
-					});
-				}
+				#if (hxmc.arch == "arm64")
+				JitLower.incDec(this, op == IrOp.INC, ra);
+				#end
 
 			case IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR:
 				#if (hxmc.arch == "arm64")

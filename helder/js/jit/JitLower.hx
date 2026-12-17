@@ -1,6 +1,7 @@
 package helder.js.jit;
 
 import helder.js.Ir;
+import helder.js.Val;
 import helder.js.jit.Masm;
 
 // The Tier-1 code generator of this build's processor, named by hxmc.arch
@@ -133,6 +134,147 @@ class JitLower {
 				g.jump(done);
 			});
 		}
+	}
+
+	// ra = (rb / rc) | 0: ints inline (not by 0, nor INT_MIN by -1), anything else through H_DIV, then
+	// H_TO_INT32
+	public static function divInt32(g:JitGen, ra:Int, rb:Int, rc:Int) {
+		var d = Masm.scratchOp0;
+		var k1 = g.isKnownInt(rb), k2 = g.isKnownInt(rc);
+		var x = g.regOf(rb, Masm.scratchOp0), y = g.regOf(rc, Masm.scratchOp1);
+		var slow = g.newLabel(), ok = g.newLabel(), done = g.newLabel();
+		if (!k1) g.branchInt(false, x, slow);
+		if (!k2) g.branchInt(false, y, slow);
+		g.branch32RI(EQ, y, 0, slow);
+		g.branch32RI(NE, y, -1, ok);
+		g.branch32RI(EQ, x, -2147483647 - 1, slow);
+		g.bind(ok);
+		g.div32(d, x, y);
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, true);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			g.loadV(g.argReg(1), rc);
+			g.callHelper(JitA64.H_DIV);
+			g.checkExc();
+			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
+			g.callHelper(JitA64.H_TO_INT32);
+			g.zext32(d, Masm.helperRet);
+			g.boxInt32Zx(d, d);
+			g.jump(done);
+		});
+	}
+
+	// ra = rb + k (ADD_INT): an int inline, a double (or an int overflowing) out of line, anything else
+	// through H_ADD
+	public static function addInt(g:JitGen, ra:Int, rb:Int, k:Int) {
+		var d = Masm.scratchOp0;
+		var kB = g.isKnownInt(rb);
+		var x = g.regOf(rb, Masm.scratchOp0);
+		var dbl = g.newLabel(), slow = g.newLabel(), done = g.newLabel();
+		if (!kB) g.branchInt(false, x, dbl);
+		g.int32OpOvfImm(ADD, d, x, k, dbl); // (d may be x: dbl loads rb again)
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(dbl);
+			var f0 = Masm.scratchF0, f1 = Masm.scratchF1;
+			g.loadV(Masm.scratchOp0, rb);
+			g.unboxDouble(f0, Masm.scratchOp0, slow);
+			g.move32Imm(Masm.scratchOp2, k);
+			g.convertInt32ToF64(f1, Masm.scratchOp2);
+			g.f64OpReg(FADD, f0, f0, f1);
+			boxNumber(g, d, f0);
+			g.jump(done);
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			g.movePtrImm(g.argReg(1), Val.ofInt(k));
+			g.callHelper(JitA64.H_ADD);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// ++ra / --ra: an int inline (no check where ra is known to be one; no overflow check where it is
+	// always one), anything else through H_TO_NUM, then H_ADD or H_SUB
+	public static function incDec(g:JitGen, isInc:Bool, ra:Int) {
+		var d = Masm.scratchOp0;
+		var kA = g.isKnownInt(ra), always = g.isAlwaysInt(ra);
+		var x = g.regOf(ra, Masm.scratchOp0);
+		if (kA && always && isInc) {
+			g.int32OpImm(ADD, d, x, 1);
+			g.boxInt32Zx(d, d);
+			g.storeV(ra, d);
+			g.setKnownInt(ra, true);
+			return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		if (!kA) g.branchInt(false, x, slow);
+		g.int32OpOvfImm(isInc ? ADD : SUB, d, x, 1, slow);
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, always);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadV(g.argReg(0), ra);
+			g.callHelper(JitA64.H_TO_NUM); // ++x is ToNumber(x) + 1, never a string concat
+			g.checkExc();
+			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
+			g.movePtrImm(g.argReg(1), Val.ofInt(1));
+			g.callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// ra = rb++ / rb--: ra the old value (ToNumber), rb one more or less; ints inline, anything else
+	// through H_TO_NUM, then H_ADD or H_SUB
+	public static function postIncDec(g:JitGen, isInc:Bool, ra:Int, rb:Int) {
+		var d = Masm.scratchOp0, n = Masm.scratchOp1;
+		var kB = g.isKnownInt(rb);
+		var x = g.regOf(rb, Masm.scratchOp0);
+		var slow = g.newLabel(), done = g.newLabel();
+		if (!kB) g.branchInt(false, x, slow);
+		g.int32OpOvfImm(isInc ? ADD : SUB, n, x, 1, slow);
+		if (x != d) g.movePtr(d, x);
+		g.boxInt32Zx(n, n);
+		g.storeV(rb, n);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, kB);
+		g.setKnownInt(rb, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			g.callHelper(JitA64.H_TO_NUM);
+			g.checkExc();
+			g.saveAcrossCall(Masm.helperRet);
+			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
+			g.movePtrImm(g.argReg(1), Val.ofInt(1));
+			g.callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB);
+			g.storeVInCold(rb, Masm.helperRet);
+			g.restoreAfterCall(d);
+			g.jump(done);
+		});
+	}
+
+	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value)
+	static function boxNumber(g:JitGen, d:Int, fd:Int) {
+		var isNan = g.newLabel(), got = g.newLabel();
+		g.branchNaN(fd, isNan);
+		g.boxDouble(d, fd);
+		g.bind(got);
+		g.outOfLine(() -> {
+			g.bind(isNan);
+			g.movePtrImm(d, Val.CANON_NAN());
+			g.jump(got);
+		});
 	}
 
 	// d = ToInt32 of IR register r: its int half if it is known to be an int; else an int's, or a
