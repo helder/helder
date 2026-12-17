@@ -420,6 +420,9 @@ class JitX64 extends JsMasmX64 {
 	inline function frameFnReg(scratch:Int):Int { a.load(8, scratch, mem(Asm.RBP, slotFn())); return scratch; }
 	// (the helper table is in R_HELP here)
 	override function loadHelperSlot(d:Int, hid:Int) a.load(8, d, mem(R_HELP, hid * 8));
+	// (untagging with two shifts, not a SUB from the constant pool: each pool reference is one more
+	// fixup Asm.finish moves on every shortening pass)
+	override function untagKnown(d:Int, s:Int, negTag:Int) untagPtr(d, s);
 
 	// The register holding vreg: the pinned one, else scratch loaded
 	function regOf(vreg:Int, scratch:Int):Int {
