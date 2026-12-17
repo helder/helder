@@ -71,12 +71,12 @@ the brief and the code differ, the code wins:
 
 | | hxmc | JS engine (jit3) |
 | --- | --- | --- |
-| IR | hxmc IR (ANF) → object-level Mir → memory-level Mir (SSA, `Mir.hx`: ~70 ops, `MTy` I32/I64/F64/V128, each value a class instance, ~110–120 B) | bytecode `Ir` (158 ops, register machine, 8 B/insn) → `SsaIr` (129 ops, `SsaRep` VAL/I32/F64/PTR/BOOL, class instances) |
+| IR | hxmc IR (ANF) → object-level Mir → memory-level Mir (SSA, `Mir.hx`: ~70 ops, `MTy` I32/I64/F64/V128, each value a class instance, ~110–120 B) | bytecode `Ir` (158 ops, register machine, 8 B/insn) → `SsaIr` (130 ops, `SsaRep` VAL/I32/F64/PTR/BOOL, class instances) |
 | optimizer | `Inline`, `Escape`, `Sroa`, `LoopVersion`, `Opt` (GVN, store forwarding, condProp, LICM, unswitch), `Frames`, `MemLower`, `Fold`, `DivConst` | `SsaInline` (mono/bimorphic, budgets), `SsaSra` (with lazy materialization on deopt), `SsaOpt` (epoch-guard rewrite, LICM, dominator GVN, if-conversion, BCE, range narrowing, DCE, …) |
 | guards, deopt | **none**: no guard, side exit or frame state in Mir. A tiered function's descriptor is swapped for later calls only ("frames running the interpreted code finish on it") | guards are instructions with a `deoptId`; `SsaDeopt` = bytecode pc + (vreg, SSA value) pairs + inlined-frame chain + virtual objects; per-deopt cold stubs → `H_DEOPT`/`H_DEOPT_INLINE` → interpreter; recompile up to 9 times, then Tier 1 |
 | invalidation | none | epochs (prototype, globals, shapes) checked by cheap guards that GVN merges; no code patching, no dependency lists |
 | register allocator | `Regalloc.hx`: linear scan on LIR, lifetime holes, no splitting, a spill re-runs the whole allocation (up to 64 rounds) | `SsaRegAlloc` (in `SsaIr.hx`): linear scan on SSA values, one interval each, no splitting, remat of constants |
-| instruction selection | `IselBase` + `x64/Isel`, `a64/Isel`: Mir → LIR, folding loads and compares into operands | none as a pass: `SsaLower` (56 ops, both arches) and `SsaX64`/`SsaA64.emitInst` (71 ops each) expand each op through a MacroAssembler surface |
+| instruction selection | `IselBase` + `x64/Isel`, `a64/Isel`: Mir → LIR, folding loads and compares into operands | none as a pass: `SsaLower` (127 ops, both arches; `SsaX64`/`SsaA64` keep frames, call moves and deopt stubs) expands each op through a MacroAssembler surface |
 | **encoders** | `hxmc.x64.Asm`, `hxmc.a64.Asm` | **the same**: `JitX64`, `JitA64`, `SsaX64`, `SsaA64` and `RegexJit` import `hxmc.x64.Asm`/`hxmc.a64.Asm`. The encoders are already shared; what is duplicated is the IR, the optimizer, the allocator and the selection |
 | interpreter | Mir interpreter (`hxmc.rt.Interp`, register machine from `InterpGen`'s SSA colouring) | `Vm.interpLoop` over bytecode |
 | tiering | `interp.Tier`: every 1024 calls (`HXMC_MIR_TIER`) a function is compiled with the full optimizer; **no OSR** (hxmc.md: mandelbrot, nbody not helped); **linux-x86_64 only** | interp → Tier 1 after 10 calls / 50 back edges (OSR); Tier 1 → Tier 2 at hot counts 4/16/64/every 256 and every 1024 Tier-1 calls; Tier-1 → Tier-2 OSR after 2000 loop passes; all synchronous |
@@ -342,7 +342,7 @@ So Haxe needs no macros for quench's idea: `@:generic` makes the copy and
 
 Yes. The evidence is that both IRs already share their memory level:
 
-- `SsaLower`'s 56 ops are loads, compares, branches, integer and
+- `SsaLower`'s 127 ops are loads, compares, branches, integer and
   floating-point arithmetic, conversions and helper calls.
 - Mir's memory level is the same list.
 
@@ -409,10 +409,12 @@ mechanism. The plan is three stages over the same op bodies:
 | `MacroAsm` | a register given by the quick allocator | a branch to the function's deopt entry (table entry recorded) | quick backend; also Tier 1 (a baseline JIT = the same expansions with a fixed register convention) |
 | `MirStage` | a memory-level Mir value | a Mir guard op with a frame state | full backend: AOT and top tier |
 
-**What carries over.** `SsaLower` is already the `MacroAsm` stage for 56
-ops: guards, integer and double arithmetic, compares and conversions. Its
-`SsaGen` surface (about 60 methods) becomes the `MacroAsm` stage
-interface. The remaining 71 ops per backend move there as planned. The
+**What carries over.** `SsaLower` is already the `MacroAsm` stage for all
+127 of Tier 2's ops: guards, integer and double arithmetic, compares,
+conversions, property and element access, calls. Its `SsaGen` surface
+becomes the `MacroAsm` stage interface. Tier 1's op bodies are in
+`JitLower` over the same MacroAssembler (111 of its 125 IR ops; frames,
+returns and jump tables stay per arch). The
 interpreter handlers of the same ops are the `Concrete` stage, written
 from the same bodies.
 
@@ -429,7 +431,7 @@ call is one stage operation.
 
 **Cost to watch.** `@:generic` copies an op once per stage, so binary
 size grows with ops × stages. Only fast paths are written this way (today
-SsaLower's 56 ops are 20 KB of code), so this stays small. The interpreter
+SsaLower's first 56 ops were 20 KB of code), so this stays small. The interpreter
 must not get slower: the spike shows the `Concrete` copy inlines to plain
 code, and the V8-v7 `--no-jit` run is the gate.
 
@@ -605,8 +607,8 @@ worse. The JIT session owns `helder/js/jit/*` and the runtime session
 ### The MacroAssembler refactor: continue
 
 The in-progress refactor moves Tier-2 ops into `SsaLower` over a small
-MacroAssembler interface, with calls, prologue, deopt stubs and Tier 1
-still to do. **It should continue.** It is step 2 above and the quick
+MacroAssembler interface; Tier 1's op bodies are done (`JitLower`), and
+call frames, prologue and deopt stubs are still to do. **It should continue.** It is step 2 above and the quick
 backend's foundation. hxmc's instruction selection does not replace it:
 spike 2 shows selection at the LIR level is too slow for the JIT. hxmc's
 selection is kept only in the full mode.
