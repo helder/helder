@@ -2093,10 +2093,19 @@ class JitLower {
 	}
 
 	// ra = the builtin bid called (see call) on its arguments at argBase: inlined where it is one this
-	// file knows (Math's), else as the processor's Jit does it; false if neither does
+	// file knows: Math's, methodBuiltin's; false for any other
 	static function builtin(g:JitGen, bid:Int, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr):Bool {
 		if (mathBuiltin(g, bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return true;
-		return g.tryInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic);
+		if (methodArity(bid, false) != nargs || !(isMethod || bid == Rt.B_ARR_ISARRAY)) return false;
+		var slow = g.newLabel(), done = g.newLabel();
+		guardBuiltin(g, bid, fnReg, slow);
+		methodBuiltin(g, bid, ra, rb, argBase, false, false, slow, done);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+			g.jump(done);
+		});
+		return true;
 	}
 
 	// Math's imul, floor, ceil, trunc, round, sqrt, abs, min, max (ints as ints where the result is
@@ -2242,6 +2251,266 @@ class JitLower {
 		g.boxInt32Zx(d, i);
 	}
 
+	// The argument count of a builtin methodBuiltin inlines, else -1 (fused: those it fuses with a GET_PROP)
+	static function methodArity(bid:Int, fused:Bool):Int {
+		if (fused && (bid == Rt.B_NUM_TOSTRING || bid == Rt.B_RX_EXEC || bid == Rt.B_STR_REPLACE)) return -1;
+		return switch bid {
+			case Rt.B_ARR_POP: 0;
+			case Rt.B_ARR_PUSH | Rt.B_STR_CHARCODEAT | Rt.B_STR_CHARAT | Rt.B_ARR_ISARRAY | Rt.B_STR_SUBSTRING
+				| Rt.B_NUM_TOSTRING | Rt.B_RX_EXEC: 1;
+			case Rt.B_STR_REPLACE: 2;
+			default: -1;
+		}
+	}
+
+	// ra = the builtin bid called on rb (Array.isArray: on argBase), inline, then to done (if dead, ra is not kept: the
+	// call's result is overwritten unread); slow for anything else. fused: the callee came from a
+	// GET_PROP checked by the epoch alone, so Array.isArray checks its receiver is Array.
+	// Registers: the value in scratchOp0, an array's or a string's pointer in tmp0.
+	static function methodBuiltin(g:JitGen, bid:Int, ra:Int, rb:Int, argBase:Int, fused:Bool, dead:Bool, slow:Int, done:Int) {
+		var d = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
+		switch bid {
+			case Rt.B_ARR_PUSH:
+				// in place where there is room and the value suits the kind (an int array's first push of
+				// anything else makes it a double or value one, of half the capacity); else H_ARR_PUSH for
+				// a plain array, the call for any other
+				var kVal = g.isKnownInt(argBase), len = Masm.scratchOp2, data = JitGen.tmp2;
+				var grow = g.newLabel(), bump = g.newLabel(), notVal = g.newLabel(), notInt = g.newLabel();
+				var notDbl = g.newLabel(), isVal = g.newLabel(), trans = g.newLabel();
+				var x = g.regOf(rb, d);
+				var v = g.regOf(argBase, Masm.scratchOp1);
+				g.branchTag(NE, x, 5, slow);
+				g.untagKnown(p, x, 5);
+				arrPlain(g, p, slow);
+				g.load32(len, p, Val.ARR_LEN);
+				g.branch32RM(HS, len, p, Val.ARR_CAP, grow);
+				g.load32(t, p, Val.ARR_KIND);
+				g.loadPtr(data, p, Val.ARR_DATA);
+				g.branch32RI(NE, t, Val.ELEM_VAL, notVal);
+				g.bind(isVal);
+				g.storePtrIndex(data, len, v);
+				if (!kVal) g.emitWb(p);
+				g.jump(bump);
+				g.bind(notVal);
+				g.branch32RI(NE, t, Val.ELEM_INT, notInt);
+				if (!kVal) g.branchInt(false, v, trans);
+				g.store32Index(data, len, v);
+				g.jump(bump);
+				g.bind(notInt);
+				g.branch32RI(NE, t, Val.ELEM_DBL, notDbl);
+				if (kVal) g.convertInt32ToF64(Masm.scratchF0, v) else g.unboxNumber(Masm.scratchF0, v, grow);
+				g.storeF64Index(data, len, Masm.scratchF0);
+				g.bind(bump);
+				g.add32Imm(len, len, 1);
+				g.store32(p, Val.ARR_LEN, len);
+				if (!dead) g.boxInt32Zx(d, len);
+				g.addCold(() -> {
+					g.bind(notDbl);
+					g.branch32RI(EQ, t, Val.ELEM_HOLEY, isVal);
+					g.jump(grow);
+					if (!kVal) {
+						g.bind(trans);
+						g.branchTest32R(NE, len, grow);
+						g.load32(t, p, Val.ARR_CAP);
+						g.branch32RI(LO, t, 2, grow);
+						g.int32OpImm(SHR, t, t, 1);
+						g.store32(p, Val.ARR_CAP, t);
+						var isDbl = g.newLabel(), set = g.newLabel();
+						g.branchDouble(true, v, isDbl);
+						g.store32Imm(p, Val.ARR_KIND, Val.ELEM_VAL);
+						g.jump(set);
+						g.bind(isDbl);
+						g.store32Imm(p, Val.ARR_KIND, Val.ELEM_DBL);
+						g.bind(set);
+						g.storePtr(data, 0, v);
+						g.emitWb(p);
+						g.jump(bump);
+					}
+					// (H_ARR_PUSH for one on Array.prototype)
+					g.bind(grow);
+					g.loadPtr(t, p, Val.ARR_PROTO);
+					g.loadHelperSlot(data, JitA64.H_CONST_ARR_PROTO);
+					g.cmp64(t, data);
+					g.branchFlags(NE, slow);
+					g.loadV(g.argReg(0), rb);
+					g.loadV(g.argReg(1), argBase);
+					g.callHelper(JitA64.H_ARR_PUSH);
+					if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+					g.jump(done);
+				});
+
+			case Rt.B_ARR_POP:
+				// an int, double or value array's last element (empty: the call, for undefined)
+				var len = Masm.scratchOp2, data = JitGen.tmp2, notVal = g.newLabel(), notInt = g.newLabel();
+				var x = g.regOf(rb, d);
+				g.branchTag(NE, x, 5, slow);
+				g.untagKnown(p, x, 5);
+				arrPlain(g, p, slow);
+				g.load32(len, p, Val.ARR_LEN);
+				g.branchTest32R(EQ, len, slow);
+				g.add32Imm(len, len, -1);
+				g.load32(t, p, Val.ARR_KIND);
+				g.loadPtr(data, p, Val.ARR_DATA);
+				g.branch32RI(NE, t, Val.ELEM_VAL, notVal);
+				g.store32(p, Val.ARR_LEN, len);
+				if (!dead) g.loadPtrIndex(d, data, len);
+				g.jump(done);
+				g.bind(notVal);
+				g.branch32RI(NE, t, Val.ELEM_INT, notInt);
+				g.store32(p, Val.ARR_LEN, len);
+				if (!dead) {
+					g.load32Index(d, data, len);
+					g.boxInt32Zx(d, d);
+				}
+				g.jump(done);
+				g.bind(notInt);
+				g.branch32RI(NE, t, Val.ELEM_DBL, slow);
+				g.store32(p, Val.ARR_LEN, len);
+				if (!dead) g.loadPtrIndex(d, data, len);
+
+			case Rt.B_STR_CHARCODEAT | Rt.B_STR_CHARAT:
+				var x = g.regOf(rb, d);
+				strByte(g, x, argBase, t, slow);
+				if (bid == Rt.B_STR_CHARCODEAT) {
+					g.boxInt32Zx(d, t);
+				} else {
+					g.branch32RI(HS, t, 128, slow);
+					asciiChar(g, d, t);
+				}
+
+			case Rt.B_ARR_ISARRAY:
+				// an array not typed; a proxy the call's way; anything else false
+				var notArr = g.newLabel(), no = g.newLabel();
+				if (fused) {
+					var f = g.regOf(rb, d);
+					g.branchTag(NE, f, 6, slow);
+					g.untagKnown(p, f, 6);
+					g.branch32(NE, p, Val.FN_PROTO_ID, -(Rt.B_ARR_CTOR + 1), slow);
+				}
+				var x = g.regOf(argBase, Masm.scratchOp1);
+				g.branchTag(NE, x, 5, notArr);
+				g.untagKnown(p, x, 5);
+				g.branch32(HS, p, Val.ARR_KIND, Val.ELEM_U8, no);
+				g.movePtrImm(d, Val.TRUE());
+				g.jump(done);
+				g.bind(notArr);
+				g.branchTag(NE, x, 4, no);
+				g.untagKnown(p, x, 4);
+				g.branchTestBit32(NE, p, -2, 0, slow);
+				g.bind(no);
+				g.movePtrImm(d, Val.FALSE());
+
+			case Rt.B_STR_SUBSTRING:
+				// s.substring(0) is s
+				g.loadV(d, rb);
+				g.branchTag(NE, d, 3, slow);
+				var k = g.regOf(argBase, Masm.scratchOp1);
+				g.cmpTint(k);
+				g.branchFlags(NE, slow);
+
+			case Rt.B_NUM_TOSTRING:
+				// n.toString(16) of an int n from 0 to 15: its digit
+				var r = g.regOf(argBase, Masm.scratchOp2), t = JitGen.tmp1, digit = g.newLabel();
+				g.loadV(d, rb);
+				g.branchInt(false, d, slow);
+				g.branchInt(false, r, slow);
+				g.branch32RI(NE, r, 16, slow);
+				g.branch32RI(HI, d, 15, slow);
+				g.int32OpImm(ADD, t, d, "0".code);
+				g.branch32RI(LO, d, 10, digit);
+				g.int32OpImm(ADD, t, d, "a".code - 10);
+				g.bind(digit);
+				asciiChar(g, d, t);
+
+			case Rt.B_RX_EXEC | Rt.B_STR_REPLACE:
+				// (the helpers check their receiver and arguments)
+				g.loadV(g.argReg(0), rb);
+				g.loadV(g.argReg(1), argBase);
+				if (bid == Rt.B_STR_REPLACE) g.loadV(g.argReg(2), argBase + 1);
+				g.callHelper(bid == Rt.B_RX_EXEC ? JitA64.H_RX_EXEC : JitA64.H_STR_REPLACE);
+				g.checkExc();
+				if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+		}
+		g.bind(done);
+		if (!dead) g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// to slow unless the array at p has ARR_FLAGS 0: no own properties (a push or pop of its own), not
+	// typed, no slow elements (Val.ARR_FLAG_SLOW_ELEMS: frozen, sealed, ...)
+	static inline function arrPlain(g:JitGen, p:Int, slow:Int) g.branch32(NE, p, Val.ARR_FLAGS, 0, slow);
+
+	// t = the byte at the index IR register k holds in the string value x, a flat Latin-1 one (a rope's
+	// flat copy, made by H_STR_FLAT the first time), its pointer in tmp0; anything else (not a string,
+	// not an int index in range, UTF-16) to slow (through tmp2)
+	static function strByte(g:JitGen, x:Int, k:Int, t:Int, slow:Int) {
+		var p = JitGen.tmp0, rope = g.newLabel(), back = g.newLabel();
+		g.branchTag(NE, x, 3, slow);
+		g.untagKnown(p, x, 3);
+		var kv = g.regOf(k, Masm.scratchOp1);
+		if (!g.isKnownInt(k)) {
+			g.cmpTint(kv);
+			g.branchFlags(LO, slow);
+		}
+		var i = g.zextIndex(kv, JitGen.tmp2);
+		g.load32(t, p, Val.STR_FLAGS);
+		g.branchTestMask32(NE, t, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE, rope);
+		g.bind(back);
+		g.branch32RM(HS, i, p, Val.STR_LEN, slow);
+		g.load8Index(t, p, i, Val.STR_DATA);
+		g.addCold(() -> {
+			var flat = g.newLabel();
+			g.bind(rope);
+			g.branchTestMask32(NE, t, Val.STR_FLAG_UTF16, slow);
+			g.loadPtr(t, p, Val.STR_ROPE_R);
+			g.branchTestPtr(EQ, t, flat);
+			g.callStub(JitA64.H_STR_FLAT, p);
+			g.jump(back);
+			g.bind(flat);
+			g.loadPtr(p, p, Val.STR_ROPE_L);
+			g.jump(back);
+		});
+	}
+
+	// d = the one-character string of the ASCII code t (below 128; through tmp0)
+	static function asciiChar(g:JitGen, d:Int, t:Int) {
+		g.loadHelperSlot(JitGen.tmp0, JitA64.H_CONST_ASCII1);
+		g.loadPtrIndex(d, JitGen.tmp0, t);
+		g.tagPtr(d, d, 3);
+	}
+
+	// ra = a CALL_METHOD of a builtin method bid fused with the GET_PROP (its IC picIdx) of rb + 1
+	// before it (pc: the call), inline while no prototype has changed (Heap.protoEpoch); else the
+	// GET_PROP and the call as they would have been
+	static function fusedBuiltin(g:JitGen, pc:Int, bid:Int, picIdx:Int, ra:Int, rb:Int, argBase:Int, nargs:Int, cic:Ptr):Bool {
+		if (methodArity(bid, true) != nargs) return false;
+		var pic = g.p.propIcs.add(picIdx * Val.PIC_SIZE);
+		var slow = g.newLabel(), done = g.newLabel();
+		checkEpoch(g, Heap.protoEpoch, slow);
+		methodBuiltin(g, bid, ra, rb, argBase, true, g.isDeadDst(pc), slow, done);
+		g.addCold(() -> {
+			g.bind(slow);
+			var call = g.newLabel();
+			if (bid == Rt.B_ARR_PUSH || bid == Rt.B_ARR_POP) {
+				// (an object's own push or pop by the IC's ways, called as any function would be)
+				var propSlow = g.newLabel(), got = g.newLabel();
+				dynGetProp(g, rb, pic, propSlow, got);
+				g.bind(propSlow);
+				getPropCall(g, rb, pic);
+				g.bind(got);
+				g.storeV(rb + 1, Masm.helperRet);
+				g.emitPolyCallChecked(rb, rb + 1, argBase, nargs, true, call, done);
+			} else {
+				getPropCall(g, rb, pic);
+				g.storeV(rb + 1, Masm.helperRet);
+			}
+			g.bind(call);
+			g.callSlow(rb, rb + 1, argBase, nargs, true, cic);
+			g.jump(done);
+		});
+		return true;
+	}
+
 	// ra = a call of rb (CALL_METHOD: of rb + 1 with rb as this) with nargs arguments after it, through
 	// its call IC cicIdx: a builtin inlined (fused with the GET_PROP before it, seen by the IC, or
 	// speculated on at a cold method call); a direct call of the one JS function the IC saw, into a
@@ -2252,7 +2521,7 @@ class JitLower {
 		var fnReg = isMethod ? rb + 1 : rb;
 		var argBase = fnReg + 1;
 		if (isMethod && g.fusedCallBid.exists(pc)) {
-			if (g.tryFusedBuiltin(pc, g.fusedCallBid.get(pc), g.fusedCallPic.get(pc), ra, rb, argBase, nargs, cic)) return;
+			if (fusedBuiltin(g, pc, g.fusedCallBid.get(pc), g.fusedCallPic.get(pc), ra, rb, argBase, nargs, cic)) return;
 		}
 		g.forgetProtoEpoch();
 		if (targetPid <= -3 && builtin(g, -(targetPid + 1), ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
