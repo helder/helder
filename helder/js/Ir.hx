@@ -1264,9 +1264,15 @@ class Ir {
 				case Op.throw_:
 					emit(IrOp.THROW, S(sp - 1), 0, 0);
 				case Op.throw_error:
-					var msg = constName(qcode[pc + 1]);
-					emit(IrOp.LOAD_K, tmp0, 0, addConst(Val.ofStr(Heap.internHx(msg))));
-					emit(IrOp.THROW, tmp0, 0, 0);
+					// (a call of Rt's B_THROW_ERROR: the error of its kind, as the front end's throw_error means it,
+					// made when it is thrown)
+					var fnC = addConst(Rt.makeNativeFn(Rt.B_THROW_ERROR, 2));
+					var cic = callIcCount++;
+					var fReg = S(sp);
+					emit(IrOp.LOAD_K, fReg, 0, fnC);
+					emit(IrOp.LOAD_INT, S(sp + 1), 0, qcode[pc + 2]);
+					emit(IrOp.LOAD_K, S(sp + 2), 0, addConst(Val.ofStr(Heap.internHx(constName(qcode[pc + 1])))));
+					emit(IrOp.CALL, tmp0, fReg, 2 | (cic << 8));
 				case Op.catch_:
 					var mark:helder.js.eval.Resolve.CatchMark = cast c.consts[qcode[pc + 1]];
 					emitJump(IrOp.PUSH_CATCH, S(sp), 0, mark.pos);

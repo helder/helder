@@ -135,8 +135,10 @@ neither side sees the other's later writes.
   nearly all of `Date.prototype` and `Date.parse/UTC`, the Set methods,
   `Error.prototype.toString`/`cause`, `%TypedArray%` and its `from/of/sort/...`,
   ArrayBuffer `resize/transfer/detached`.
-- **Modules**: compiled by the new VM, but linked by the old
-  `eval.Modules` through `Bridge.linkModuleGraph` (`Run.Ref` cells).
+- **Modules**: `ModuleRt.hx` loads, links and evaluates them on the
+  engine alone (test262, `helder-js`); the browser's module scripts are
+  still linked by the old `eval.Modules` through `Bridge.linkModuleGraph`
+  (`Run.Ref` cells) until their host moves (CSP, SRI, import maps).
 
 ### test262 on the engine alone
 
@@ -160,6 +162,7 @@ neither side sees the other's later writes.
 | engine, with Array's iteration methods by the spec, HasProperty | 31115 | 74.3% |
 | engine, with BigInt (values, operators, BigInt and its prototype) | 31293 | 74.7% |
 | engine, with BigInt64Array, BigUint64Array, DataView's BigInt methods | 31544 | 75.3% |
+| engine, with ES modules (`ModuleRt`) | 32561 | 77.8% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -372,6 +375,27 @@ programs, `validate.mjs`), independently, on `jit3`.
    `test262/Interp.hx`; the `#if helder_jit3` branches in the front end.
 
 ## Log
+
+- Dec 17: ES modules on the engine (`ModuleRt.hx`): a module's bindings
+  are the engine's cells (imports point at the exporter's cell, no
+  `Run.Ref`); Link and Evaluate as ECMA-262 16.2.1.5 has them, cycles
+  and top-level await included (InnerModuleLinking/Evaluation,
+  AsyncModuleExecutionFulfilled/Rejected, GatherAvailableAncestors);
+  ResolveExport with `export *` and ambiguity; `import()` and
+  `import.meta`. A namespace object is, for now, a proxy with native
+  traps over a non-extensible null-prototype target (its [[Get]],
+  [[Set]], [[Delete]], [[DefineOwnProperty]], [[OwnPropertyKeys]] by
+  the spec), until the object model has native exotic hooks. The host
+  (`ModuleRt.host`: resolve and fetch) is the file system for
+  `helder-js` and test262 (`ModuleFiles.hx`: relative and absolute
+  specifiers, bare ones a TypeError). The browser does not use it yet:
+  its module host (CSP, SRI, import maps, fetch) moves in its own
+  commit. Also: `Object.keys`/`getOwnPropertyNames`/`isExtensible`/
+  `preventExtensions` through proxies' traps; assignment to a constant
+  or an import throws a TypeError (it threw a string).
+  `language/module-code` 565/595; left: TDZ (the IR drops the `*_check`
+  ops: next), strict-mode failed `delete`/writes not throwing, an
+  anonymous default class's name (77.8%).
 
 - Dec 16: inventory; test262 `--engine` runner (39.6%); CSP gate for
   `eval` and `Function` on the new VM restored (it was open on jit3:

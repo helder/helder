@@ -208,7 +208,7 @@ class ProxyRt {
 		return Heap.isSymPtr(key) ? Val.ofSym(key) : Val.ofStr(key);
 	}
 
-	static function makeProxy(target:I64, handler:I64):{proxy:I64, state:I64} {
+	public static function makeProxy(target:I64, handler:I64):{proxy:I64, state:I64} {
 		// [0]=target, [1]=handler, [2]=revoked(0/1)
 		var st = Heap.newArr(3, 3, Val.ELEM_VAL, Rt.arrProto);
 		Heap.arrSet(st, 0, target);
@@ -336,6 +336,56 @@ class ProxyRt {
 		if (r == Val.EXC() || Rt.hasExc) return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
 		if (Val.isArr(r)) return Val.asPtr(r);
 		return Heap.newArr(0, 0, Val.ELEM_VAL, Rt.arrProto);
+	}
+
+	// [[IsExtensible]] (10.5.3 for a proxy: its trap's answer must be its target's): a boolean, or EXC
+	public static function isExtensible(v:I64):I64 {
+		if (hasAnyProxy && isProxy(v)) {
+			var st = getState(v);
+			if (checkRevoked(st)) return Val.EXC();
+			var target = Heap.arrGet(st, 0);
+			var handler = Heap.arrGet(st, 1);
+			var trap = Rt.getProp(handler, sIsExt);
+			if (Rt.hasExc) return Val.EXC();
+			if (trap == Val.UNDEF() || trap == Val.NULL()) return isExtensible(target);
+			if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'isExtensible' on proxy: trap is not a function");
+			var a1 = Mem.stack(8);
+			Mem.setI64(a1, 0, target);
+			var r = Rt.callJsFn(trap, handler, a1, 1);
+			if (r == Val.EXC() || Rt.hasExc) return Val.EXC();
+			var t = isExtensible(target);
+			if (t == Val.EXC()) return t;
+			if (Rt.truthy(r) != (t == Val.TRUE())) return Rt.throwError("TypeError", "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target");
+			return t;
+		}
+		return Val.ofBool(!Val.isObj(v) || (Rt.getObjFlags(Val.asPtr(v)) & 1) == 0);
+	}
+
+	// [[PreventExtensions]] (10.5.4 for a proxy: true only where its target is then not extensible): a boolean, or EXC
+	public static function preventExtensions(v:I64):I64 {
+		if (hasAnyProxy && isProxy(v)) {
+			var st = getState(v);
+			if (checkRevoked(st)) return Val.EXC();
+			var target = Heap.arrGet(st, 0);
+			var handler = Heap.arrGet(st, 1);
+			var trap = Rt.getProp(handler, sPrevExt);
+			if (Rt.hasExc) return Val.EXC();
+			if (trap == Val.UNDEF() || trap == Val.NULL()) return preventExtensions(target);
+			if (!Val.isFn(trap)) return Rt.throwError("TypeError", "'preventExtensions' on proxy: trap is not a function");
+			var a1 = Mem.stack(8);
+			Mem.setI64(a1, 0, target);
+			var r = Rt.callJsFn(trap, handler, a1, 1);
+			if (r == Val.EXC() || Rt.hasExc) return Val.EXC();
+			if (Rt.truthy(r)) {
+				var t = isExtensible(target);
+				if (t == Val.EXC()) return t;
+				if (t == Val.TRUE()) return Rt.throwError("TypeError", "'preventExtensions' on proxy: trap returned truish but the proxy target is extensible");
+				return Val.TRUE();
+			}
+			return Val.FALSE();
+		}
+		if (Val.isObj(v)) Rt.setObjFlags(Val.asPtr(v), Rt.getObjFlags(Val.asPtr(v)) | 1);
+		return Val.TRUE();
 	}
 
 	public static function trapGetProto(proxy:I64):I64 {
@@ -535,13 +585,12 @@ class ProxyRt {
 			case B_REF_ISEXT:
 				var t = argAt(0);
 				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.isExtensible called on non-object");
-				return Val.ofBool(!Val.isObj(t) || (Rt.getObjFlags(Val.asPtr(t)) & 1) == 0);
+				return isExtensible(t);
 
 			case B_REF_PREVEXT:
 				var t = argAt(0);
 				if (!isObjLike(t)) return Rt.throwError("TypeError", "Reflect.preventExtensions called on non-object");
-				if (Val.isObj(t)) Rt.setObjFlags(Val.asPtr(t), Rt.getObjFlags(Val.asPtr(t)) | 1);
-				return Val.TRUE();
+				return preventExtensions(t);
 
 			case B_REF_APPLY:
 				var fn = argAt(0), thisArg = argAt(1), list = argAt(2);

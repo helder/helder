@@ -676,13 +676,14 @@ class RegExpRt {
 			if (cs < 0 || ce < 0) {
 				Mem.setI64(data, i * 8, Val.UNDEF());
 			} else {
-				Mem.setI64(data, i * 8, Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
+				{ var sv = Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)); Mem.setI64(data, i * 8, sv); Heap.writeBarrierVal(arr, sv); }
 			}
 		}
 		var pr = Heap.newObjWithShape(Val.NULL(), matchPropsShape, matchPropsShapeId);
 		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(matcher.capStart()));
 		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
 		Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Heap.writeBarrierVal(arr, Val.ofObj(pr));
 		Mem.setI32(arr, Val.ARR_FLAGS, 1);
 		return Val.ofArr(arr);
 	}
@@ -692,7 +693,7 @@ class RegExpRt {
 		var arr = Heap.newArr(count, count, Val.ELEM_VAL, Rt.arrProto);
 		var data = Mem.getPtr(arr, Val.ARR_DATA);
 		if (caps == null) {
-			Mem.setI64(data, 0, Val.ofStr(Heap.strSlice(sPtr, start, end - start)));
+			{ var sv = Val.ofStr(Heap.strSlice(sPtr, start, end - start)); Mem.setI64(data, 0, sv); Heap.writeBarrierVal(arr, sv); }
 		} else {
 			for (i in 0...count) {
 				var cs = caps[i * 2];
@@ -700,7 +701,7 @@ class RegExpRt {
 				if (cs < 0 || ce < 0) {
 					Mem.setI64(data, i * 8, Val.UNDEF());
 				} else {
-					Mem.setI64(data, i * 8, Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)));
+					{ var sv = Val.ofStr(Heap.strSlice(sPtr, cs, ce - cs)); Mem.setI64(data, i * 8, sv); Heap.writeBarrierVal(arr, sv); }
 				}
 			}
 		}
@@ -708,6 +709,7 @@ class RegExpRt {
 		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(start));
 		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
 		Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Heap.writeBarrierVal(arr, Val.ofObj(pr));
 		Mem.setI32(arr, Val.ARR_FLAGS, 1);
 		return Val.ofArr(arr);
 	}
@@ -907,6 +909,7 @@ class RegExpRt {
 			Mem.setPtr(arr, Val.ARR_DATA, data);
 			Mem.setI64(arr, Val.ARR_PROTO, Rt.arrProto);
 			Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Heap.writeBarrierVal(arr, Val.ofObj(pr));
 			Mem.setI64(data, 0, v0);
 			return Val.ofArr(arr);
 		}
@@ -936,6 +939,7 @@ class RegExpRt {
 		Mem.setI64(pr, Val.OBJ_INLINE, Val.ofInt(cap0));
 		Mem.setI64(pr, Val.OBJ_INLINE + 8, Val.ofStr(sPtr));
 		Mem.setPtr(arr, Val.ARR_PROPS, pr);
+		Heap.writeBarrierVal(arr, Val.ofObj(pr));
 		Heap.writeBarrier(arr);
 		return Val.ofArr(arr);
 	}
