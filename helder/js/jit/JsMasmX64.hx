@@ -157,6 +157,20 @@ class JsMasmX64 extends MasmX64 {
 			a.jmp(got);
 		});
 	}
+	// fd = the number in the boxed value s, an int converted inline (for code already out of line),
+	// else to fail
+	function unboxNumber(fd:Int, s:Int, fail:Int) {
+		var isDbl = a.newLabel(), got = a.newLabel();
+		cmpTmin(s);
+		a.jcc(CC.B, isDbl);
+		cmpTint(s);
+		a.jcc(CC.B, fail);
+		a.cvtsi2sd(4, fd, s);
+		a.jmp(got);
+		a.bind(isDbl);
+		a.movqXR(fd, s);
+		a.bind(got);
+	}
 	// d = the boxed double fs (a double's bits are its Val)
 	inline function boxDouble(d:Int, fs:Int) a.movqRX(d, fs);
 	// d = true if the low 32 bits of s are not 0, else false (d is not RDX)
@@ -165,6 +179,27 @@ class JsMasmX64 extends MasmX64 {
 		movI64(d, Val.FALSE());
 		movI64(Asm.RDX, Val.TRUE());
 		a.cmovRR(CC.NE, 8, d, Asm.RDX);
+	}
+	// d = true if the flags (of an integer compare) say c, else false (through R11)
+	function boxBoolIf(c:Cond, d:Int) {
+		movI64(d, Val.FALSE());
+		movI64(Asm.R11, Val.TRUE());
+		a.cmovRR(MasmX64.cc(c), 8, d, Asm.R11);
+	}
+	// d = true if the doubles x and y compare c (a double condition, see Cond), else false (through R11)
+	function boxCmpF64(c:Cond, d:Int, x:Int, y:Int) {
+		a.ucomisdRR(x, y);
+		movI64(d, Val.FALSE());
+		movI64(Asm.R11, Val.TRUE());
+		if (MasmX64.fltTrueOnNaN(c)) {
+			a.cmovRR(CC.P, 8, d, Asm.R11);
+			a.cmovRR(MasmX64.fcc(c), 8, d, Asm.R11);
+		} else {
+			var skip = a.newLabel();
+			a.jcc(CC.P, skip);
+			a.cmovRR(MasmX64.fcc(c), 8, d, Asm.R11);
+			a.bind(skip);
+		}
 	}
 	// d = 1 if s is (isNullish) or is not undefined or null, else 0: undefined | 1 == null (through RCX;
 	// d is not RCX)
