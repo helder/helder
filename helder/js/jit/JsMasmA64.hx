@@ -147,6 +147,20 @@ class JsMasmA64 extends MasmA64 {
 			a.bLabel(got);
 		});
 	}
+	// fd = the number in the boxed value s, an int converted inline (for code already out of line),
+	// else to fail
+	function unboxNumber(fd:Int, s:Int, fail:Int) {
+		var isDbl = a.newLabel(), got = a.newLabel();
+		cmpTmin(s);
+		a.bcond(Asm.LO, isDbl);
+		cmpTint(s);
+		a.bcond(Asm.LO, fail);
+		a.scvtf(false, fd, s);
+		a.bLabel(got);
+		a.bind(isDbl);
+		a.fmovFromGpr(fd, s);
+		a.bind(got);
+	}
 	// d = the boxed double fs (a double's bits are its Val)
 	inline function boxDouble(d:Int, fs:Int) a.fmovToGpr(d, fs);
 	// d = true if the low 32 bits of s are not 0, else false (through x16, x17)

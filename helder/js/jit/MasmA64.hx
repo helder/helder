@@ -457,6 +457,28 @@ class MasmA64 {
 	inline function select(c:Cond, wide:Bool, d:Int, t:Int, f:Int) a.csel(wide, d, t, f, cc(c));
 	// to l if the low 32 bits of r are negative
 	inline function branchNeg32(r:Int, l:Int) a.tbz(r, 31, l, true);
+	// fd = the 64 bits of s
+	inline function move64ToF64(fd:Int, s:Int) a.fmovFromGpr(fd, s);
+	// d = s with its sign bit (63) flipped
+	inline function flipSign64(d:Int, s:Int) a.logicI(2, true, d, s, 0, 0x80000000);
+	// d = the double f as an integer, to fail unless it is one exactly, from +0 to below 2^63 (-0 fails;
+	// through d1)
+	function convertF64ToUint63Exact(d:Int, f:Int, fail:Int) {
+		a.fmovToGpr(d, f);
+		a.tbz(d, 63, fail, true);
+		a.fcvtzs(true, d, f);
+		a.cmnI(true, d, 1);
+		a.bcond(Asm.VS, fail); // (saturated)
+		a.scvtf(true, 1, d);
+		a.fcmp(f, 1);
+		a.bcond(Asm.NE, fail);
+	}
+	// d = x % y, x a 64-bit integer not negative, y's low 32 bits a uint32 above 0 (through x16, x17)
+	function modU64ByU32(d:Int, x:Int, y:Int) {
+		a.movR(false, 17, y);
+		a.dp2(0, true, 16, x, 17); // udiv x16, x, x17
+		a.msub(true, d, 16, 17, x);
+	}
 	// fd = the uint32 in the low 32 bits of s (UCVTF Dd, Wn)
 	inline function convertUint32ToF64(fd:Int, s:Int) a.b.u32(0x1E630000 | ((s & 31) << 5) | (fd & 31));
 	// d = 1 if x compares c with y (all 64 bits; cmp32RSet: the low 32), else 0; the flags stay those

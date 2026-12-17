@@ -3,6 +3,7 @@ package helder.js.jit;
 import helder.js.Ir;
 import helder.js.Val;
 import helder.js.jit.Masm;
+import hxmc.I64;
 
 // The Tier-1 code generator of this build's processor, named by hxmc.arch
 #if (hxmc.arch == "arm64")
@@ -185,7 +186,7 @@ class JitLower {
 			g.bind(dbl);
 			var f0 = Masm.scratchF0, f1 = Masm.scratchF1;
 			g.loadV(Masm.scratchOp0, rb);
-			g.unboxDouble(f0, Masm.scratchOp0, slow);
+			g.unboxNumber(f0, Masm.scratchOp0, slow);
 			g.move32Imm(Masm.scratchOp2, k);
 			g.convertInt32ToF64(f1, Masm.scratchOp2);
 			g.f64OpReg(FADD, f0, f0, f1);
@@ -264,17 +265,288 @@ class JitLower {
 		});
 	}
 
-	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value)
+	// ra = rb + rc, rb - rc, rb * rc, rb / rc: as doubles where one is known to be or has been seen to
+	// be one (binF64), else ints first (arith)
+	public static function arithOp(g:JitGen, irOp:Int, ra:Int, rb:Int, rc:Int, sawDbl:Bool) {
+		var op:FpOp = switch irOp { case IrOp.ADD: FADD; case IrOp.SUB: FSUB; case IrOp.MUL: FMUL; default: FDIV; };
+		if (op == FDIV || g.isKnownF64(rb) || g.isKnownF64(rc) || sawDbl) binF64(g, op, ra, rb, rc, false, 0, 0);
+		else arith(g, op, ra, rb, rc, false, 0);
+	}
+
+	// ra = rb + k, rb - k, rb * k for the constant kv (ADD_K, SUB_K, MUL_K)
+	public static function arithK(g:JitGen, irOp:Int, ra:Int, rb:Int, kv:I64, sawDbl:Bool) {
+		var op:FpOp = switch irOp { case IrOp.ADD_K: FADD; case IrOp.SUB_K: FSUB; default: FMUL; };
+		if (Val.isDbl(kv) || (Val.isInt(kv) && (g.isKnownF64(rb) || sawDbl))) {
+			var kvDbl = Val.isDbl(kv) ? kv : Val.ofDbl((Val.asInt(kv) : Float));
+			binF64(g, op, ra, rb, 0, true, kvDbl, kv);
+		} else {
+			arith(g, op, ra, rb, 0, true, kv);
+		}
+	}
+
+	static inline function arithHelper(op:FpOp):Int {
+		return switch op { case FADD: JitA64.H_ADD; case FSUB: JitA64.H_SUB; case FMUL: JitA64.H_MUL; default: JitA64.H_DIV; };
+	}
+
+	// ra = rb op rc (or the int constant kv) for +, -, *: ints inline (an overflow, -0 or a double
+	// operand as doubles out of line), anything else through the helper
+	static function arith(g:JitGen, op:FpOp, ra:Int, rb:Int, rc:Int, isK:Bool, kv:I64) {
+		var d = Masm.scratchOp0, iop:IntOp = op == FADD ? ADD : (op == FSUB ? SUB : MUL);
+		var k1 = g.isKnownInt(rb), k2 = isK || g.isKnownInt(rc);
+		var notInt = g.newLabel(), slow = g.newLabel(), done = g.newLabel();
+		var x = g.regOf(rb, Masm.scratchOp0);
+		var y = Masm.scratchOp1;
+		if (!isK) y = g.regOf(rc, y) else if (iop == MUL) g.move32Imm(y, Val.asInt(kv));
+		if (!k1) g.branchInt(false, x, notInt);
+		if (!k2) g.branchInt(false, y, notInt);
+		// (d may be x: notInt loads the operands again)
+		if (iop == MUL) g.mul32Ovf(d, x, y, notInt, true);
+		else if (isK) g.int32OpOvfImm(iop, d, x, Val.asInt(kv), notInt);
+		else g.int32OpOvfReg(iop, d, x, y, notInt);
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			var f0 = Masm.scratchF0, f1 = Masm.scratchF1;
+			g.bind(notInt);
+			g.unboxNumber(f0, g.regOf(rb, Masm.scratchOp0), slow);
+			if (isK) {
+				g.move32Imm(Masm.scratchOp1, Val.asInt(kv));
+				g.convertInt32ToF64(f1, Masm.scratchOp1);
+			} else {
+				g.unboxNumber(f1, g.regOf(rc, Masm.scratchOp1), slow);
+			}
+			g.f64OpReg(op, f0, f0, f1);
+			boxNumber(g, d, f0);
+			g.jump(done);
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			if (isK) g.movePtrImm(g.argReg(1), kv) else g.loadV(g.argReg(1), rc);
+			g.callHelper(arithHelper(op));
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// fd = IR register r as a double: the FPR caching it if it is known to be one (getKnownF64Reg, not
+	// avoid), converted if it is known to be an int, else checked through scratch (an int converted out
+	// of line, anything else to slow); the register it is in
+	static function numberOf(g:JitGen, r:Int, fd:Int, scratch:Int, avoid:Int, slow:Int):Int {
+		if (g.isKnownF64(r)) return g.getKnownF64Reg(r, fd, avoid);
+		var s = g.regOf(r, scratch);
+		if (g.isKnownInt(r)) g.convertInt32ToF64(fd, s) else g.unboxDouble(fd, s, slow);
+		return fd;
+	}
+
+	// ra = rb op rc (or the double constant kvDbl, origKv the constant as it is) as doubles: ints
+	// converted, the result kept in an FPR where it is known to be a double (not for + of values
+	// that may be strings); anything else through the helper
+	static function binF64(g:JitGen, op:FpOp, ra:Int, rb:Int, rc:Int, isK:Bool, kvDbl:I64, origKv:I64) {
+		var f0 = Masm.scratchF0, f1 = Masm.scratchF1;
+		var num1 = g.isKnownF64(rb) || g.isKnownInt(rb);
+		var num2 = isK || g.isKnownF64(rc) || g.isKnownInt(rc);
+		var bothNum = num1 && num2;
+		var canKeepF64 = bothNum || op != FADD;
+		var slow = g.newLabel(), done = g.newLabel();
+		var da = numberOf(g, rb, f0, Masm.scratchOp0, -1, slow);
+		var db:Int;
+		if (!isK && rb == rc) {
+			db = da;
+		} else if (isK) {
+			g.moveF64Imm(f1, kvDbl);
+			db = f1;
+		} else {
+			db = numberOf(g, rc, f1, Masm.scratchOp1, da, slow);
+		}
+		var dd = canKeepF64 ? g.pickF64Dst(ra, da, db) : f0;
+		g.f64OpReg(op, dd, da, db);
+		if (bothNum) {
+			g.storeF64(ra, dd);
+			return;
+		}
+		if (canKeepF64) {
+			g.bind(done);
+			g.storeF64(ra, dd);
+		} else {
+			g.boxDouble(Masm.scratchOp0, dd);
+			g.bind(done);
+			g.storeV(ra, Masm.scratchOp0);
+			g.setKnownInt(ra, false);
+		}
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			if (isK) g.movePtrImm(g.argReg(1), origKv) else g.loadV(g.argReg(1), rc);
+			g.callHelper(arithHelper(op));
+			g.checkExc();
+			if (canKeepF64) {
+				var isInt = g.newLabel();
+				g.branchInt(true, Masm.helperRet, isInt);
+				g.move64ToF64(dd, Masm.helperRet);
+				g.jump(done);
+				g.bind(isInt);
+				g.convertInt32ToF64(dd, Masm.helperRet);
+			}
+			g.jump(done);
+		});
+	}
+
+	// ra = -rb: as a double where rb is known to be or has been seen to be one, else an int first (0 and
+	// INT_MIN, doubles out of line), anything else ToNumber (H_TO_NUM) with its sign flipped
+	public static function neg(g:JitGen, ra:Int, rb:Int, sawDbl:Bool) {
+		if (g.isKnownF64(rb) || sawDbl) {
+			negF64(g, ra, rb);
+			return;
+		}
+		var d = Masm.scratchOp0;
+		var x = g.regOf(rb, Masm.scratchOp0);
+		var notInt = g.newLabel(), slow = g.newLabel(), done = g.newLabel();
+		g.branchInt(false, x, notInt);
+		g.branch32RI(EQ, x, 0, slow); // (-0 is a double)
+		g.neg32Ovf(d, x, slow);
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(notInt);
+			g.branchDouble(false, x, slow);
+			g.flipSign64(d, x);
+			g.jump(done);
+			// (0 - x would give +0 for a zero)
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			g.callHelper(JitA64.H_TO_NUM);
+			g.checkExc();
+			var isDbl = g.newLabel();
+			g.branchInt(false, Masm.helperRet, isDbl);
+			g.convertInt32ToF64(Masm.scratchF0, Masm.helperRet);
+			g.boxDouble(Masm.helperRet, Masm.scratchF0);
+			g.bind(isDbl);
+			g.flipSign64(d, Masm.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// ra = -rb as a double
+	static function negF64(g:JitGen, ra:Int, rb:Int) {
+		var f0 = Masm.scratchF0;
+		if (g.isKnownF64(rb) || g.isKnownInt(rb)) {
+			var da = numberOf(g, rb, f0, Masm.scratchOp0, -1, -1);
+			var dd = g.pickF64Dst(ra, da, -1);
+			g.negF64(dd, da);
+			g.storeF64(ra, dd);
+			return;
+		}
+		var x = g.regOf(rb, Masm.scratchOp0);
+		var notDbl = g.newLabel(), got = g.newLabel(), slow = g.newLabel();
+		g.branchDouble(false, x, notDbl);
+		g.move64ToF64(f0, x);
+		g.bind(got);
+		var dd = g.pickF64Dst(ra, f0, -1);
+		g.negF64(dd, f0);
+		g.storeF64(ra, dd);
+		g.addCold(() -> {
+			g.bind(notDbl);
+			g.branchInt(false, x, slow);
+			g.convertInt32ToF64(f0, x);
+			g.jump(got);
+			// ToNumber(x), then negated at got (0 - x would give +0 for a zero)
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			g.callHelper(JitA64.H_TO_NUM);
+			g.checkExc();
+			var isInt = g.newLabel();
+			g.branchInt(true, Masm.helperRet, isInt);
+			g.move64ToF64(f0, Masm.helperRet);
+			g.jump(got);
+			g.bind(isInt);
+			g.convertInt32ToF64(f0, Masm.helperRet);
+			g.jump(got);
+		});
+	}
+
+	// ra = +rb (POS, TO_NUM): a number as it is, anything else through H_TO_NUM
+	public static function toNum(g:JitGen, ra:Int, rb:Int) {
+		if (g.isKnownInt(rb)) {
+			if (ra != rb) g.storeV(ra, g.regOf(rb, Masm.scratchOp0));
+			g.setKnownInt(ra, true);
+			return;
+		}
+		var d = Masm.scratchOp0;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadV(d, rb);
+		g.branchInt(true, d, done);
+		g.branchDouble(false, d, slow);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (g.argReg(0) != d) g.movePtr(g.argReg(0), d);
+			g.callHelper(JitA64.H_TO_NUM);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// ra = rb % rc: ints inline for a dividend not negative and a divisor above 0 (a dividend that is
+	// a double holding such an integer too, out of line), anything else through H_MOD
+	public static function mod(g:JitGen, ra:Int, rb:Int, rc:Int) {
+		var d = Masm.scratchOp0, t = Masm.scratchOp2;
+		var k1 = g.isKnownInt(rb), k2 = g.isKnownInt(rc);
+		var x = g.regOf(rb, Masm.scratchOp0), y = g.regOf(rc, Masm.scratchOp1);
+		var xDbl = g.newLabel(), slow = g.newLabel(), done = g.newLabel();
+		if (!k2) g.branchInt(false, y, slow);
+		g.branch32RI(LE, y, 0, slow);
+		if (!k1) g.branchInt(false, x, xDbl);
+		g.branchNeg32(x, slow); // (a negative dividend may give -0)
+		g.mod32Pos(d, x, y);
+		g.boxInt32Zx(d, d);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			if (!k1) {
+				// (e.g. `(state >>> 0) % n`)
+				g.bind(xDbl);
+				g.branchDouble(false, x, slow);
+				g.move64ToF64(Masm.scratchF0, x);
+				g.convertF64ToUint63Exact(t, Masm.scratchF0, slow);
+				g.modU64ByU32(d, t, y);
+				g.boxInt32Zx(d, d);
+				g.jump(done);
+			}
+			g.bind(slow);
+			g.loadV(g.argReg(0), rb);
+			g.loadV(g.argReg(1), rc);
+			g.callHelper(JitA64.H_MOD);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// ra = rb ** rc, through H_POW
+	public static function pow(g:JitGen, ra:Int, rb:Int, rc:Int) {
+		g.loadV(g.argReg(0), rb);
+		g.loadV(g.argReg(1), rc);
+		g.callHelper(JitA64.H_POW);
+		g.checkExc();
+		g.storeV(ra, Masm.helperRet);
+		g.setKnownInt(ra, false);
+	}
+
+	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
+	// all inline, for code already out of line
 	static function boxNumber(g:JitGen, d:Int, fd:Int) {
 		var isNan = g.newLabel(), got = g.newLabel();
 		g.branchNaN(fd, isNan);
 		g.boxDouble(d, fd);
+		g.jump(got);
+		g.bind(isNan);
+		g.movePtrImm(d, Val.CANON_NAN());
 		g.bind(got);
-		g.outOfLine(() -> {
-			g.bind(isNan);
-			g.movePtrImm(d, Val.CANON_NAN());
-			g.jump(got);
-		});
 	}
 
 	// d = ToInt32 of IR register r: its int half if it is known to be an int; else an int's, or a

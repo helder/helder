@@ -812,7 +812,9 @@ class JitX64 extends JsMasmX64 {
 		while (ci < cold.length) { cold[ci](); ci++; }
 
 		// ---- Resolve labels & patch jump tables ----
+		emitConstPool();
 		var map = a.finish(0);
+		alignConstPool();
 		a.patchLabelRefs();
 		for (sp in switchPatches) {
 			var tblPos = map != null ? map(sp.tblPos) : sp.tblPos;
@@ -894,38 +896,17 @@ class JitX64 extends JsMasmX64 {
 					storeV(ra, Asm.RAX);
 				}
 
-			case IrOp.ADD:
-				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 0, false, (0 : I64), (0 : I64))
-				else emitArithBin(0, ra, rb, c, JitA64.H_ADD);
-			case IrOp.SUB:
-				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 1, false, (0 : I64), (0 : I64))
-				else emitArithBin(1, ra, rb, c, JitA64.H_SUB);
-			case IrOp.MUL:
-				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 2, false, (0 : I64), (0 : I64))
-				else emitArithBin(2, ra, rb, c, JitA64.H_MUL);
-			case IrOp.DIV:
-				emitBinF64(ra, rb, c, 3, false, (0 : I64), (0 : I64));
+			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV:
+				JitLower.arithOp(this, op, ra, rb, c, p.hasSawDbl(pc));
 			case IrOp.MOD:
-				emitMod(ra, rb, c);
+				JitLower.mod(this, ra, rb, c);
 			case IrOp.POW:
-				loadV(argReg(0), rb);
-				loadV(argReg(1), c);
-				callHelper(JitA64.H_POW);
-				checkExc();
-				storeV(ra, Asm.RAX);
+				JitLower.pow(this, ra, rb, c);
 
 			case IrOp.ADD_INT:
 				JitLower.addInt(this, ra, rb, c);
 			case IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K:
-				var kv = Mem.getI64(p.consts, c * 8);
-				var kind = op == IrOp.ADD_K ? 0 : (op == IrOp.SUB_K ? 1 : 2);
-				if (Val.isDbl(kv) || (Val.isInt(kv) && (isKnownF64(rb) || p.hasSawDbl(pc)))) {
-					var kvDbl = Val.isDbl(kv) ? kv : Val.ofDbl((Val.asInt(kv) : Float));
-					emitBinF64(ra, rb, 0, kind, true, kvDbl, kv);
-				} else {
-					var hid = kind == 0 ? JitA64.H_ADD : (kind == 1 ? JitA64.H_SUB : JitA64.H_MUL);
-					emitArithK(kind, ra, rb, kv, hid);
-				}
+				JitLower.arithK(this, op, ra, rb, Mem.getI64(p.consts, c * 8), p.hasSawDbl(pc));
 
 			case IrOp.ADD_I32 | IrOp.SUB_I32:
 				JitLower.addSubInt32(this, op, ra, rb, c);
@@ -934,54 +915,10 @@ class JitX64 extends JsMasmX64 {
 				JitLower.divInt32(this, ra, rb, c);
 
 			case IrOp.NEG:
-				if (isKnownF64(rb) || p.hasSawDbl(pc)) {
-					emitNegF64(ra, rb);
-				} else {
-					var slow = a.newLabel(), dblL = a.newLabel(), done = a.newLabel();
-					loadV(Asm.RAX, rb);
-					a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
-					a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.E, slow); // -0 -> -0.0
-					a.aluRI(Asm.CMP, 4, Asm.RAX, -2147483647 - 1); a.jcc(CC.E, slow);
-					a.neg(4, Asm.RAX);
-					boxInt32(Asm.RAX);
-					a.bind(done);
-					storeV(ra, Asm.RAX);
-					addCold(() -> {
-						a.bind(dblL);
-						a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, slow);
-						movI64(Asm.RCX, (1 : I64) << 63);
-						a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-						a.jmp(done);
-						a.bind(slow);
-						loadV(argReg(0), rb);
-						callHelper(JitA64.H_TO_NUM); checkExc();
-						a.movRR(8, Asm.RCX, Asm.RAX);
-						a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT);
-						var snDbl = a.newLabel();
-						a.jcc(CC.B, snDbl);
-						a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
-						a.movqRX(Asm.RAX, Asm.XMM0);
-						a.bind(snDbl);
-						movI64(Asm.RCX, (1 : I64) << 63);
-						a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-						a.jmp(done);
-					});
-				}
+				JitLower.neg(this, ra, rb, p.hasSawDbl(pc));
 
 			case IrOp.POS | IrOp.TO_NUM:
-				var slow = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, rb);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.B, done);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.AE, done);
-				a.jmp(slow);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
-					a.bind(slow);
-					loadV(argReg(0), rb);
-					callHelper(JitA64.H_TO_NUM); checkExc();
-					a.jmp(done);
-				});
+				JitLower.toNum(this, ra, rb);
 
 			case IrOp.INC | IrOp.DEC:
 				JitLower.incDec(this, op == IrOp.INC, ra);
@@ -1651,284 +1588,6 @@ class JitX64 extends JsMasmX64 {
 				// Unhandled op: return UNDEF (filtered by isEligible)
 				movI64(Asm.RAX, Val.UNDEF());
 		}
-	}
-
-	// ---- Arithmetic Emitters ----
-
-	function emitArithBin(kind:Int, ra:Int, rb:Int, rc:Int, helperId:Int) {
-		var dblL = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-		loadV(Asm.RAX, rb);
-		loadV(Asm.RCX, rc);
-		a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
-		a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, dblL);
-		if (kind == 0) {
-			a.aluRR(Asm.ADD, 4, Asm.RAX, Asm.RCX);
-			a.jcc(CC.O, dblL);
-		} else if (kind == 1) {
-			a.aluRR(Asm.SUB, 4, Asm.RAX, Asm.RCX);
-			a.jcc(CC.O, dblL);
-		} else {
-			// Check -0 case: (0 * neg) or (neg * 0) -> double
-			a.movRR(4, Asm.RDX, Asm.RAX);
-			a.imulRR(4, Asm.RAX, Asm.RCX);
-			a.jcc(CC.O, dblL);
-			a.testRR(4, Asm.RAX, Asm.RAX);
-			var okMul = a.newLabel();
-			a.jcc(CC.NE, okMul);
-			a.aluRR(Asm.OR, 4, Asm.RDX, Asm.RCX);
-			a.testRR(4, Asm.RDX, Asm.RDX);
-			a.jcc(CC.S, dblL); // negative zero!
-			a.bind(okMul);
-		}
-		boxInt32(Asm.RAX);
-		a.bind(done);
-		storeV(ra, Asm.RAX);
-
-		addCold(() -> {
-			a.bind(dblL);
-			loadV(Asm.RAX, rb);
-			loadV(Asm.RCX, rc);
-			unboxToXmm(Asm.RAX, Asm.XMM0, slow);
-			unboxToXmm(Asm.RCX, Asm.XMM0 + 1, slow);
-			a.sdRR(kind == 0 ? 0x58 : (kind == 1 ? 0x5C : 0x59), Asm.XMM0, Asm.XMM0 + 1);
-			boxXmm0();
-			a.jmp(done);
-
-			a.bind(slow);
-			loadV(argReg(0), rb);
-			loadV(argReg(1), rc);
-			callHelper(helperId); checkExc();
-			a.jmp(done);
-		});
-	}
-
-	function emitArithK(kind:Int, ra:Int, rb:Int, kv:I64, helperId:Int) {
-		var dblL = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-		loadV(Asm.RAX, rb);
-		movI64(Asm.RCX, kv);
-		if (Val.isInt(kv)) {
-			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, dblL);
-			if (kind == 0) {
-				a.aluRR(Asm.ADD, 4, Asm.RAX, Asm.RCX); a.jcc(CC.O, dblL);
-			} else if (kind == 1) {
-				a.aluRR(Asm.SUB, 4, Asm.RAX, Asm.RCX); a.jcc(CC.O, dblL);
-			} else {
-				a.movRR(4, Asm.RDX, Asm.RAX);
-				a.imulRR(4, Asm.RAX, Asm.RCX); a.jcc(CC.O, dblL);
-				a.testRR(4, Asm.RAX, Asm.RAX);
-				var okM = a.newLabel();
-				a.jcc(CC.NE, okM);
-				a.aluRR(Asm.OR, 4, Asm.RDX, Asm.RCX);
-				a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, dblL);
-				a.bind(okM);
-			}
-			boxInt32(Asm.RAX);
-		} else {
-			a.jmp(dblL);
-		}
-		a.bind(done);
-		storeV(ra, Asm.RAX);
-		addCold(() -> {
-			a.bind(dblL);
-			loadV(Asm.RAX, rb);
-			movI64(Asm.RCX, kv);
-			unboxToXmm(Asm.RAX, Asm.XMM0, slow);
-			unboxToXmm(Asm.RCX, Asm.XMM0 + 1, slow);
-			a.sdRR(kind == 0 ? 0x58 : (kind == 1 ? 0x5C : 0x59), Asm.XMM0, Asm.XMM0 + 1);
-			boxXmm0();
-			a.jmp(done);
-			a.bind(slow);
-			loadV(argReg(0), rb); movI64(argReg(1), kv);
-			callHelper(helperId); checkExc();
-			a.jmp(done);
-		});
-	}
-
-	// Inline F64 hot-path binary arithmetic (0=ADD, 1=SUB, 2=MUL, 3=DIV) with XMM2..XMM5 shadow cache!
-	function emitBinF64(ra:Int, rb:Int, rc:Int, kind:Int, isK:Bool, kvDbl:I64, origKv:I64) {
-		var kF1 = isKnownF64(rb);
-		var kF2 = isK ? true : isKnownF64(rc);
-		var bothKnownF64 = kF1 && kF2;
-		var sameOp = !isK && rb == rc;
-		var canKeepF64 = bothKnownF64 || kind != 0;
-		var slow = a.newLabel();
-		var done = a.newLabel();
-		var aNotDbl = -1, aGot = -1;
-		var bNotDbl = -1, bGot = -1;
-
-		var da:Int;
-		if (kF1) {
-			da = getKnownF64Reg(rb, Asm.XMM0, -1);
-		} else {
-			loadV(Asm.RAX, rb);
-			aNotDbl = a.newLabel();
-			aGot = a.newLabel();
-			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, aNotDbl);
-			a.movqXR(Asm.XMM0, Asm.RAX);
-			a.bind(aGot);
-			da = Asm.XMM0;
-		}
-
-		var db:Int;
-		if (sameOp) {
-			db = da;
-		} else if (isK) {
-			movI64(Asm.R11, kvDbl);
-			a.movqXR(Asm.XMM0 + 1, Asm.R11);
-			db = Asm.XMM0 + 1;
-		} else if (kF2) {
-			db = getKnownF64Reg(rc, Asm.XMM0 + 1, da);
-		} else {
-			loadV(Asm.RCX, rc);
-			bNotDbl = a.newLabel();
-			bGot = a.newLabel();
-			a.aluRR(Asm.CMP, 8, Asm.RCX, R_TMIN); a.jcc(CC.AE, bNotDbl);
-			a.movqXR(Asm.XMM0 + 1, Asm.RCX);
-			a.bind(bGot);
-			db = Asm.XMM0 + 1;
-		}
-
-		var sseOp = switch kind { case 0: 0x58; case 1: 0x5C; case 2: 0x59; case _: 0x5E; };
-		var dDst = canKeepF64 ? pickF64Dst(ra, da, db) : Asm.XMM0;
-		// 2-address SSE2: never clobber live da/db before reading!
-		if (dDst == da) {
-			a.sdRR(sseOp, dDst, db);
-		} else if (dDst == db && (kind == 0 || kind == 2)) {
-			a.sdRR(sseOp, dDst, da);
-		} else if (dDst == db) {
-			a.movsdRR(Asm.XMM0, da);
-			a.sdRR(sseOp, Asm.XMM0, db);
-			a.movsdRR(dDst, Asm.XMM0);
-		} else {
-			a.movsdRR(dDst, da);
-			a.sdRR(sseOp, dDst, db);
-		}
-
-		if (bothKnownF64) {
-			storeF64(ra, dDst);
-			return;
-		}
-
-		if (canKeepF64) {
-			a.bind(done);
-			storeF64(ra, dDst);
-		} else {
-			a.movqRX(Asm.RAX, dDst);
-			a.bind(done);
-			storeV(ra, Asm.RAX);
-		}
-
-		addCold(() -> {
-			if (aNotDbl >= 0) {
-				a.bind(aNotDbl);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-				a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
-				a.jmp(aGot);
-			}
-			if (bNotDbl >= 0) {
-				a.bind(bNotDbl);
-				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
-				a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX);
-				a.jmp(bGot);
-			}
-			a.bind(slow);
-			loadV(argReg(0), rb);
-			if (isK) movI64(argReg(1), origKv) else loadV(argReg(1), rc);
-			callHelper(kind == 0 ? JitA64.H_ADD : kind == 1 ? JitA64.H_SUB : kind == 2 ? JitA64.H_MUL : JitA64.H_DIV);
-			checkExc();
-			if (canKeepF64) {
-				var sIsInt = a.newLabel();
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.AE, sIsInt);
-				a.movqXR(dDst, Asm.RAX);
-				a.jmp(done);
-				a.bind(sIsInt);
-				a.cvtsi2sd(4, dDst, Asm.RAX);
-			}
-			a.jmp(done);
-		});
-	}
-
-	function emitNegF64(ra:Int, rb:Int) {
-		var kF = isKnownF64(rb);
-		if (kF) {
-			var da = getKnownF64Reg(rb, Asm.XMM0, -1);
-			var dDst = pickF64Dst(ra, da, -1);
-			a.movqRX(Asm.RAX, da);
-			movI64(Asm.RCX, (1 : I64) << 63);
-			a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-			a.movqXR(dDst, Asm.RAX);
-			storeF64(ra, dDst);
-			return;
-		}
-		var notDbl = a.newLabel(), gotA = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-		loadV(Asm.RAX, rb);
-		a.aluRR(Asm.CMP, 8, Asm.RAX, R_TMIN); a.jcc(CC.AE, notDbl);
-		a.bind(gotA);
-		movI64(Asm.RCX, (1 : I64) << 63);
-		a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-		var dDst = pickF64Dst(ra, -1, -1);
-		a.movqXR(dDst, Asm.RAX);
-		a.bind(done);
-		storeF64(ra, dDst);
-		addCold(() -> {
-			a.bind(notDbl);
-			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-			a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
-			a.movqRX(Asm.RAX, Asm.XMM0);
-			a.jmp(gotA);
-			a.bind(slow);
-			loadV(argReg(0), rb);
-			callHelper(JitA64.H_TO_NUM); checkExc();
-			var snDbl = a.newLabel();
-			a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, snDbl);
-			a.cvtsi2sd(4, Asm.XMM0, Asm.RAX);
-			a.movqRX(Asm.RAX, Asm.XMM0);
-			a.bind(snDbl);
-			movI64(Asm.RCX, (1 : I64) << 63);
-			a.aluRR(Asm.XOR, 8, Asm.RAX, Asm.RCX);
-			a.movqXR(dDst, Asm.RAX);
-			a.jmp(done);
-		});
-	}
-
-	function emitDiv(ra:Int, rb:Int, rc:Int) {
-		var slow = a.newLabel(), done = a.newLabel();
-		loadV(Asm.RAX, rb);
-		loadV(Asm.RCX, rc);
-		unboxToXmm(Asm.RAX, Asm.XMM0, slow);
-		unboxToXmm(Asm.RCX, Asm.XMM0 + 1, slow);
-		a.sdRR(0x5E, Asm.XMM0, Asm.XMM0 + 1);
-		boxXmm0();
-		a.bind(done);
-		storeV(ra, Asm.RAX);
-		addCold(() -> {
-			a.bind(slow);
-			loadV(argReg(0), rb); loadV(argReg(1), rc);
-			callHelper(JitA64.H_DIV); checkExc();
-			a.jmp(done);
-		});
-	}
-
-	function emitMod(ra:Int, rb:Int, rc:Int) {
-		var slow = a.newLabel(), done = a.newLabel();
-		loadV(Asm.RAX, rb);
-		loadV(Asm.RCX, rc);
-		a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-		a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
-		a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.LE, slow);
-		a.testRR(4, Asm.RAX, Asm.RAX); a.jcc(CC.S, slow);
-		a.signExtendAx(4);
-		a.idiv(4, Asm.RCX);
-		a.movRR(4, Asm.RAX, Asm.RDX);
-		a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
-		a.bind(done);
-		storeV(ra, Asm.RAX);
-		addCold(() -> {
-			a.bind(slow);
-			loadV(argReg(0), rb); loadV(argReg(1), rc);
-			callHelper(JitA64.H_MOD); checkExc();
-			a.jmp(done);
-		});
 	}
 
 	// ---- Truthy jump or LNOT ----

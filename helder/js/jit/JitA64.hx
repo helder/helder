@@ -2588,22 +2588,18 @@ class JitA64 extends JsMasmA64 {
 				setKnownInt(ra, false);
 
 			// ---- Arithmetic: Hardware INT32 + Inline F64 fast paths ----
-			case IrOp.ADD:
-				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 0, false, (0 : I64), (0 : I64))
-				else emitBinArith(ra, rb, c, 0);
-			case IrOp.SUB:
-				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 1, false, (0 : I64), (0 : I64))
-				else emitBinArith(ra, rb, c, 1);
-			case IrOp.MUL:
-				if (isKnownF64(rb) || isKnownF64(c) || p.hasSawDbl(pc)) emitBinF64(ra, rb, c, 2, false, (0 : I64), (0 : I64))
-				else emitBinArith(ra, rb, c, 2);
-			case IrOp.DIV:
-				emitBinF64(ra, rb, c, 3, false, (0 : I64), (0 : I64));
+			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV:
+				#if (hxmc.arch == "arm64")
+				JitLower.arithOp(this, op, ra, rb, c, p.hasSawDbl(pc));
+				#end
 			case IrOp.MOD:
-				emitMod(ra, rb, c);
+				#if (hxmc.arch == "arm64")
+				JitLower.mod(this, ra, rb, c);
+				#end
 			case IrOp.POW:
-				loadV(0, rb); loadV(1, c); callHelper(H_POW); storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.pow(this, ra, rb, c);
+				#end
 
 			case IrOp.ADD_I32 | IrOp.SUB_I32:
 				#if (hxmc.arch == "arm64")
@@ -2626,18 +2622,9 @@ class JitA64 extends JsMasmA64 {
 				#end
 
 			case IrOp.ADD_K | IrOp.SUB_K | IrOp.MUL_K:
-				var kv = Mem.getI64(p.consts, c * 8);
-				var kind = op == IrOp.ADD_K ? 0 : op == IrOp.SUB_K ? 1 : 2;
-				if (Val.isDbl(kv) || (Val.isInt(kv) && (isKnownF64(rb) || p.hasSawDbl(pc)))) {
-					var kvDbl = Val.isDbl(kv) ? kv : Val.ofDbl((Val.asInt(kv) : Float));
-					emitBinF64(ra, rb, 0, kind, true, kvDbl, kv);
-				} else {
-					var kB = isKnownInt(rb);
-					var r1 = regOf(rb, 0);
-					movI64(1, kv);
-					if (r1 != 0) a.movR(true, 0, r1);
-					emitBinRegs(ra, 0, 1, kind, kB, Val.isInt(kv));
-				}
+				#if (hxmc.arch == "arm64")
+				JitLower.arithK(this, op, ra, rb, Mem.getI64(p.consts, c * 8), p.hasSawDbl(pc));
+				#end
 
 			case IrOp.INC | IrOp.DEC:
 				#if (hxmc.arch == "arm64")
@@ -2655,52 +2642,14 @@ class JitA64 extends JsMasmA64 {
 				#end
 
 			case IrOp.NEG:
-				if (isKnownF64(rb) || p.hasSawDbl(pc)) {
-					emitNegF64(ra, rb);
-				} else {
-					var r1 = regOf(rb, 0);
-					var notInt = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-					a.cmpR(true, r1, R_TINT);
-					a.bcond(Asm.LO, notInt);
-					a.cbz(false, r1, slow); // -0 -> -0.0 double!
-					a.addSubR(3, false, 2, Asm.ZR, r1); // negs w2, w1
-					a.bcond(Asm.VS, slow);
-					a.logicR(1, true, 0, 2, R_TINT);
-					a.bLabel(done);
-					a.bind(notInt);
-					a.cmpR(true, r1, R_TMIN);
-					a.bcond(Asm.HS, slow);
-					// Double neg: flip sign bit (eor x0, r1, #0x8000000000000000)!
-					a.logicI(2, true, 0, r1, 0, 0x80000000);
-					a.bind(done);
-					storeV(ra, 0);
-					setKnownInt(ra, false);
-					addCold(() -> {
-						// -x is ToNumber(x) with the sign flipped (0 - x would give +0 for a zero)
-						a.bind(slow);
-						loadV(0, rb);
-						callHelper(H_TO_NUM);
-						checkExc();
-						var sDbl = a.newLabel();
-						a.cmpR(true, 0, R_TINT);
-						a.bcond(Asm.LO, sDbl);
-						a.scvtf(false, Asm.D0, 0);
-						a.fmovToGpr(0, Asm.D0);
-						a.bind(sDbl);
-						a.logicI(2, true, 0, 0, 0, 0x80000000);
-						a.bLabel(done);
-					});
-				}
+				#if (hxmc.arch == "arm64")
+				JitLower.neg(this, ra, rb, p.hasSawDbl(pc));
+				#end
 
 			case IrOp.POS | IrOp.TO_NUM:
-				var kB = isKnownInt(rb);
-				if (kB) {
-					if (ra != rb) { var r1 = regOf(rb, 0); storeV(ra, r1); }
-					setKnownInt(ra, true);
-				} else {
-					emitToNum(ra, rb);
-					setKnownInt(ra, false);
-				}
+				#if (hxmc.arch == "arm64")
+				JitLower.toNum(this, ra, rb);
+				#end
 
 			case IrOp.LNOT:
 				var r1 = regOf(rb, 0);
@@ -3390,377 +3339,6 @@ class JitA64 extends JsMasmA64 {
 				// Fallback
 		}
 	}
-
-	function emitToNum(ra:Int, rb:Int) {
-		loadV(0, rb);
-		var done = a.newLabel(), slow = a.newLabel();
-		a.cmpR(true, 0, R_TINT);
-		a.bcond(Asm.HS, done);
-		a.cmpR(true, 0, R_TMIN);
-		a.bcond(Asm.HS, slow);
-		a.bind(done);
-		storeV(ra, 0);
-		addCold(() -> {
-			a.bind(slow);
-			callHelper(H_TO_NUM);
-			checkExc();
-			a.bLabel(done);
-		});
-	}
-
-	// kind: 0=ADD, 1=SUB, 2=MUL
-	function emitBinArith(ra:Int, rb:Int, rc:Int, kind:Int) {
-		var k1 = isKnownInt(rb), k2 = isKnownInt(rc);
-		var r1 = regOf(rb, 0);
-		var r2 = regOf(rc, 1);
-		emitBinRegs(ra, r1, r2, kind, k1, k2);
-	}
-
-	function emitBinRegs(ra:Int, r1:Int, r2:Int, kind:Int, k1:Bool, k2:Bool) {
-		var slow = a.newLabel(), done = a.newLabel();
-		var intOvfl = a.newLabel();
-		var bothInt = k1 && k2;
-		var notInt = bothInt ? slow : a.newLabel();
-		// Fast int32 path: both >= TAG_INT
-		if (!k1) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, notInt); }
-		if (!k2) { a.cmpR(true, r2, R_TINT); a.bcond(Asm.LO, notInt); }
-		if (kind == 0) {
-			a.addSubR(1, false, 2, r1, r2); // adds w2, w1, w2
-			a.bcond(Asm.VS, intOvfl);
-		} else if (kind == 1) {
-			a.addSubR(3, false, 2, r1, r2); // subs w2, w1, w2
-			a.bcond(Asm.VS, intOvfl);
-		} else {
-			smull(2, r1, r2);
-			a.sxtw(3, 2);
-			a.cmpR(true, 2, 3);
-			a.bcond(Asm.NE, intOvfl);
-			// Check -0: if result == 0 and (r1 < 0 || r2 < 0) -> intOvfl
-			var okMul = a.newLabel();
-			a.cbz(false, 2, okMul, true); // cbnz w2, okMul
-			a.logicR(1, false, 3, r1, r2); // orr w3, w1, w2
-			a.tbz(3, 31, intOvfl, true);   // tbnz w3, #31, intOvfl
-			a.bind(okMul);
-			a.movR(false, 2, 2); // zero upper 32 bits of x2!
-		}
-		a.logicR(1, true, 0, 2, R_TINT);
-		a.bind(done);
-		storeV(ra, 0);
-		setKnownInt(ra, false);
-
-		addCold(() -> {
-			a.bind(intOvfl);
-			a.scvtf(false, Asm.D0, r1);
-			a.scvtf(false, Asm.D0 + 1, r2);
-			a.fop2(kind == 0 ? 2 : kind == 1 ? 3 : 0, Asm.D0, Asm.D0, Asm.D0 + 1);
-			a.fmovToGpr(0, Asm.D0);
-			a.bLabel(done);
-			if (!bothInt) {
-				// Fast double/mixed-number path (in cold section so integer hot loops stay compact!)
-				a.bind(notInt);
-				if (k1) {
-					a.scvtf(false, Asm.D0, r1);
-				} else {
-					var aIsInt = a.newLabel(), gotA = a.newLabel();
-					a.cmpR(true, r1, R_TINT);
-					a.bcond(Asm.HS, aIsInt);
-					a.cmpR(true, r1, R_TMIN);
-					a.bcond(Asm.HS, slow);
-					a.fmovFromGpr(Asm.D0, r1);
-					a.bLabel(gotA);
-					a.bind(aIsInt);
-					a.scvtf(false, Asm.D0, r1);
-					a.bind(gotA);
-				}
-				if (k2) {
-					a.scvtf(false, Asm.D0 + 1, r2);
-				} else {
-					var bIsInt = a.newLabel(), gotB = a.newLabel();
-					a.cmpR(true, r2, R_TINT);
-					a.bcond(Asm.HS, bIsInt);
-					a.cmpR(true, r2, R_TMIN);
-					a.bcond(Asm.HS, slow);
-					a.fmovFromGpr(Asm.D0 + 1, r2);
-					a.bLabel(gotB);
-					a.bind(bIsInt);
-					a.scvtf(false, Asm.D0 + 1, r2);
-					a.bind(gotB);
-				}
-
-				a.fop2(kind == 0 ? 2 : kind == 1 ? 3 : 0, Asm.D0, Asm.D0, Asm.D0 + 1); // fadd/fsub/fmul
-				a.fcmp(Asm.D0, Asm.D0); // check NaN
-				a.bcond(Asm.VS, slow);
-				a.fmovToGpr(0, Asm.D0);
-				a.bLabel(done);
-			}
-			a.bind(slow);
-			if (r1 != 0 && r2 == 0) {
-				a.movR(true, 2, r2);
-				a.movR(true, 0, r1);
-				a.movR(true, 1, 2);
-			} else {
-				if (r1 != 0) a.movR(true, 0, r1);
-				if (r2 != 1) a.movR(true, 1, r2);
-			}
-			callHelper(kind == 0 ? H_ADD : kind == 1 ? H_SUB : H_MUL);
-			if (kind == 0) checkExc();
-			a.bLabel(done);
-		});
-	}
-
-	// Inline F64 hot-path binary arithmetic (0=ADD, 1=SUB, 2=MUL, 3=DIV) with FPR shadow cache!
-	function emitBinF64(ra:Int, rb:Int, rc:Int, kind:Int, isK:Bool, kvDbl:I64, origKv:I64) {
-		var kF1 = isKnownF64(rb);
-		var kI1 = isKnownInt(rb);
-		var kF2 = isK ? true : isKnownF64(rc);
-		var kI2 = isK ? false : isKnownInt(rc);
-		var bothKnownNum = (kF1 || kI1) && (kF2 || kI2);
-		var sameOp = !isK && rb == rc;
-		var canKeepF64 = bothKnownNum || kind != 0;
-		var slow = a.newLabel();
-		var done = a.newLabel();
-		var aNotDbl = -1, aGot = -1, r1 = -1;
-		var bNotDbl = -1, bGot = -1, r2 = -1;
-
-		// 1) Unbox operand A into da (0 instructions when already in d2..d7 or d8..d15!)
-		var da:Int;
-		if (kF1) {
-			da = getKnownF64Reg(rb, Asm.D0, -1);
-		} else if (kI1) {
-			r1 = regOf(rb, 0);
-			a.scvtf(false, Asm.D0, r1);
-			da = Asm.D0;
-		} else {
-			r1 = regOf(rb, 0);
-			aNotDbl = a.newLabel();
-			aGot = a.newLabel();
-			a.cmpR(true, r1, R_TMIN);
-			a.bcond(Asm.HS, aNotDbl);
-			a.fmovFromGpr(Asm.D0, r1);
-			a.bind(aGot);
-			da = Asm.D0;
-		}
-
-		// 2) Unbox operand B into db
-		var db:Int;
-		if (sameOp) {
-			db = da;
-		} else if (isK) {
-			movI64(16, kvDbl);
-			a.fmovFromGpr(Asm.D0 + 1, 16);
-			db = Asm.D0 + 1;
-		} else if (kF2) {
-			db = getKnownF64Reg(rc, Asm.D0 + 1, da);
-		} else if (kI2) {
-			r2 = regOf(rc, 1);
-			a.scvtf(false, Asm.D0 + 1, r2);
-			db = Asm.D0 + 1;
-		} else {
-			r2 = regOf(rc, 1);
-			bNotDbl = a.newLabel();
-			bGot = a.newLabel();
-			a.cmpR(true, r2, R_TMIN);
-			a.bcond(Asm.HS, bNotDbl);
-			a.fmovFromGpr(Asm.D0 + 1, r2);
-			a.bind(bGot);
-			db = Asm.D0 + 1;
-		}
-
-		// 3) Emit FP operation directly in the hot stream!
-		var fopCode = switch kind { case 0: 2; case 1: 3; case 2: 0; case _: 1; };
-		var dDst = canKeepF64 ? pickF64Dst(ra, da, db) : Asm.D0;
-		a.fop2(fopCode, dDst, da, db);
-
-		if (bothKnownNum) {
-			storeF64(ra, dDst);
-			return;
-		}
-
-		if (canKeepF64) {
-			a.bind(done);
-			storeF64(ra, dDst);
-		} else {
-			a.fmovToGpr(0, dDst);
-			a.bind(done);
-			storeV(ra, 0);
-			setKnownInt(ra, false);
-		}
-
-		addCold(() -> {
-			if (aNotDbl >= 0) {
-				a.bind(aNotDbl);
-				a.cmpR(true, r1, R_TINT);
-				a.bcond(Asm.LO, slow);
-				a.scvtf(false, Asm.D0, r1);
-				a.bLabel(aGot);
-			}
-			if (bNotDbl >= 0) {
-				a.bind(bNotDbl);
-				a.cmpR(true, r2, R_TINT);
-				a.bcond(Asm.LO, slow);
-				a.scvtf(false, Asm.D0 + 1, r2);
-				a.bLabel(bGot);
-			}
-			a.bind(slow);
-			loadV(0, rb);
-			if (isK) movI64(1, origKv) else loadV(1, rc);
-			callHelper(kind == 0 ? H_ADD : kind == 1 ? H_SUB : kind == 2 ? H_MUL : H_DIV);
-			checkExc();
-			if (canKeepF64) {
-				var sIsInt = a.newLabel();
-				a.cmpR(true, 0, R_TINT);
-				a.bcond(Asm.HS, sIsInt);
-				a.fmovFromGpr(dDst, 0);
-				a.bLabel(done);
-				a.bind(sIsInt);
-				a.scvtf(false, dDst, 0);
-			}
-			a.bLabel(done);
-		});
-	}
-
-	function emitNegF64(ra:Int, rb:Int) {
-		var kF = isKnownF64(rb);
-		var kI = isKnownInt(rb);
-		if (kF || kI) {
-			var da:Int;
-			if (kF) {
-				da = getKnownF64Reg(rb, Asm.D0, -1);
-			} else {
-				var r1 = regOf(rb, 0);
-				a.scvtf(false, Asm.D0, r1);
-				da = Asm.D0;
-			}
-			var dDst = pickF64Dst(ra, da, -1);
-			a.fop1(2, dDst, da); // fneg
-			storeF64(ra, dDst);
-			return;
-		}
-		var r1 = regOf(rb, 0);
-		var notDbl = a.newLabel(), gotA = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-		a.cmpR(true, r1, R_TMIN);
-		a.bcond(Asm.HS, notDbl);
-		a.fmovFromGpr(Asm.D0, r1);
-		a.bind(gotA);
-		var dDst = pickF64Dst(ra, Asm.D0, -1);
-		a.fop1(2, dDst, Asm.D0); // fneg
-		a.bind(done);
-		storeF64(ra, dDst);
-		addCold(() -> {
-			a.bind(notDbl);
-			a.cmpR(true, r1, R_TINT);
-			a.bcond(Asm.LO, slow);
-			a.scvtf(false, Asm.D0, r1);
-			a.bLabel(gotA);
-			// ToNumber(x), then negated at gotA (0 - x would give +0 for a zero)
-			a.bind(slow);
-			loadV(0, rb);
-			callHelper(H_TO_NUM);
-			checkExc();
-			var sIsInt = a.newLabel();
-			a.cmpR(true, 0, R_TINT);
-			a.bcond(Asm.HS, sIsInt);
-			a.fmovFromGpr(Asm.D0, 0);
-			a.bLabel(gotA);
-			a.bind(sIsInt);
-			a.scvtf(false, Asm.D0, 0);
-			a.bLabel(gotA);
-		});
-	}
-
-	function emitDiv(ra:Int, rb:Int, rc:Int) {
-		var r1 = regOf(rb, 0), r2 = regOf(rc, 1);
-		var slow = a.newLabel(), done = a.newLabel();
-		var aIsInt = a.newLabel(), gotA = a.newLabel();
-		a.cmpR(true, r1, R_TINT);
-		a.bcond(Asm.HS, aIsInt);
-		a.cmpR(true, r1, R_TMIN);
-		a.bcond(Asm.HS, slow);
-		a.fmovFromGpr(Asm.D0, r1);
-		a.bLabel(gotA);
-		a.bind(aIsInt);
-		a.scvtf(false, Asm.D0, r1);
-		a.bind(gotA);
-
-		var bIsInt = a.newLabel(), gotB = a.newLabel();
-		a.cmpR(true, r2, R_TINT);
-		a.bcond(Asm.HS, bIsInt);
-		a.cmpR(true, r2, R_TMIN);
-		a.bcond(Asm.HS, slow);
-		a.fmovFromGpr(Asm.D0 + 1, r2);
-		a.bLabel(gotB);
-		a.bind(bIsInt);
-		a.scvtf(false, Asm.D0 + 1, r2);
-		a.bind(gotB);
-
-		a.fop2(1, Asm.D0, Asm.D0, Asm.D0 + 1); // fdiv
-		a.fcmp(Asm.D0, Asm.D0);
-		a.bcond(Asm.VS, slow);
-		a.fmovToGpr(0, Asm.D0);
-		a.bind(done);
-		storeV(ra, 0);
-
-		addCold(() -> {
-			a.bind(slow);
-			if (r1 != 0 && r2 == 0) { a.movR(true, 2, r2); a.movR(true, 0, r1); a.movR(true, 1, 2); }
-			else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
-			callHelper(H_DIV);
-			a.bLabel(done);
-		});
-	}
-
-	function emitMod(ra:Int, rb:Int, rc:Int) {
-		var k1 = isKnownInt(rb), k2 = isKnownInt(rc);
-		var r1 = regOf(rb, 0), r2 = regOf(rc, 1);
-		var r1Dbl = a.newLabel(), slow = a.newLabel(), done = a.newLabel();
-		if (!k2) { a.cmpR(true, r2, R_TINT); a.bcond(Asm.LO, slow); }
-		a.cbz(false, r2, slow);
-		a.tbz(r2, 31, slow, true); // negative divisor -> slow
-		if (!k1) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, r1Dbl); }
-		a.tbz(r1, 31, slow, true); // negative dividend -> handle -0 in slow
-		// Branchless wrap-around modulo (0 <= a < b => a; b <= a < 2b => a - b; avoids sdiv & branches!)
-		var modOk = a.newLabel(), modDiv = a.newLabel();
-		a.addSubR(3, false, 2, r1, r2); // subs w2, r1, r2 (LO iff r1 < r2)
-		a.csel(false, 2, r1, 2, Asm.LO); // w2 = (r1 < r2) ? r1 : (r1 - r2)
-		a.cmpR(false, 2, r2);
-		a.bcond(Asm.HS, modDiv); // cold sdiv/msub when r1 >= 2*r2
-		a.bind(modOk);
-		a.logicR(1, true, 0, 2, R_TINT);
-		a.bind(done);
-		storeV(ra, 0);
-		setKnownInt(ra, false);
-		addCold(() -> {
-			a.bind(modDiv);
-			a.dp2(1, false, 2, r1, r2); // sdiv w2, w1, w2
-			a.msub(false, 2, 2, r2, r1); // msub w2, w2, wr2, wr1
-			a.bLabel(modOk);
-			if (!k1) {
-				// Fast path for non-negative integer doubles (e.g. `(state >>> 0) % n` in RNGs!)
-				a.bind(r1Dbl);
-				a.cmpR(true, r1, R_TMIN);
-				a.bcond(Asm.HS, slow);
-				a.tbz(r1, 63, slow, true); // negative or -0 (whose result is -0) -> slow
-				a.fmovFromGpr(Asm.D0, r1);
-				a.fcvtzs(true, 2, Asm.D0); // x2 = int64(f)
-				a.cmnI(true, 2, 1);
-				a.bcond(Asm.VS, slow);     // saturated (2^63 or more) -> slow
-				a.scvtf(true, Asm.D0 + 1, 2);
-				a.fcmp(Asm.D0, Asm.D0 + 1);
-				a.bcond(Asm.NE, slow);     // not exact integer -> slow
-				a.movR(false, 3, r2);      // x3 = zero-extended positive int32 divisor
-				a.dp2(0, true, 4, 2, 3);   // udiv x4, x2, x3
-				a.msub(true, 2, 4, 3, 2);  // msub x2, x4, x3, x2 (result < divisor < 2^31!)
-				a.logicR(1, true, 0, 2, R_TINT);
-				a.bLabel(done);
-			}
-			a.bind(slow);
-			if (r1 != 0 && r2 == 0) { a.movR(true, 2, r2); a.movR(true, 0, r1); a.movR(true, 1, 2); }
-			else { if (r1 != 0) a.movR(true, 0, r1); if (r2 != 1) a.movR(true, 1, r2); }
-			callHelper(H_MOD);
-			a.bLabel(done);
-		});
-	}
-
 	function emitRelCmpValF64(op:Int, ra:Int, rb:Int, rc:Int) {
 		var kF1 = isKnownF64(rb), kI1 = isKnownInt(rb);
 		var kF2 = isKnownF64(rc), kI2 = isKnownInt(rc);

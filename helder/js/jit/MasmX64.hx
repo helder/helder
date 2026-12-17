@@ -366,8 +366,19 @@ class MasmX64 {
 		a.movqXR(fd, Asm.RAX);
 	}
 	static inline function sdOf(op:FpOp):Int return switch op { case FADD: 0x58; case FSUB: 0x5C; case FMUL: 0x59; default: 0x5E; };
-	// fd = fx op fy, fx op the double at [base + off] (fd is not fy unless it is fx)
+	// fd = fx op fy, fx op the double at [base + off] (fd = fy, not fx: commuted, or through XMM0,
+	// which is then not fy)
 	function f64OpReg(op:FpOp, fd:Int, fx:Int, fy:Int) {
+		if (fd == fy && fd != fx) {
+			if (op == FADD || op == FMUL) {
+				a.sdRR(sdOf(op), fd, fx);
+			} else {
+				a.movsdRR(Asm.XMM0, fx);
+				a.sdRR(sdOf(op), Asm.XMM0, fy);
+				a.movsdRR(fd, Asm.XMM0);
+			}
+			return;
+		}
 		a.movsdRR(fd, fx);
 		a.sdRR(sdOf(op), fd, fy);
 	}
@@ -468,6 +479,37 @@ class MasmX64 {
 	function branchNeg32(r:Int, l:Int) {
 		a.testRR(4, r, r);
 		a.jcc(CC.S, l);
+	}
+	// fd = the 64 bits of s
+	inline function move64ToF64(fd:Int, s:Int) a.movqXR(fd, s);
+	// d = s with its sign bit (63) flipped (through R11)
+	function flipSign64(d:Int, s:Int) {
+		if (d != s) a.movRR(8, d, s);
+		movI64(Asm.R11, (1 : I64) << 63);
+		a.aluRR(Asm.XOR, 8, d, Asm.R11);
+	}
+	// d = the double f as an integer, to fail unless it is one exactly, from +0 to below 2^63 (-0 fails;
+	// through XMM1)
+	function convertF64ToUint63Exact(d:Int, f:Int, fail:Int) {
+		a.movqRX(d, f);
+		a.testRR(8, d, d);
+		a.jcc(CC.S, fail);
+		a.cvttsd2si(8, d, f);
+		a.testRR(8, d, d);
+		a.jcc(CC.S, fail);
+		a.cvtsi2sd(8, Asm.XMM0 + 1, d);
+		a.ucomisdRR(f, Asm.XMM0 + 1);
+		a.jcc(CC.P, fail);
+		a.jcc(CC.NE, fail);
+	}
+	// d = x % y, x a 64-bit integer not negative, y's low 32 bits a uint32 above 0; through RAX, RDX
+	// and R11 (y is not R11)
+	function modU64ByU32(d:Int, x:Int, y:Int) {
+		a.movRR(4, Asm.R11, y);
+		if (x != Asm.RAX) a.movRR(8, Asm.RAX, x);
+		a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
+		a.unary(6, 8, Asm.R11); // div r11
+		a.movRR(4, d, Asm.RDX);
 	}
 	// fd = the uint32 in the low 32 bits of s (zeroing s's upper half)
 	function convertUint32ToF64(fd:Int, s:Int) {
