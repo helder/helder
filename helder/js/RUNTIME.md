@@ -163,6 +163,7 @@ neither side sees the other's later writes.
 | engine, with BigInt (values, operators, BigInt and its prototype) | 31293 | 74.7% |
 | engine, with BigInt64Array, BigUint64Array, DataView's BigInt methods | 31544 | 75.3% |
 | engine, with ES modules (`ModuleRt`) | 32561 | 77.8% |
+| engine, with array element attributes, the mutating Array methods by the spec | 33387 | 79.7% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -375,6 +376,26 @@ programs, `validate.mjs`), independently, on `jit3`.
    `test262/Interp.hx`; the `#if helder_jit3` branches in the front end.
 
 ## Log
+
+- Dec 17: array elements with attributes (reported by the JIT session):
+  an array frozen, sealed or not extensible, or with an element of other
+  attributes (an accessor, a read-only element) or a read-only length, has
+  slow elements (`Val.ARR_FLAG_SLOW_ELEMS`, always `ELEM_HOLEY`, so only a
+  store to that kind tests the flag). An element with attributes of its own
+  lives in the array's properties object, a hole in the data; the array's
+  state (`DF_*`) is that object's too. [[Set]], [[Delete]], ArraySetLength,
+  ArrayDefineOwnProperty, descriptors, own keys (index order, `length`),
+  SetIntegrityLevel/TestIntegrityLevel, preventExtensions for arrays; a
+  typed array with elements cannot be frozen or sealed, its elements not
+  deleted. Array.prototype's push, pop, shift, unshift, splice, reverse,
+  fill and sort by the spec (Set/DeletePropertyOrThrow throw) for such
+  arrays and for array-likes (`ArrayRt.mutate`; they returned undefined
+  on an array-like); a plain array keeps the fast paths, moved out of
+  `callBuiltin` into `Rt.arrayChange` (their code had grown every builtin
+  call's frame). `a[-1]` a property; `super.x` by the spec. JSON.stringify
+  dropped a dictionary object's index keys after a delete. One test262
+  test now fails for a gap that was hidden: `arguments` is an array here,
+  so `delete arguments.length` is refused (79.7%).
 
 - Dec 17: ES modules on the engine (`ModuleRt.hx`): a module's bindings
   are the engine's cells (imports point at the exporter's cell, no

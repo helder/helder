@@ -358,6 +358,7 @@ class ProxyRt {
 			if (Rt.truthy(r) != (t == Val.TRUE())) return Rt.throwError("TypeError", "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target");
 			return t;
 		}
+		if (Val.isArr(v)) return Val.ofBool(Rt.arrayIsExtensible(Val.asPtr(v)));
 		return Val.ofBool(!Val.isObj(v) || (Rt.getObjFlags(Val.asPtr(v)) & 1) == 0);
 	}
 
@@ -385,6 +386,7 @@ class ProxyRt {
 			return Val.FALSE();
 		}
 		if (Val.isObj(v)) Rt.setObjFlags(Val.asPtr(v), Rt.getObjFlags(Val.asPtr(v)) | 1);
+		else if (Val.isArr(v)) Rt.arrayPreventExtensions(Val.asPtr(v));
 		return Val.TRUE();
 	}
 
