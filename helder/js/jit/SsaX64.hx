@@ -8,6 +8,8 @@ import helder.js.jit.JitA64;
 import helder.js.jit.SsaIr;
 import helder.js.jit.SsaOpt;
 import helder.js.jit.SsaLower;
+import helder.js.jit.Masm;
+import helder.js.jit.MasmX64.mem;
 import helder.js.jit.JitMem;
 import hxmc.I64;
 import hxmc.x64.Asm;
@@ -21,7 +23,7 @@ import hxmc.unsafe.Ptr;
 // Deopt points call the function's one deopt exit (SsaLower.deoptExits), which resumes in Vm.interpLoop (Deopt.exit).
 @:hxmc.unsafe(gc)
 @:allow(helder.js.jit.SsaLower)
-class SsaX64 {
+class SsaX64 extends JsMasmX64 {
 	// The interpreter register file (Val* regs) lives in a frame slot (slotRegs), so RBX is allocatable.
 	// TAG_INT is read from the constant pool (`or r, [rip]` boxes, `cmp r, [rip]` checks), so R13,
 	// which Tier 1 pins to it, is an ordinary callee-saved register here.
@@ -33,14 +35,11 @@ class SsaX64 {
 	static var CALLER_FPRS_WIN  = [2, 3, 4, 5];
 
 	var fn:SsaFunc;
-	var a:Asm;
-	var win:Bool;
 	var slotBase:Int;
 	var blkLabels:Array<Int>;
 	var deoptLabels:Array<Int>;
 	var epiLabel:Int;
 	var excLabel:Int;
-	var cold:Array<Void -> Void>;
 	// Where an exception thrown by the code being emitted goes: excLabel (out of the function), or inside a
 	// try the instruction's way to its handler (SsaInst.excDeopt). coldExc/coldInTry: the same for each cold
 	// stub, as it was when the stub was asked for. excUnsafe: an exception inside a try had no way there.
@@ -81,11 +80,9 @@ class SsaX64 {
 	}
 
 	function new(fn:SsaFunc, win:Bool) {
+		super(win);
 		this.fn = fn;
-		this.a = new Asm();
-		this.win = win;
 		this.slotBase = win ? -64 : -48;
-		this.cold = [];
 		computeZext();
 	}
 
@@ -96,73 +93,12 @@ class SsaX64 {
 	// (slotBase - 32: unused)
 	inline function spillOff(loc:Int):Int return slotBase - 32 - ((-loc) * 8); // loc=-1 -> slotBase-40
 
-	function movI64(dst:Int, v:I64) a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
-	function boxIntTag(r:Int) {
-		aluRipConst(Asm.OR, r, Val.TAG_INT());
-	}
-	// Flags of r - TAG_MIN (unsigned: AE = not a double)
-	inline function cmpTmin(r:Int) aluRipConst(Asm.CMP, r, Val.TAG_MIN());
-
 	// A VAL that always holds an int: BOX_I32, or an int constant
 	function isBoxedInt(id:Int):Bool {
 		var x = fn.insts[id];
 		return x.op == SsaOp.BOX_I32 || (x.op == SsaOp.CONST_VAL && (x.imm64 >>> 48).toInt() == 0xFFFF);
 	}
 
-	function cmpTint(r:Int) {
-		aluRipConst(Asm.CMP, r, Val.TAG_INT());
-	}
-	// Boxed value in d -> its i32 in d, as UNBOX_I32 does: ints inline, integral doubles (not -0) in
-	// cold code that jumps back to `got`, anything else to `deopt`. Falls through on the int path.
-	// With src (the boxed value's own register) the value is checked there and copied to d once.
-	// zx false: the int path may leave the tag in d's upper half (when src is d).
-	function unboxI32(d:Int, deopt:Int, got:Int, src:Int = -1, zx:Bool = true) {
-		if (src < 0) src = d;
-		var tryDbl = a.newLabel();
-		cmpTint(src);
-		a.jcc(CC.B, tryDbl);
-		if (src != d || zx) a.movRR(4, d, src);
-		cold.push(() -> {
-			a.bind(tryDbl);
-			if (src != d) a.movRR(8, d, src);
-			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
-			a.jcc(CC.AE, deopt);
-			a.movqXR(Asm.XMM0, d);
-			a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
-			a.cvtsi2sd(4, Asm.XMM0 + 1, Asm.RCX);
-			a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
-			a.jcc(CC.P, deopt);
-			a.jcc(CC.NE, deopt);
-			var ok = a.newLabel();
-			a.testRR(4, Asm.RCX, Asm.RCX);
-			a.jcc(CC.NE, ok);
-			a.testRR(8, d, d);
-			a.jcc(CC.S, deopt);
-			a.bind(ok);
-			a.movRR(4, d, Asm.RCX);
-			a.jmp(got);
-		});
-	}
-	// Boxed value in d -> ToInt32 in d's low half, as TO_I32_TRUNC does: ints inline (the tag stays in
-	// the high half), doubles below 2^52 in cold code that jumps back to `got`, anything else to `deopt`.
-	function truncI32(d:Int, deopt:Int, got:Int) {
-		var notInt = a.newLabel();
-		cmpTint(d);
-		a.jcc(CC.B, notInt);
-		cold.push(() -> {
-			a.bind(notInt);
-			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
-			a.jcc(CC.AE, deopt);
-			a.movRR(8, Asm.RCX, d);
-			a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
-			a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
-			a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
-			a.jcc(CC.AE, deopt);
-			a.movqXR(Asm.XMM0, d);
-			a.cvttsd2si(8, d, Asm.XMM0);
-			a.jmp(got);
-		});
-	}
 	var wbObj0:Int = -1;
 	var wbObj1:Int = -1;
 	var lastSelectCondId:Int = -1;
@@ -170,16 +106,6 @@ class SsaX64 {
 	// (nothing that could change a function's prototype): null otherwise
 	var ctorProtoGuard:SsaInst = null;
 	var knownCtorProto:I64 = 0; // for the ALLOC_CTOR_OBJ being emitted: its new.target's prototype, checked by that guard
-
-	function movPtr(dst:Int, ptr:Ptr) movI64(dst, ptr.toI64());
-
-	function argReg(idx:Int):Int {
-		return if (win) {
-			switch idx { case 0: Asm.RCX; case 1: Asm.RDX; case 2: Asm.R8; case _: Asm.R9; };
-		} else {
-			switch idx { case 0: Asm.RDI; case 1: Asm.RSI; case 2: Asm.RDX; case 3: Asm.RCX; case _: Asm.R8; };
-		};
-	}
 
 	function emitRematGpr(dst:Int, valId:Int) {
 		var ci = fn.insts[valId];
@@ -199,7 +125,7 @@ class SsaX64 {
 			emitRematGpr(scratch, valId);
 			return scratch;
 		}
-		a.load(8, scratch, JitX64.mem(Asm.RBP, spillOff(l)));
+		a.load(8, scratch, mem(Asm.RBP, spillOff(l)));
 		return scratch;
 	}
 
@@ -210,7 +136,7 @@ class SsaX64 {
 		} else if (l == SsaRegAlloc.LOC_REMAT) {
 			emitRematGpr(dst, valId);
 		} else {
-			a.load(8, dst, JitX64.mem(Asm.RBP, spillOff(l)));
+			a.load(8, dst, mem(Asm.RBP, spillOff(l)));
 		}
 	}
 
@@ -238,7 +164,7 @@ class SsaX64 {
 		if (l >= 0) {
 			if (l != src) a.movRR(8, l, src);
 		} else {
-			a.store(8, JitX64.mem(Asm.RBP, spillOff(l)), src);
+			a.store(8, mem(Asm.RBP, spillOff(l)), src);
 		}
 	}
 
@@ -249,7 +175,7 @@ class SsaX64 {
 			emitRematFpr(scratch, valId);
 			return scratch;
 		}
-		a.movsdRM(scratch, JitX64.mem(Asm.RBP, spillOff(l)));
+		a.movsdRM(scratch, mem(Asm.RBP, spillOff(l)));
 		return scratch;
 	}
 
@@ -259,7 +185,7 @@ class SsaX64 {
 			var dl = Asm.XMM0 + l;
 			if (dl != xSrc) a.movsdRR(dl, xSrc);
 		} else {
-			a.movsdMR(JitX64.mem(Asm.RBP, spillOff(l)), xSrc);
+			a.movsdMR(mem(Asm.RBP, spillOff(l)), xSrc);
 		}
 	}
 
@@ -280,97 +206,18 @@ class SsaX64 {
 		return t == Val.T_SPEC || (t >= Val.T_FN && t <= Val.T_OBJ);
 	}
 
-	function checkTag(r:Int, negTag:Int) {
-		a.movRR(8, Asm.R11, r);
-		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
-		a.aluRI(Asm.CMP, 8, Asm.R11, -negTag);
-	}
-
-	function untagPtr(dst:Int, src:Int) {
-		if (dst != src) a.movRR(8, dst, src);
-		a.shiftI(Asm.SHL, 8, dst, 16);
-		a.shiftI(Asm.SHR, 8, dst, 16);
-	}
-
-	// 64-bit constants placed after the code (emitConstPool), read RIP-relative
-	var poolVals:Array<I64> = [];
-	var poolLabels:Array<Int> = [];
-
-	function poolLabel(v:I64):Int {
-		for (i in 0...poolVals.length) if (poolVals[i] == v) return poolLabels[i];
-		var l = a.newLabel();
-		poolVals.push(v);
-		poolLabels.push(l);
-		return l;
-	}
-
-	// r = the helpers table: one table for the process (JitA64.initHelpers), so a constant, not a frame
-	// slot (callers do not pass it to a fast entry; the standard entry's RCX/R9 is ignored)
-	@:access(hxmc.x64.Asm)
-	function loadHelpers(r:Int) {
-		a.ripPlaceholder = true;
-		a.load(8, r, JitX64.mem(-1, 0));
-		a.ripPlaceholder = false;
-		a.b.len -= 4;
-		a.labelRefs.push({at: a.b.len, label: poolLabel(JitA64.helpersTable.toI64())});
-		a.b.u32(0);
-	}
-
 	// to l if this code is invalid: its dependency cell (Deps, a constant address) is not 0
 	@:access(hxmc.x64.Asm)
 	function branchInvalid(l:Int) {
 		var p = fn.depsCell;
 		a.ripPlaceholder = true;
-		a.load(8, scratchVal, JitX64.mem(-1, 0));
+		a.load(8, MasmX64.scratchVal, mem(-1, 0));
 		a.ripPlaceholder = false;
 		a.b.len -= 4;
 		a.labelRefs.push({at: a.b.len, label: poolLabel(p.toI64())});
 		a.b.u32(0);
-		a.aluMI(Asm.CMP, 4, JitX64.mem(scratchVal, 0), 0);
+		a.aluMI(Asm.CMP, 4, mem(MasmX64.scratchVal, 0), 0);
 		a.jcc(CC.NE, l);
-	}
-
-	// r <op>= [rip + constant v] (op: Asm.SUB, Asm.CMP, ...), the way Asm.leaLabel refers to a label
-	@:access(hxmc.x64.Asm)
-	function aluRipConst(op:Int, r:Int, v:I64) {
-		a.ripPlaceholder = true;
-		a.aluRM(op, 8, r, JitX64.mem(-1, 0));
-		a.ripPlaceholder = false;
-		a.b.len -= 4;
-		a.labelRefs.push({at: a.b.len, label: poolLabel(v)});
-		a.b.u32(0);
-	}
-
-	// At the end of the code. emitConstPool binds the labels; Asm.finish then shortens branches before
-	// the pool, so alignConstPool (after finish, before patchLabelRefs) re-aligns it to 8 bytes.
-	function emitConstPool() {
-		for (i in 0...poolVals.length) {
-			a.bind(poolLabels[i]);
-			a.b.u32(poolVals[i].toInt());
-			a.b.u32((poolVals[i] >>> 32).toInt());
-		}
-	}
-
-	@:access(hxmc.x64.Asm)
-	function alignConstPool() {
-		if (poolVals.length == 0) return;
-		var start = a.labels[poolLabels[0]];
-		var pad = (8 - (start & 7)) & 7;
-		a.b.len = start;
-		for (_ in 0...pad) a.b.u8(0xCC);
-		for (l in poolLabels) a.labels[l] += pad;
-		emitConstPool();
-	}
-
-	// d = the pointer in src, which must carry tag 0x10000 - negTag (4: object, 5: array, 6: function),
-	// else jump to fail. Same as checkTag + untagPtr in 4 instructions instead of 7, but d is written
-	// before the jump: only for a fail path that reads neither d nor (when d == src) src.
-	// v - (tag << 48) is below 2^48 exactly when v's top 16 bits are the tag, and is then the pointer.
-	function untagChecked(d:Int, src:Int, negTag:Int, fail:Int) {
-		if (d != src) a.movRR(8, d, src);
-		aluRipConst(Asm.SUB, d, (0x10000 - negTag : I64) << 48);
-		aluRipConst(Asm.CMP, d, (1 : I64) << 48);
-		a.jcc(CC.AE, fail);
 	}
 
 	// SsaLower's operations (see there): a result's register, an operand's (built in hint when not in
@@ -379,165 +226,27 @@ class SsaX64 {
 	inline function useRegFor(valId:Int, d:Int):Int return getGpr(valId, d);
 	inline function useReg(valId:Int, scratch:Int):Int return getGpr(valId, scratch);
 	inline function deoptLabel(ins:SsaInst):Int return deoptLabels[ins.deoptId];
-	static inline function cc(c:Cond):CC {
-		return switch c {
-			case EQ: CC.E; case NE: CC.NE; case HS: CC.AE; case LO: CC.B; case MI: CC.S; case PL: CC.NS;
-			case VS: CC.O; case VC: CC.NO; case HI: CC.A; case LS: CC.BE; case GE: CC.GE; case LT: CC.L;
-			case GT: CC.G; case LE: CC.LE;
-		}
-	}
-	// d = the pointer in s, whose tag is known to be 0x10000 - negTag
-	function untagKnown(d:Int, s:Int, negTag:Int) {
-		if (d != s) a.movRR(8, d, s);
-		aluRipConst(Asm.SUB, d, (0x10000 - negTag : I64) << 48);
-	}
-	// to l if the 32 bits at [base + off] compare c with imm
-	function branch32(c:Cond, base:Int, off:Int, imm:Int, l:Int) {
-		a.aluMI(Asm.CMP, 4, JitX64.mem(base, off), imm);
-		a.jcc(cc(c), l);
-	}
-	// to l if the low 32 bits of r compare c with imm
-	function branch32RI(c:Cond, r:Int, imm:Int, l:Int) {
-		if (imm == 0) a.testRR(4, r, r) else a.aluRI(Asm.CMP, 4, r, imm);
-		a.jcc(cc(c), l);
-	}
-	// to l if r's tag compares c with 0x10000 - negTag
-	function branchTag(c:Cond, r:Int, negTag:Int, l:Int) {
-		checkTag(r, negTag);
-		a.jcc(cc(c), l);
-	}
-	// to l if r (c: EQ) is, or (NE) is not, 0
-	function branchTestPtr(c:Cond, r:Int, l:Int) {
-		a.testRR(8, r, r);
-		a.jcc(cc(c), l);
-	}
-	// to l if the 32 bits at [base + off] (c: EQ) are, or (NE) are not, 0
-	function branchTest32(c:Cond, base:Int, off:Int, l:Int) {
-		a.aluMI(Asm.CMP, 4, JitX64.mem(base, off), 0);
-		a.jcc(cc(c), l);
-	}
-	// to l if bit of the 32 bits at [base + off] (c: EQ) is, or (NE) is not, 0
-	function branchTestBit32(c:Cond, base:Int, off:Int, bit:Int, l:Int) {
-		a.testMI(4, JitX64.mem(base, off), 1 << bit);
-		a.jcc(cc(c), l);
-	}
-	// to l if r compares c with v (branchPtrConst: v a heap value's bits, kept in a constant pool)
-	function branchPtrImm(c:Cond, r:Int, v:I64, l:Int) {
-		aluRipConst(Asm.CMP, r, v);
-		a.jcc(cc(c), l);
-	}
-	inline function branchPtrConst(c:Cond, r:Int, v:I64, l:Int) branchPtrImm(c, r, v, l);
-	inline function load32(d:Int, base:Int, off:Int) a.load(4, d, JitX64.mem(base, off));
-	inline function loadPtr(d:Int, base:Int, off:Int) a.load(8, d, JitX64.mem(base, off));
-	// d = the helper table's entry hid (H_CONST_EPOCH_PTR, ...)
-	function loadHelperSlot(d:Int, hid:Int) {
-		loadHelpers(Asm.R11);
-		a.load(8, d, JitX64.mem(Asm.R11, hid * 8));
-	}
-	inline function newLabel():Int return a.newLabel();
-	inline function bind(l:Int) a.bind(l);
-	// where the code emitted next starts; where label l is (after Asm.finish: in the final code)
-	inline function codeOffset():Int return a.b.len;
-	inline function labelPos(l:Int):Int return a.labelPos(l);
-	inline function jump(l:Int) a.jmp(l);
-	// Scratch registers: a pointer an op untags, a value it loads
-	static inline var scratchPtr = Asm.RDX;
-	static inline var scratchVal = Asm.RCX;
-	// Where operands not in a register are built (useReg), the helper result (callHelperSaving), a temporary
-	static inline var scratchOp0 = Asm.RAX;
-	static inline var scratchOp1 = Asm.RCX;
-	static inline var scratchOp2 = Asm.RDX;
-	static inline var scratchRet = Asm.R11;
-	static inline var scratchTmp = Asm.R11;
-	// a fourth operand's: R11 too, so not across branchTag, branchObject, branchNullish, moveF64Imm or a
-	// write barrier, which use it
-	static inline var scratchOp3 = Asm.R11;
-	// (SsaLower.setArgs: where a cycle of argument moves is broken)
-	static inline var argTmp = Asm.R11;
-	inline function outOfLine(f:Void -> Void) cold.push(f);
-	inline function branchFlags(c:Cond, l:Int) a.jcc(cc(c), l);
-	inline function cmp32(r1:Int, r2:Int) a.aluRR(Asm.CMP, 4, r1, r2);
-	inline function cmp64(r1:Int, r2:Int) a.aluRR(Asm.CMP, 8, r1, r2);
-	// to l if the low 32 bits of r compare c with the 32 bits at [base + off]
-	function branch32RM(c:Cond, r:Int, base:Int, off:Int, l:Int) {
-		a.aluRM(Asm.CMP, 4, r, JitX64.mem(base, off));
-		a.jcc(cc(c), l);
-	}
-	// to l if the low 32 bits of r (c: EQ) are, or (NE) are not, 0
-	function branchTest32R(c:Cond, r:Int, l:Int) {
-		a.testRR(4, r, r);
-		a.jcc(cc(c), l);
-	}
-	// to l if r is negative
-	function branchNeg64(r:Int, l:Int) {
-		a.testRR(8, r, r);
-		a.jcc(CC.S, l);
-	}
-	// to l if the 64 bits at [base + off] are (c: EQ) or are not (NE) v (built in RAX)
-	function branch64Imm(c:Cond, base:Int, off:Int, v:I64, l:Int) {
-		movI64(Asm.RAX, v);
-		a.aluRM(Asm.CMP, 8, Asm.RAX, JitX64.mem(base, off));
-		a.jcc(cc(c), l);
-	}
-	// d = s + k (k < 0: a subtract)
-	function add32Imm(d:Int, s:Int, k:Int) {
-		if (d != s) a.movRR(4, d, s);
-		if (k < 0) a.aluRI(Asm.SUB, 4, d, -k) else a.aluRI(Asm.ADD, 4, d, k);
-	}
-	function add64Imm(d:Int, s:Int, k:Int) {
-		if (d != s) a.movRR(8, d, s);
-		if (k != 0) a.aluRI(Asm.ADD, 8, d, k);
-	}
-	// d = a + b, a - b (d is not b unless it is a)
-	function add64(d:Int, x:Int, y:Int) {
-		if (d != x) a.movRR(8, d, x);
-		a.aluRR(Asm.ADD, 8, d, y);
-	}
-	function sub64(d:Int, x:Int, y:Int) {
-		if (d != x) a.movRR(8, d, x);
-		a.aluRR(Asm.SUB, 8, d, y);
-	}
-	inline function and32Imm(r:Int, k:Int) a.aluRI(Asm.AND, 4, r, k);
-	inline function sext32(d:Int, s:Int) a.movsxdR(d, s);
-	inline function zext32(d:Int, s:Int) a.movRR(4, d, s);
-	inline function store32(base:Int, off:Int, r:Int) a.store(4, JitX64.mem(base, off), r);
-	inline function movePtr(d:Int, s:Int) a.movRR(8, d, s);
-	inline function movePtrImm(d:Int, v:I64) movI64(d, v);
 	// the globals object (its epochs): in scratchVal
 	function globalsReg():Int {
-		a.load(8, scratchVal, JitX64.mem(Asm.RBP, slotGlob()));
-		return scratchVal;
+		a.load(8, MasmX64.scratchVal, mem(Asm.RBP, slotGlob()));
+		return MasmX64.scratchVal;
 	}
-	// One helper argument into its register dst, from register from (SsaLower.setArgs)
-	function setArg(dst:Int, arg:HelperArg, from:Int) {
-		switch arg {
-			case Reg(_): if (dst != from) a.movRR(8, dst, from);
-			case RegPlus32(_, k):
-				if (k == 0) a.movRR(4, dst, from);
-				else { if (dst != from) a.movRR(4, dst, from); a.aluRI(Asm.ADD, 4, dst, k); }
-			case I32(v): a.movRI(4, dst, v);
-			case I64(v): movI64(dst, v);
-			case StackAddr(off): a.lea(8, dst, JitX64.mem(Asm.RSP, off + spBias));
-		}
-	}
-	// (StackAddr's offsets are from the stack pointer before callHelperSaving moves it by this)
-	var spBias = 0;
 	// Helper hid called with args, the caller-saved registers kept; keep (a scratch register, or -1)
 	// kept too, on the stack; its result in helperRet (unless keep is it), with result in scratchRet too
 	function callHelperSaving(hid:Int, args:Array<HelperArg>, keep:Int = -1, result:Bool = false) {
 		if (keep >= 0) {
 			a.aluRI(Asm.SUB, 8, Asm.RSP, 16);
-			a.store(8, JitX64.mem(Asm.RSP, 0), keep);
+			a.store(8, mem(Asm.RSP, 0), keep);
 		}
 		var saved = saveCallerRegs();
 		spBias = saved + (keep >= 0 ? 16 : 0);
 		SsaLower.setArgs(this, args);
 		spBias = 0;
 		callHelper(hid);
-		if (result) a.movRR(8, scratchRet, Asm.RAX);
+		if (result) a.movRR(8, MasmX64.scratchRet, Asm.RAX);
 		restoreCallerRegs(saved);
 		if (keep >= 0) {
-			a.load(8, keep, JitX64.mem(Asm.RSP, 0));
+			a.load(8, keep, mem(Asm.RSP, 0));
 			a.aluRI(Asm.ADD, 8, Asm.RSP, 16);
 		}
 	}
@@ -546,18 +255,10 @@ class SsaX64 {
 	inline function defFpr(valId:Int):Int return xdst(valId);
 	inline function useFprFor(valId:Int, fd:Int):Int return getFpr(valId, fd);
 	inline function useFpr(valId:Int, scratch:Int):Int return getFpr(valId, scratch);
-	static inline var scratchF0 = Asm.XMM0;
-	static inline var scratchF1 = Asm.XMM0 + 1;
 	// v's value is in register r (an FPR for an F64)
 	function holds(v:Int, r:Int):Bool {
 		var l = fn.loc[v];
 		return l >= 0 && (fn.insts[v].rep == SsaRep.F64 ? Asm.XMM0 + l : l) == r;
-	}
-	inline function move32Imm(d:Int, k:Int) a.movRI(4, d, k);
-	// fd = the double of bits v (built in R11)
-	function moveF64Imm(fd:Int, v:I64) {
-		movI64(Asm.R11, v);
-		a.movqXR(fd, Asm.R11);
 	}
 	// Operands named yv are I32 values (ids): a constant is an immediate, a spilled value a memory
 	// operand, a rematerialized one built in RCX (shift counts: always in RCX).
@@ -581,7 +282,7 @@ class SsaX64 {
 					a.imulRRI(4, d, x, yi.imm);
 				} else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
 					if (d != x) a.movRR(4, d, x);
-					a.imulRM(4, d, JitX64.mem(Asm.RBP, spillOff(ly)));
+					a.imulRM(4, d, mem(Asm.RBP, spillOff(ly)));
 				} else {
 					var ry = getGpr(yv, Asm.RCX);
 					if (d != x) a.movRR(4, d, x);
@@ -590,19 +291,16 @@ class SsaX64 {
 			default:
 				if (d != x && (op == ADD || op == SUB) && (k || (op == ADD && ly >= 0 && ly != d))) {
 					// a three-operand add: lea
-					a.lea(4, d, k ? JitX64.mem(x, op == ADD ? yi.imm : -yi.imm) : JitX64.mem(x, 0, ly, 1));
+					a.lea(4, d, k ? mem(x, op == ADD ? yi.imm : -yi.imm) : mem(x, 0, ly, 1));
 				} else {
-					alu32V(aluOf(op), d, x, yv);
+					alu32V(MasmX64.aluOf(op), d, x, yv);
 				}
 		}
 	}
 	// d = x op yv for an add or subtract, to l on signed overflow (d is not yv's register unless it is x)
 	function int32OpOvf(op:IntOp, d:Int, x:Int, yv:Int, l:Int) {
-		alu32V(aluOf(op), d, x, yv);
+		alu32V(MasmX64.aluOf(op), d, x, yv);
 		a.jcc(CC.O, l);
-	}
-	static inline function aluOf(op:IntOp):Int {
-		return switch op { case ADD: Asm.ADD; case SUB: Asm.SUB; case AND: Asm.AND; case OR: Asm.OR; default: Asm.XOR; };
 	}
 	// d = x <o> yv (an Asm ALU op)
 	function alu32V(o:Int, d:Int, x:Int, yv:Int) {
@@ -612,72 +310,12 @@ class SsaX64 {
 			a.aluRI(o, 4, d, yi.imm);
 		} else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
 			if (d != x) a.movRR(4, d, x);
-			a.aluRM(o, 4, d, JitX64.mem(Asm.RBP, spillOff(ly)));
+			a.aluRM(o, 4, d, mem(Asm.RBP, spillOff(ly)));
 		} else {
 			var ry = getGpr(yv, Asm.RCX);
 			if (d != x) a.movRR(4, d, x);
 			a.aluRR(o, 4, d, ry);
 		}
-	}
-	// d = x * y, to l on overflow and (negZero) on a -0 result: 0 with an operand negative (x, y not RDX)
-	function mul32Ovf(d:Int, x:Int, y:Int, l:Int, negZero:Bool) {
-		var t = x;
-		if (negZero && d == x) { a.movRR(4, Asm.RDX, x); t = Asm.RDX; }
-		if (d != x) a.movRR(4, d, x);
-		a.imulRR(4, d, y);
-		a.jcc(CC.O, l);
-		if (negZero) {
-			var ok = a.newLabel();
-			a.testRR(4, d, d); a.jcc(CC.NE, ok);
-			if (t != Asm.RDX) a.movRR(4, Asm.RDX, t);
-			a.aluRR(Asm.OR, 4, Asm.RDX, y);
-			a.jcc(CC.S, l);
-			a.bind(ok);
-		}
-	}
-	// d = -s, to l on overflow (s is INT_MIN)
-	function neg32Ovf(d:Int, s:Int, l:Int) {
-		if (d != s) a.movRR(4, d, s);
-		a.neg(4, d);
-		a.jcc(CC.O, l);
-	}
-	function not32(d:Int, s:Int) {
-		if (d != s) a.movRR(4, d, s);
-		a.not(4, d);
-	}
-	// d = x / y truncated (y is not 0, nor -1 with x INT_MIN), through EAX and EDX (y is not RAX or RDX)
-	function div32(d:Int, x:Int, y:Int) {
-		if (x != Asm.RAX) a.movRR(4, Asm.RAX, x);
-		a.signExtendAx(4);
-		a.idiv(4, y);
-		if (d != Asm.RAX) a.movRR(4, d, Asm.RAX);
-	}
-	// d = x % y for x >= 0, y > 0, through EAX and EDX (y is not RAX or RDX)
-	function mod32Pos(d:Int, x:Int, y:Int) {
-		if (x != Asm.RAX) a.movRR(4, Asm.RAX, x);
-		a.signExtendAx(4);
-		a.idiv(4, y);
-		a.movRR(4, d, Asm.RDX);
-	}
-	// d = x (uint32) % |y| (|INT_MIN| is 2^31 as a uint32), to l when y is 0; through EAX, ECX and EDX
-	// (x is not RCX)
-	function modAbsU32(d:Int, x:Int, y:Int, l:Int) {
-		var pos = a.newLabel();
-		if (y != Asm.RCX) a.movRR(4, Asm.RCX, y);
-		if (x != Asm.RAX) a.movRR(4, Asm.RAX, x);
-		a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, l);
-		a.jcc(CC.NS, pos);
-		a.neg(4, Asm.RCX);
-		a.bind(pos);
-		a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
-		a.unary(6, 4, Asm.RCX); // div ecx
-		a.movRR(4, d, Asm.RDX);
-	}
-	// d = the lesser (isMax: greater) of x and y (d is not y)
-	function minMax32(isMax:Bool, d:Int, x:Int, y:Int) {
-		if (d != x) a.movRR(4, d, x);
-		a.aluRR(Asm.CMP, 4, d, y);
-		a.cmovRR(isMax ? CC.L : CC.G, 4, d, y);
 	}
 	// d = 1 if x compares c with yv, else 0
 	function cmp32Set(c:Cond, d:Int, x:Int, yv:Int) {
@@ -688,9 +326,9 @@ class SsaX64 {
 		var zeroFirst = d != x && d != ry;
 		if (zeroFirst) a.aluRR(Asm.XOR, 4, d, d);
 		if (k) a.aluRI(Asm.CMP, 4, x, yi.imm)
-		else if (m) a.aluRM(Asm.CMP, 4, x, JitX64.mem(Asm.RBP, spillOff(ly)))
+		else if (m) a.aluRM(Asm.CMP, 4, x, mem(Asm.RBP, spillOff(ly)))
 		else a.aluRR(Asm.CMP, 4, x, ry);
-		a.setcc(cc(c), d);
+		a.setcc(MasmX64.cc(c), d);
 		if (!zeroFirst) a.movzx8R(d, d);
 	}
 	// fd = fx op yv (an F64 value: a spilled one a memory operand, else built in XMM1; fd is not yv's
@@ -700,111 +338,18 @@ class SsaX64 {
 		var ly = fn.loc[yv];
 		if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
 			a.movsdRR(fd, fx);
-			a.sdRM(o, fd, JitX64.mem(Asm.RBP, spillOff(ly)));
+			a.sdRM(o, fd, mem(Asm.RBP, spillOff(ly)));
 		} else {
 			var fy = getFpr(yv, Asm.XMM0 + 1);
 			a.movsdRR(fd, fx);
 			a.sdRR(o, fd, fy);
 		}
 	}
-	// Helper hid of two doubles x, y (in XMM0, XMM1), its result in XMM0 (scratchF0)
-	function callHelperF64(hid:Int, x:Int, y:Int) {
-		a.movsdRR(Asm.XMM0, x);
-		a.movsdRR(Asm.XMM0 + 1, y);
-		callHelper(hid);
-	}
-	// fd = -fs, |fs|: the sign bit flipped, cleared (through RAX)
-	function negF64(fd:Int, fs:Int) {
-		a.movqRX(Asm.RAX, fs);
-		aluRipConst(Asm.XOR, Asm.RAX, (1 : I64) << 63);
-		a.movqXR(fd, Asm.RAX);
-	}
-	function absF64(fd:Int, fs:Int) {
-		a.movqRX(Asm.RAX, fs);
-		aluRipConst(Asm.AND, Asm.RAX, ~((1 : I64) << 63));
-		a.movqXR(fd, Asm.RAX);
-	}
-	inline function sqrtF64(fd:Int, fs:Int) a.sdRR(0x51, fd, fs);
-	inline function floorF64(fd:Int, fs:Int) a.roundsd(fd, fs, 9);
-	// fd = the lesser (isMax: greater) of x and y, NaN if either is, -0 below +0 (built in XMM0, through
-	// RAX and RCX; y is not XMM0)
-	function minMaxF64(isMax:Bool, fd:Int, x:Int, y:Int) {
-		a.movsdRR(Asm.XMM0, x);
-		var done = a.newLabel(), nanL = a.newLabel(), eqL = a.newLabel();
-		a.ucomisdRR(Asm.XMM0, y);
-		a.jcc(CC.P, nanL);
-		a.jcc(isMax ? CC.A : CC.B, done);
-		a.jcc(CC.E, eqL);
-		a.movsdRR(Asm.XMM0, y);
-		a.jmp(done);
-		a.bind(nanL);
-		a.sdRR(0x58, Asm.XMM0, y); // addsd -> NaN
-		a.jmp(done);
-		a.bind(eqL);
-		// equal: max(-0, +0) = +0 (AND of the bits), min(-0, +0) = -0 (OR)
-		a.movqRX(Asm.RAX, Asm.XMM0);
-		a.movqRX(Asm.RCX, y);
-		a.aluRR(isMax ? Asm.AND : Asm.OR, 8, Asm.RAX, Asm.RCX);
-		a.movqXR(Asm.XMM0, Asm.RAX);
-		a.bind(done);
-		a.movsdRR(fd, Asm.XMM0);
-	}
-	// After ucomisd: c's ordered part (see SsaLower.fltCond; parity is checked apart)
-	static inline function fcc(c:Cond):CC {
-		return switch c {
-			case MI | LT: CC.B; case LS | LE: CC.BE; case GT | HI: CC.A; case GE | PL: CC.AE; case EQ: CC.E;
-			default: CC.NE;
-		}
-	}
-	// true when a double compare c holds unordered (a NaN)
-	static inline function fltTrueOnNaN(c:Cond):Bool return c == NE || c == PL || c == HI || c == LE || c == LT;
-	// d = 1 if x compares c with y (SsaLower.fltCond), else 0
-	function cmpF64Set(c:Cond, d:Int, x:Int, y:Int) {
-		var setT = a.newLabel(), done = a.newLabel();
-		a.movRI(4, d, 0);
-		a.ucomisdRR(x, y);
-		a.jcc(CC.P, fltTrueOnNaN(c) ? setT : done);
-		a.jcc(fcc(c), setT);
-		a.jmp(done);
-		a.bind(setT);
-		a.movRI(4, d, 1);
-		a.bind(done);
-	}
-	function convertInt32ToF64(fd:Int, s:Int) {
-		a.xorpd(fd, fd); // break the false dependency on fd's old value
-		a.cvtsi2sd(4, fd, s);
-	}
-	// d = ToInt32(f), to fail where |f| >= 2^52 or f is not finite (through RCX)
-	function truncF64ToInt32(d:Int, f:Int, fail:Int) {
-		a.movqRX(Asm.RCX, f);
-		a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
-		a.aluRI(Asm.AND, 4, Asm.RCX, 0x7FF);
-		a.aluRI(Asm.CMP, 4, Asm.RCX, 1075);
-		a.jcc(CC.AE, fail);
-		a.cvttsd2si(8, d, f);
-	}
-	// d = f where f is an int32 (-0: 0), else to fail (through XMM1; f is not XMM1)
-	function convertF64ToInt32Exact(d:Int, f:Int, fail:Int) {
-		a.cvttsd2si(4, d, f);
-		a.cvtsi2sd(4, Asm.XMM0 + 1, d);
-		a.ucomisdRR(f, Asm.XMM0 + 1);
-		a.jcc(CC.P, fail);
-		a.jcc(CC.NE, fail);
-	}
-	// d = ToInt32 of the boxed value s: an int inline, a double below 2^52 out of line (continuing at
-	// then, else after); else to fail
-	function truncValueToInt32(d:Int, s:Int, fail:Int, then:Int = -1) {
-		if (d != s) a.movRR(8, d, s);
-		var got = then >= 0 ? then : a.newLabel();
-		truncI32(d, fail, got);
-		if (then < 0) a.bind(got);
-	}
 
 	// Values: a BOOL result's register (its own, else scratchOp2: apart from operands built in
-	// scratchOp0/1), v's value into r, a helper's result register
+	// scratchOp0/1), v's value into r
 	inline function defBool(valId:Int):Int return bdst(valId);
 	inline function useRegIn(valId:Int, r:Int) getGprIn(valId, r);
-	static inline var helperRet = Asm.RAX;
 	// d = the int32 in the boxed value s (I32 value v: its upper half may keep the tag where zext[v]
 	// allows); with fail -1 s holds an int, else ints inline, integral doubles (not -0) out of line
 	// (through RCX, XMM0, XMM1), anything else to fail
@@ -818,57 +363,10 @@ class SsaX64 {
 			if (then < 0) a.bind(got);
 		}
 	}
-	// fd = the number in the boxed value s (an int converted out of line), else to fail
-	function unboxDouble(fd:Int, s:Int, fail:Int) {
-		var isInt = a.newLabel(), got = a.newLabel();
-		cmpTmin(s);
-		a.jcc(CC.AE, isInt);
-		a.movqXR(fd, s);
-		a.bind(got);
-		cold.push(() -> {
-			a.bind(isInt);
-			cmpTint(s);
-			a.jcc(CC.B, fail);
-			a.cvtsi2sd(4, fd, s);
-			a.jmp(got);
-		});
-	}
 	// d = the boxed int of s, the I32 value v (-1: any; its upper half is zeroed unless zext[v])
 	function boxInt32(d:Int, s:Int, v:Int) {
 		if (s != d || v < 0 || !zext[v]) a.movRR(4, d, s);
 		boxIntTag(d);
-	}
-	// d = the boxed double fs (a double's bits are its Val)
-	inline function boxDouble(d:Int, fs:Int) a.movqRX(d, fs);
-	// d = true if the low 32 bits of s are not 0, else false (d is not RDX)
-	function boxBool(d:Int, s:Int) {
-		a.testRR(4, s, s);
-		movI64(d, Val.FALSE());
-		movI64(Asm.RDX, Val.TRUE());
-		a.cmovRR(CC.NE, 8, d, Asm.RDX);
-	}
-	// d = 1 if r compares c with the 64-bit constant v (from the constant pool), else 0
-	function cmpPtrImmSet(c:Cond, d:Int, r:Int, v:I64) {
-		if (d != r) a.aluRR(Asm.XOR, 4, d, d);
-		aluRipConst(Asm.CMP, r, v);
-		a.setcc(cc(c), d);
-		if (d == r) a.movzx8R(d, d);
-	}
-	// d = 1 if s is (isNullish) or is not undefined or null, else 0: undefined | 1 == null (through RCX;
-	// d is not RCX)
-	function nullishSet(isNullish:Bool, d:Int, s:Int) {
-		if (s != Asm.RCX) a.movRR(8, Asm.RCX, s);
-		a.aluRI(Asm.OR, 8, Asm.RCX, 1);
-		a.aluRR(Asm.XOR, 4, d, d);
-		aluRipConst(Asm.CMP, Asm.RCX, Val.NULL());
-		a.setcc(isNullish ? CC.E : CC.NE, d);
-	}
-	// d = 1 if the low 32 bits of s compare c with 0, else 0
-	function test32Set(c:Cond, d:Int, s:Int) {
-		if (d != s) a.aluRR(Asm.XOR, 4, d, d);
-		a.testRR(4, s, s);
-		a.setcc(cc(c), d);
-		if (d == s) a.movzx8R(d, d);
 	}
 	// Helper hid called with args (SsaLower.setArgs), the caller-saved registers not kept (the register
 	// allocator saw a call): its result in helperRet. Win64: arguments past the fourth, constants, go on
@@ -878,7 +376,7 @@ class SsaX64 {
 			SsaLower.setArgs(this, args.slice(0, 4));
 			for (i in 4...args.length) {
 				setArg(Asm.R11, args[i], -1);
-				a.store(8, JitX64.mem(Asm.RSP, 32 + (i - 4) * 8), Asm.R11);
+				a.store(8, mem(Asm.RSP, 32 + (i - 4) * 8), Asm.R11);
 			}
 		} else {
 			SsaLower.setArgs(this, args);
@@ -887,267 +385,22 @@ class SsaX64 {
 	}
 	// building v (useReg) keeps the flags: a rematerialized constant may be built by xor
 	inline function useKeepsFlags(v:Int):Bool return fn.loc[v] != SsaRegAlloc.LOC_REMAT;
-	// the flags of the low 32 bits of r against 0 (for select)
-	inline function test32(r:Int) a.testRR(4, r, r);
-	// d = t if the flags say c, else f (d is not f; wide: all 64 bits, else the low 32 suffice)
-	function select(c:Cond, wide:Bool, d:Int, t:Int, f:Int) {
-		if (d != t) a.movRR(8, d, t);
-		a.cmovRR(cc(cast (c ^ 1)), 8, d, f);
-	}
-	// to l if the low 32 bits of r are negative
-	function branchNeg32(r:Int, l:Int) {
-		a.testRR(4, r, r);
-		a.jcc(CC.S, l);
-	}
-	// fd = the uint32 in the low 32 bits of s (zeroing s's upper half)
-	function convertUint32ToF64(fd:Int, s:Int) {
-		a.movRR(4, s, s);
-		a.cvtsi2sd(8, fd, s);
-	}
-	// to l if the value s is (isInt) or is not a boxed int
-	function branchInt(isInt:Bool, s:Int, l:Int) {
-		cmpTint(s);
-		a.jcc(isInt ? CC.AE : CC.B, l);
-	}
-	// to l if the value s is (isDbl) or is not a double
-	function branchDouble(isDbl:Bool, s:Int, l:Int) {
-		cmpTmin(s);
-		a.jcc(isDbl ? CC.B : CC.AE, l);
-	}
-	// to l if the double in the value s is 0, -0 or NaN (through XMM0, XMM1)
-	function branchFalsyDouble(s:Int, l:Int) {
-		a.movqXR(Asm.XMM0, s);
-		a.xorpd(Asm.XMM0 + 1, Asm.XMM0 + 1);
-		a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
-		a.jcc(CC.P, l);
-		a.jcc(CC.E, l);
-	}
-	// t = the tag of the value s, for branchTagIn
-	function loadTag(t:Int, s:Int) {
-		if (t != s) a.movRR(8, t, s);
-		a.shiftI(Asm.SHR, 8, t, 48);
-	}
-	// to l if the tag t (loadTag) compares c with 0x10000 - negTag
-	function branchTagIn(c:Cond, t:Int, negTag:Int, l:Int) {
-		a.aluRI(Asm.CMP, 4, t, 0x10000 - negTag);
-		a.jcc(cc(c), l);
-	}
-	// to l if the value s is (isObj) or is not a function, an array or an object (through R11)
-	function branchObject(isObj:Bool, s:Int, l:Int) {
-		a.movRR(8, Asm.R11, s);
-		a.shiftI(Asm.SHR, 8, Asm.R11, 48);
-		a.aluRI(Asm.SUB, 4, Asm.R11, Val.T_FN);
-		a.aluRI(Asm.CMP, 4, Asm.R11, Val.T_OBJ - Val.T_FN);
-		a.jcc(isObj ? CC.BE : CC.A, l);
-	}
-	// to l if the value s is (isNullish) or is not undefined or null: undefined | 1 == null (through R11)
-	function branchNullish(isNullish:Bool, s:Int, l:Int) {
-		a.movRR(8, Asm.R11, s);
-		a.aluRI(Asm.OR, 8, Asm.R11, 1);
-		aluRipConst(Asm.CMP, Asm.R11, Val.NULL());
-		a.jcc(isNullish ? CC.E : CC.NE, l);
-	}
-	// d = 1 if x compares c with y (all 64 bits; cmp32RSet: the low 32), else 0; the flags stay those
-	// of the compare
-	function cmpPtrSet(c:Cond, d:Int, x:Int, y:Int) cmpSetRR(8, c, d, x, y);
-	function cmp32RSet(c:Cond, d:Int, x:Int, y:Int) cmpSetRR(4, c, d, x, y);
-	function cmpSetRR(size:Int, c:Cond, d:Int, x:Int, y:Int) {
-		var zeroFirst = d != x && d != y;
-		if (zeroFirst) a.aluRR(Asm.XOR, 4, d, d);
-		a.aluRR(Asm.CMP, size, x, y);
-		a.setcc(cc(c), d);
-		if (!zeroFirst) a.movzx8R(d, d);
-	}
 
 	// Arrays: an I32 value's register to index memory by (zero-extended; built in scratch when it is
-	// not), the 32 or 64 bits or the double at [base + idx * size] (loadPtrIndex: + off)
+	// not)
 	inline function useIndex(v:Int, scratch:Int):Int return idxGpr(v, scratch);
-	inline function load32Index(d:Int, base:Int, idx:Int) a.load(4, d, JitX64.mem(base, 0, idx, 4));
-	inline function loadPtrIndex(d:Int, base:Int, idx:Int, off:Int = 0) a.load(8, d, JitX64.mem(base, off, idx, 8));
-	inline function loadF64Index(fd:Int, base:Int, idx:Int) a.movsdRM(fd, JitX64.mem(base, 0, idx, 8));
-	inline function store32Index(base:Int, idx:Int, r:Int) a.store(4, JitX64.mem(base, 0, idx, 4), r);
-	inline function storePtrIndex(base:Int, idx:Int, r:Int) a.store(8, JitX64.mem(base, 0, idx, 8), r);
-	inline function storeF64Index(base:Int, idx:Int, fs:Int) a.movsdMR(JitX64.mem(base, 0, idx, 8), fs);
-	// d = the value s as an index: an int's low 32 bits, or an integral double's (-0: 0), zero-extended;
-	// else to fail (through XMM0, XMM1)
-	function unboxIndex(d:Int, s:Int, fail:Int) {
-		var ok = a.newLabel();
-		if (d != s) a.movRR(8, d, s);
-		cmpTint(d);
-		a.jcc(CC.AE, ok);
-		cmpTmin(d);
-		a.jcc(CC.AE, fail);
-		a.movqXR(Asm.XMM0, d);
-		a.cvttsd2si(4, d, Asm.XMM0);
-		a.cvtsi2sd(4, Asm.XMM0 + 1, d);
-		a.ucomisdRR(Asm.XMM0, Asm.XMM0 + 1);
-		a.jcc(CC.P, fail);
-		a.jcc(CC.NE, fail);
-		a.bind(ok);
-		a.movRR(4, d, d);
-	}
-	// the low 32 bits of s as an index register: zero-extended into scratch
-	function zextIndex(s:Int, scratch:Int):Int {
-		a.movRR(4, scratch, s);
-		return scratch;
-	}
-	inline function storePtr(base:Int, off:Int, r:Int) a.store(8, JitX64.mem(base, off), r);
-	inline function store32Imm(base:Int, off:Int, k:Int) a.storeI(4, JitX64.mem(base, off), k);
-	// to l if fd is NaN
-	function branchNaN(fd:Int, l:Int) {
-		a.ucomisdRR(fd, fd);
-		a.jcc(CC.P, l);
-	}
-	// d = the boxed int of s, whose upper half is zero (a 32-bit load's)
-	function boxInt32Zx(d:Int, s:Int) {
-		if (d != s) a.movRR(8, d, s);
-		boxIntTag(d);
-	}
-	// The write barrier (SsaLower.writeBarrier): to l if the object at obj is old and not remembered
-	// (its GC header byte, at -3, is 2; through R11)
-	function branchUnremembered(obj:Int, l:Int) {
-		a.movzx8(Asm.R11, JitX64.mem(obj, -3));
-		a.testRI(4, Asm.R11, 2);
-		a.jcc(CC.NE, l);
-	}
-	// to l unless the value s is a young heap reference (its header byte 0; through R11)
-	function branchNotYoungRef(s:Int, l:Int) {
-		a.movRR(8, Asm.R11, s);
-		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
-		a.aluRI(Asm.ADD, 8, Asm.R11, 7);
-		a.aluRI(Asm.CMP, 8, Asm.R11, 4);
-		a.jcc(CC.A, l); // a primitive
-		untagPtr(Asm.R11, s);
-		a.movzx8(Asm.R11, JitX64.mem(Asm.R11, -3));
-		a.testRR(4, Asm.R11, Asm.R11);
-		a.jcc(CC.NE, l); // old or remembered
-	}
-	// H_WB_STUB remembers the object at obj (every register kept; it takes obj in R11)
-	function callBarrierStub(obj:Int) {
-		a.push(Asm.R10);
-		a.push(Asm.R10);
-		if (obj != Asm.R11) a.movRR(8, Asm.R11, obj);
-		loadHelpers(Asm.R10);
-		a.callM(JitX64.mem(Asm.R10, JitA64.H_WB_STUB * 8));
-		a.pop(Asm.R10);
-		a.pop(Asm.R10);
-	}
-	// branchNotYoungRef can test val after branchUnremembered on obj (neither is R11)
-	inline function barrierCanFilter(obj:Int, val:Int):Bool return val != Asm.R11 && obj != Asm.R11;
 
-	// Strings: to l if the low 32 bits of r and mask have (NE) or have not (EQ) a bit in common
-	function branchTestMask32(c:Cond, r:Int, mask:Int, l:Int) {
-		a.testRI(4, r, mask);
-		a.jcc(cc(c), l);
-	}
-	// d = the byte at [base + off + idx] (idx: useIndex), zero-extended
-	inline function load8Index(d:Int, base:Int, idx:Int, off:Int) a.movzx8(d, JitX64.mem(base, off, idx, 1));
-	// d = the pointer s (its top 16 bits 0) with the tag 0x10000 - negTag (from the constant pool)
-	function tagPtr(d:Int, s:Int, negTag:Int) {
-		if (d != s) a.movRR(8, d, s);
-		aluRipConst(Asm.OR, d, (0x10000 - negTag : I64) << 48);
-	}
-	// Frames, globals, allocation: to l if the byte at [base + off] compares c (unsigned) with imm
-	function branch8(c:Cond, base:Int, off:Int, imm:Int, l:Int) {
-		a.aluMI(Asm.CMP, 1, JitX64.mem(base, off), imm);
-		a.jcc(cc(c), l);
-	}
 	// the frame's interpreter register file (Val*), its running function (Fn*, untagged): loaded into
 	// scratch
 	function frameRegsReg(scratch:Int):Int {
-		a.load(8, scratch, JitX64.mem(Asm.RBP, slotRegs()));
+		a.load(8, scratch, mem(Asm.RBP, slotRegs()));
 		return scratch;
 	}
 	function frameFnReg(scratch:Int):Int {
-		a.load(8, scratch, JitX64.mem(Asm.RBP, slotFn()));
+		a.load(8, scratch, mem(Asm.RBP, slotFn()));
 		return scratch;
 	}
-	// d = the bump pointer at [ctl], which moves on by size (into t) unless that passes the limit at
-	// [ctl + 8]: then to fail (d, t and ctl distinct)
-	function bumpAlloc(d:Int, ctl:Int, size:Int, t:Int, fail:Int) {
-		a.load(8, d, JitX64.mem(ctl, 0));
-		a.lea(8, t, JitX64.mem(d, size));
-		a.aluRM(Asm.CMP, 8, t, JitX64.mem(ctl, 8));
-		a.jcc(CC.A, fail);
-		a.store(8, JitX64.mem(ctl, 0), t);
-	}
-	// d = the bump pointer at [ctl], which moves on by the 32-bit size at [sb + so] unless that passes the
-	// limit at [ctl + 8]: then to fail; ctl then holds the size (d, ctl and sb distinct)
-	function bumpAllocLoad(d:Int, ctl:Int, sb:Int, so:Int, fail:Int) {
-		a.load(4, d, JitX64.mem(sb, so));
-		a.aluRM(Asm.ADD, 8, d, JitX64.mem(ctl, 0));
-		a.aluRM(Asm.CMP, 8, d, JitX64.mem(ctl, 8));
-		a.jcc(CC.A, fail);
-		a.store(8, JitX64.mem(ctl, 0), d);
-		a.load(4, ctl, JitX64.mem(sb, so));
-		a.aluRR(Asm.SUB, 8, d, ctl);
-	}
-	// d = v, a heap value's bits or a pointer the code embeds
-	inline function movePtrConst(d:Int, v:I64) movI64(d, v);
-	// d = s + v, a 64-bit constant (from the constant pool)
-	function addPtrConst(d:Int, s:Int, v:I64) {
-		if (d != s) a.movRR(8, d, s);
-		aluRipConst(Asm.ADD, d, v);
-	}
-	// the 64 bits at [base + off] = v (through R11 unless v is a sign-extended 32-bit immediate)
-	function store64Imm(base:Int, off:Int, v:I64) {
-		var lo = v.toInt();
-		if ((lo : I64) == v) {
-			a.storeI(8, JitX64.mem(base, off), lo);
-		} else {
-			movI64(Asm.R11, v);
-			a.store(8, JitX64.mem(base, off), Asm.R11);
-		}
-	}
-	// the 64 bits at [base + off] = r1, at [base + off + 8] = r2 (a register of -1: 0)
-	function storePtrPair(base:Int, off:Int, r1:Int, r2:Int) {
-		if (r1 < 0) a.storeI(8, JitX64.mem(base, off), 0) else a.store(8, JitX64.mem(base, off), r1);
-		if (r2 < 0) a.storeI(8, JitX64.mem(base, off + 8), 0) else a.store(8, JitX64.mem(base, off + 8), r2);
-	}
-	// the flags of s's top 16 bits (sign-extended) + k against n, all 64 bits (through R11; s is not R11)
-	function cmpTagOffset(s:Int, k:Int, n:Int) {
-		a.movRR(8, Asm.R11, s);
-		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
-		a.aluRI(Asm.ADD, 8, Asm.R11, k);
-		a.aluRI(Asm.CMP, 8, Asm.R11, n);
-	}
-	// Room on the stack for n 8-byte values, below them what the ABI wants under a call of a helper with
-	// nArgs arguments (Win64: 32 bytes of shadow space, and the stack arguments past the fourth): the
-	// first value's offset from the stack pointer (StackAddr). popValues gives it back.
-	function pushValues(n:Int, nArgs:Int):Int {
-		var below = stackBelow(nArgs);
-		var bytes = ((n * 8 + 15) & ~15) + below;
-		if (bytes > 0) a.aluRI(Asm.SUB, 8, Asm.RSP, bytes);
-		return below;
-	}
-	function popValues(n:Int, nArgs:Int) {
-		var bytes = ((n * 8 + 15) & ~15) + stackBelow(nArgs);
-		if (bytes > 0) a.aluRI(Asm.ADD, 8, Asm.RSP, bytes);
-	}
-	inline function stackBelow(nArgs:Int):Int return win ? 32 + (nArgs > 4 ? ((nArgs - 4) * 8 + 15) & ~15 : 0) : 0;
-	// the 64 bits at [stack pointer + off] = r
-	inline function storeStack(off:Int, r:Int) a.store(8, JitX64.mem(Asm.RSP, off), r);
-	// d = the 64 bits at [stack pointer + off]; d = stack pointer + off
-	inline function loadStack(d:Int, off:Int) a.load(8, d, JitX64.mem(Asm.RSP, off));
-	inline function stackAddr(d:Int, off:Int) a.lea(8, d, JitX64.mem(Asm.RSP, off));
-	// the double at [stack pointer + off] = fs
-	inline function storeStackF64(off:Int, fs:Int) a.movsdMR(JitX64.mem(Asm.RSP, off), fs);
-	// Deopt exits (SsaLower.deoptExits): calls the code at l, its return address on the stack (call
-	// rel32: callLocalBytes long); d = that return address, popped; d = the address of label l
-	static inline var callLocalBytes = 5;
-	@:access(hxmc.x64.Asm)
-	function callLocal(l:Int) {
-		a.b.u8(0xe8);
-		a.labelRefs.push({at: a.b.len, label: l});
-		a.b.u32(0);
-	}
-	inline function takeReturnAddress(d:Int) a.pop(d);
-	inline function addressOf(d:Int, l:Int) a.leaLabel(d, l);
-	// the registers by number (GPRs 0-15, XMM0-15), the frame pointer; the frame-pointer offset of spill
-	// slot loc (< 0) is spillBase() + 8 * loc
-	static inline var numGprs = 16;
-	static inline var numFprs = 16;
-	static inline var framePtr = Asm.RBP;
+	// the frame-pointer offset of spill slot loc (< 0) is spillBase() + 8 * loc
 	inline function spillBase():Int return slotBase - 32;
 	// the frame's register file, or 0 where it has none (code with a fast entry keeps none: the
 	// standard entry falls into the fast one): in scratch
@@ -1156,27 +409,6 @@ class SsaX64 {
 		a.aluRR(Asm.XOR, 4, scratch, scratch);
 		return scratch;
 	}
-	// 16 bytes of stack hold r1 and r2; popPair reads them back into its r1 and r2
-	function pushPair(r1:Int, r2:Int) {
-		a.push(r1);
-		a.push(r2);
-	}
-	function popPair(r1:Int, r2:Int) {
-		a.pop(r2);
-		a.pop(r1);
-	}
-	// The stack pointer moves down by the bytes in size (a multiple of 16; clobbered), hdr more (one too)
-	// and what the ABI wants under a call (Win64: 32 bytes of shadow space): the offset of the hdr bytes,
-	// whose first 8 hold the old stack pointer (popFrame takes it back)
-	function pushFrame(size:Int, hdr:Int):Int {
-		var below = win ? 32 : 0;
-		a.aluRI(Asm.ADD, 8, size, hdr + below);
-		a.aluRR(Asm.SUB, 8, Asm.RSP, size);
-		a.aluRR(Asm.ADD, 8, size, Asm.RSP);
-		a.store(8, JitX64.mem(Asm.RSP, below), size);
-		return below;
-	}
-	inline function popFrame(off:Int) a.load(8, Asm.RSP, JitX64.mem(Asm.RSP, off));
 	// A call's registers: the callee's closure (Fn*), the entry called
 	static inline var callFn = Asm.RCX;
 	static inline var callTarget = Asm.R11;
@@ -1189,7 +421,7 @@ class SsaX64 {
 	// closure in callFn or, non-zero, the constant fnConst (into RSI; RDX the globals)
 	function callFast(target:Int, fnConst:I64) {
 		if (fnConst != (0 : I64)) movI64(Asm.RSI, fnConst) else a.movRR(8, Asm.RSI, callFn);
-		a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
+		a.load(8, Asm.RDX, mem(Asm.RBP, slotGlob()));
 		if (target >= 0) {
 			a.callR(target);
 		} else {
@@ -1203,30 +435,18 @@ class SsaX64 {
 	function callStd(target:Int, off:Int) {
 		if (win) {
 			a.movRR(8, Asm.RDX, callFn);
-			a.lea(8, Asm.RCX, JitX64.mem(Asm.RSP, off));
-			a.load(8, Asm.R8, JitX64.mem(Asm.RBP, slotGlob()));
+			a.lea(8, Asm.RCX, mem(Asm.RSP, off));
+			a.load(8, Asm.R8, mem(Asm.RBP, slotGlob()));
 			loadHelpers(Asm.R9);
 		} else {
-			a.lea(8, Asm.RDI, JitX64.mem(Asm.RSP, off));
+			a.lea(8, Asm.RDI, mem(Asm.RSP, off));
 			a.movRR(8, Asm.RSI, callFn);
-			a.load(8, Asm.RDX, JitX64.mem(Asm.RBP, slotGlob()));
+			a.load(8, Asm.RDX, mem(Asm.RBP, slotGlob()));
 			loadHelpers(Asm.RCX);
 		}
 		a.callR(target);
 	}
-	// Calls the stub hid, which takes r's value in R11 and leaves its result there, keeping every other
-	// register: the result into r (through RAX)
-	function callStub(hid:Int, r:Int) {
-		if (r != Asm.R11) a.movRR(8, Asm.R11, r);
-		loadHelpers(Asm.RAX);
-		a.callM(JitX64.mem(Asm.RAX, hid * 8));
-		if (r != Asm.R11) a.movRR(8, r, Asm.R11);
-	}
 
-	function callHelper(hid:Int) {
-		loadHelpers(Asm.R11);
-		a.callM(JitX64.mem(Asm.R11, hid * 8));
-	}
 	// Frames: set up this code's frame (the frame pointer, the callee-saved registers it uses, its
 	// spill slots and fixed slots, the standard entry's arguments in them)
 	function enterFrame() {
@@ -1246,19 +466,19 @@ class SsaX64 {
 		var subBytes = baseLocals + (((nPushed * 8 + baseLocals) & 15) != 0 ? 8 : 0);
 		a.aluRI(Asm.SUB, 8, Asm.RSP, subBytes);
 		if (win) {
-			a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RCX);
-			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RDX);
-			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.R8);
+			a.store(8, mem(Asm.RBP, slotRegs()), Asm.RCX);
+			a.store(8, mem(Asm.RBP, slotFn()), Asm.RDX);
+			a.store(8, mem(Asm.RBP, slotGlob()), Asm.R8);
 		} else {
-			if (!fastEntry) a.store(8, JitX64.mem(Asm.RBP, slotRegs()), Asm.RDI);
-			a.store(8, JitX64.mem(Asm.RBP, slotFn()), Asm.RSI);
-			a.store(8, JitX64.mem(Asm.RBP, slotGlob()), Asm.RDX);
+			if (!fastEntry) a.store(8, mem(Asm.RBP, slotRegs()), Asm.RDI);
+			a.store(8, mem(Asm.RBP, slotFn()), Asm.RSI);
+			a.store(8, mem(Asm.RBP, slotGlob()), Asm.RDX);
 		}
 	}
 	var nPushed = 0;
 	// tear it down and return (the stack pointer from the frame pointer)
 	function exitFrame() {
-		a.lea(8, Asm.RSP, JitX64.mem(Asm.RBP, -nPushed * 8));
+		a.lea(8, Asm.RSP, mem(Asm.RBP, -nPushed * 8));
 		if (win) {
 			a.pop(Asm.RDI);
 			a.pop(Asm.RSI);
@@ -1269,35 +489,13 @@ class SsaX64 {
 		a.pop(Asm.RBP);
 		a.ret();
 	}
-	// where this code returns its value
-	static inline var returnReg = Asm.RAX;
-	// to l if the stack pointer is below (unsigned) the helper table's entry hid (through R11)
-	function branchStackBelow(hid:Int, l:Int) {
-		loadHelpers(Asm.R11);
-		a.aluRM(Asm.CMP, 8, Asm.RSP, JitX64.mem(Asm.R11, hid * 8));
-		a.jcc(CC.B, l);
-	}
 	// Spill slots (SsaRegAlloc locations < 0): d = the slot's 64 bits, the slot = s; the same for doubles;
 	// fd = fs; the FPR of an FPR location >= 0
-	inline function loadSpill(d:Int, slot:Int) a.load(8, d, JitX64.mem(Asm.RBP, spillOff(slot)));
-	inline function storeSpill(slot:Int, s:Int) a.store(8, JitX64.mem(Asm.RBP, spillOff(slot)), s);
-	inline function loadSpillF64(fd:Int, slot:Int) a.movsdRM(fd, JitX64.mem(Asm.RBP, spillOff(slot)));
-	inline function storeSpillF64(slot:Int, fs:Int) a.movsdMR(JitX64.mem(Asm.RBP, spillOff(slot)), fs);
-	inline function moveF64(fd:Int, fs:Int) a.movsdRR(fd, fs);
+	inline function loadSpill(d:Int, slot:Int) a.load(8, d, mem(Asm.RBP, spillOff(slot)));
+	inline function storeSpill(slot:Int, s:Int) a.store(8, mem(Asm.RBP, spillOff(slot)), s);
+	inline function loadSpillF64(fd:Int, slot:Int) a.movsdRM(fd, mem(Asm.RBP, spillOff(slot)));
+	inline function storeSpillF64(slot:Int, fs:Int) a.movsdMR(mem(Asm.RBP, spillOff(slot)), fs);
 	inline function fprOfLoc(l:Int):Int return Asm.XMM0 + l;
-	// to l if the doubles x and y compare c (SsaLower.fltCond)
-	function branchF64(c:Cond, x:Int, y:Int, l:Int) {
-		a.ucomisdRR(x, y);
-		if (fltTrueOnNaN(c)) {
-			a.jcc(CC.P, l);
-			a.jcc(fcc(c), l);
-		} else {
-			var skip = a.newLabel();
-			a.jcc(CC.P, skip);
-			a.jcc(fcc(c), l);
-			a.bind(skip);
-		}
-	}
 
 	function saveCallerRegs():Int {
 		var gprs = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
@@ -1306,8 +504,8 @@ class SsaX64 {
 		var total = ((base + (gprs.length + fprs.length) * 8) + 15) & ~15;
 		a.aluRI(Asm.SUB, 8, Asm.RSP, total);
 		var off = base;
-		for (r in gprs) { a.store(8, JitX64.mem(Asm.RSP, off), r); off += 8; }
-		for (f in fprs) { a.movsdMR(JitX64.mem(Asm.RSP, off), f); off += 8; }
+		for (r in gprs) { a.store(8, mem(Asm.RSP, off), r); off += 8; }
+		for (f in fprs) { a.movsdMR(mem(Asm.RSP, off), f); off += 8; }
 		return total;
 	}
 
@@ -1315,45 +513,9 @@ class SsaX64 {
 		var gprs = win ? CALLER_GPRS_WIN : CALLER_GPRS_SYSV;
 		var fprs = win ? CALLER_FPRS_WIN : CALLER_FPRS_SYSV;
 		var off = win ? 32 : 0;
-		for (r in gprs) { a.load(8, r, JitX64.mem(Asm.RSP, off)); off += 8; }
-		for (f in fprs) { a.movsdRM(f, JitX64.mem(Asm.RSP, off)); off += 8; }
+		for (r in gprs) { a.load(8, r, mem(Asm.RSP, off)); off += 8; }
+		for (f in fprs) { a.movsdRM(f, mem(Asm.RSP, off)); off += 8; }
 		a.aluRI(Asm.ADD, 8, Asm.RSP, total);
-	}
-
-	// r1, r2: two strings, not the same one. Jumps to `equal` or `differ` when that is quick to tell: lengths
-	// differ, both are interned (the intern table holds one string per content), or one code unit each in the
-	// same encoding. Else to `slow` (the helper compares them). Clobbers R11 and RDX.
-	function emitStrPairEq(r1:Int, r2:Int, equal:Int, differ:Int, slow:Int) {
-		var notOne = a.newLabel(), u16 = a.newLabel(), cmpOne = a.newLabel();
-		untagPtr(Asm.R11, r1);
-		a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.STR_LEN));
-		untagPtr(Asm.RDX, r2);
-		a.aluRM(Asm.CMP, 4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_LEN));
-		a.jcc(CC.NE, differ);
-		a.aluRI(Asm.CMP, 4, Asm.R11, 1); a.jcc(CC.NE, notOne);
-		untagPtr(Asm.R11, r1);
-		a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.STR_FLAGS));
-		a.aluRM(Asm.XOR, 4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
-		a.testRI(4, Asm.R11, Val.STR_FLAG_UTF16); a.jcc(CC.NE, slow);
-		untagPtr(Asm.R11, r1);
-		a.testMI(4, JitX64.mem(Asm.RDX, Val.STR_FLAGS), Val.STR_FLAG_UTF16); a.jcc(CC.NE, u16);
-		a.movzx8(Asm.R11, JitX64.mem(Asm.R11, Val.STR_DATA));
-		a.movzx8(Asm.RDX, JitX64.mem(Asm.RDX, Val.STR_DATA));
-		a.jmp(cmpOne);
-		a.bind(u16);
-		a.movzx16(Asm.R11, JitX64.mem(Asm.R11, Val.STR_DATA));
-		a.movzx16(Asm.RDX, JitX64.mem(Asm.RDX, Val.STR_DATA));
-		a.bind(cmpOne);
-		a.aluRR(Asm.CMP, 4, Asm.R11, Asm.RDX);
-		a.jcc(CC.E, equal);
-		a.jmp(differ);
-		a.bind(notOne);
-		untagPtr(Asm.R11, r1);
-		a.load(4, Asm.R11, JitX64.mem(Asm.R11, Val.STR_FLAGS));
-		a.aluRM(Asm.AND, 4, Asm.R11, JitX64.mem(Asm.RDX, Val.STR_FLAGS));
-		a.testRI(4, Asm.R11, Val.STR_FLAG_INTERN);
-		a.jcc(CC.NE, differ);
-		a.jmp(slow);
 	}
 
 	function checkExc() {
@@ -1468,7 +630,7 @@ class SsaX64 {
 			// one compare shows it still is, so it is an object.
 			Gc.jitPinnedVals.push(cfn);
 			movPtr(Asm.R11, Val.asPtr(cfn));
-			a.load(8, Asm.RCX, JitX64.mem(Asm.R11, Val.FN_CTOR_PROTO));
+			a.load(8, Asm.RCX, mem(Asm.R11, Val.FN_CTOR_PROTO));
 			aluRipConst(Asm.CMP, Asm.RCX, cproto);
 			a.jcc(CC.NE, anyProto);
 			cold.push(() -> {
@@ -1480,11 +642,11 @@ class SsaX64 {
 		} else {
 			getGprIn(ins.b, Asm.RCX); // ctor
 			untagChecked(Asm.R11, Asm.RCX, 6, dl); // !isFn(ctor) -> deopt (TypeError!)
-			a.load(8, Asm.RCX, JitX64.mem(Asm.R11, Val.FN_CTOR_PROTO));
+			a.load(8, Asm.RCX, mem(Asm.R11, Val.FN_CTOR_PROTO));
 			untagChecked(Asm.R11, Asm.RCX, 4, dl); // lazy ctorProto -> deopt
 		}
 		untagChecked(Asm.R11, lr, 4, notObj); // T_OBJ
-		a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.OBJ_PROTO));
+		a.load(8, Asm.RDX, mem(Asm.R11, Val.OBJ_PROTO));
 		// RDX = a prototype of lhs: walk the chain while it holds objects
 		var walk = a.newLabel();
 		a.bind(walk);
@@ -1492,10 +654,10 @@ class SsaX64 {
 		movI64(Asm.RAX, -Val.TAG_OBJ()); // RDX + RAX: the pointer of an object, else >= 2^48
 		a.bind(loop);
 		var notObjLink = a.newLabel();
-		a.lea(8, Asm.R11, JitX64.mem(Asm.RDX, 0, Asm.RAX, 1));
+		a.lea(8, Asm.R11, mem(Asm.RDX, 0, Asm.RAX, 1));
 		aluRipConst(Asm.CMP, Asm.R11, (1 : I64) << 48);
 		a.jcc(CC.AE, notObjLink);
-		a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.OBJ_PROTO));
+		a.load(8, Asm.RDX, mem(Asm.R11, Val.OBJ_PROTO));
 		a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.NE, loop);
 		cold.push(() -> {
 			// the chain ends at null; a function or array link takes the generic walk
@@ -1508,7 +670,7 @@ class SsaX64 {
 			a.bind(notObj);
 			var notArr = a.newLabel();
 			untagChecked(Asm.R11, lr, 5, notArr); // T_ARR
-			a.load(8, Asm.RDX, JitX64.mem(Asm.R11, Val.ARR_PROTO));
+			a.load(8, Asm.RDX, mem(Asm.R11, Val.ARR_PROTO));
 			a.jmp(walk);
 			a.bind(notArr);
 			checkTag(lr, 6); a.jcc(CC.E, dl); // T_FN -> deopt; all primitives -> false!

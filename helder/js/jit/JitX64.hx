@@ -35,22 +35,8 @@ class JitX64 {
 	static inline var R_TMIN = Asm.R14; // TAG_MIN (0xFFF9_0000_0000_0000)
 	static inline var R_PIN0 = Asm.R15; // top 1 hottest local vreg
 
-	// A memory operand for one assembler call. Asm encodes an operand at once and keeps none, so
-	// these few are reused rather than one allocated per instruction emitted. Only ever pass the
-	// result straight to an assembler call.
-	static var memRing:Array<M> = null;
-	static var memNext = 0;
-
-	public static function mem(base:Int, disp:Int = 0, index:Int = -1, scale:Int = 1):M {
-		if (memRing == null) memRing = [new M(-1), new M(-1), new M(-1), new M(-1)];
-		var m = memRing[memNext];
-		memNext = (memNext + 1) & 3;
-		m.base = base;
-		m.disp = disp;
-		m.index = index;
-		m.scale = scale;
-		return m;
-	}
+	// A memory operand for one assembler call (MasmX64.mem: only pass it straight to an assembler call)
+	public static inline function mem(base:Int, disp:Int = 0, index:Int = -1, scale:Int = 1):M return MasmX64.mem(base, disp, index, scale);
 
 	// Fixed frame slots relative to RBP (below pushed callee-saved regs)
 	// SysV pushes: rbx, r12, r13, r14, r15 (40 bytes) -> locals start at [rbp - 48]

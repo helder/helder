@@ -5,6 +5,7 @@ import helder.js.Ir;
 import helder.js.Rt;
 import helder.js.Val;
 import helder.js.jit.Deopt;
+import helder.js.jit.Masm;
 import helder.js.jit.SsaIr;
 import hxmc.I64;
 import hxmc.unsafe.Mem;
@@ -18,55 +19,6 @@ typedef SsaGen = SsaA64;
 typedef SsaGen = SsaX64;
 #end
 
-// A condition, in ARM64's numbering; each backend maps it to its own (SsaX64.cc, SsaA64.cc).
-enum abstract Cond(Int) to Int {
-	var EQ = 0;
-	var NE = 1;
-	var HS = 2; // unsigned >=
-	var LO = 3; // unsigned <
-	var MI = 4;
-	var PL = 5;
-	var VS = 6;
-	var VC = 7;
-	var HI = 8; // unsigned >
-	var LS = 9; // unsigned <=
-	var GE = 10;
-	var LT = 11;
-	var GT = 12;
-	var LE = 13;
-}
-
-// A 32-bit integer operation (SsaGen.int32Op)
-enum abstract IntOp(Int) {
-	var ADD = 0;
-	var SUB = 1;
-	var MUL = 2;
-	var AND = 3;
-	var OR = 4;
-	var XOR = 5;
-	var SHL = 6;
-	var SAR = 7; // >>
-	var SHR = 8; // >>>
-}
-
-// A binary operation on doubles (SsaGen.f64Op)
-enum abstract FpOp(Int) {
-	var FADD = 0;
-	var FSUB = 1;
-	var FMUL = 2;
-	var FDIV = 3;
-}
-
-// An argument of a helper call (SsaGen.callHelperSaving): a register, a constant, a register's low 32
-// bits plus k (zero-extended), or the address of the stack area at off (SsaGen.pushValues)
-enum HelperArg {
-	Reg(r:Int);
-	RegPlus32(r:Int, k:Int);
-	I32(v:Int);
-	I64(v:I64);
-	StackAddr(off:Int);
-}
-
 // this or an argument of a call (SsaLower.setFastArgs, stdCall): a value, a register, or undefined
 enum CallArg {
 	Value(id:Int);
@@ -74,8 +26,9 @@ enum CallArg {
 	Undef;
 }
 
-// SSA ops lowered once for both processors, through the same-named operations of SsaGen (a
-// MacroAssembler: registers, untagging, compare-and-branch), which inline into each backend.
+// SSA ops lowered once for both processors, through the same-named operations of SsaGen: the
+// MacroAssembler it extends (Masm, JsMasm: registers, untagging, compare-and-branch) and its own over
+// SSA values (where a value lives, deopts), which inline into each backend.
 // Each backend's emitInst offers an instruction here first; false leaves it to the backend.
 @:hxmc.unsafe(gc)
 class SsaLower {
@@ -92,7 +45,7 @@ class SsaLower {
 			case SsaOp.GUARD_CTOR_SHAPE: guardCtorShape(g, ins);
 			case SsaOp.GUARD_PROTO_OBJ: guardProtoObj(g, ins);
 			case SsaOp.GUARD_ARR_PLAIN: guardArrPlain(g, ins);
-			case SsaOp.GUARD_STR: g.branchTag(NE, g.useReg(ins.a, SsaGen.scratchOp0), 3, g.deoptLabel(ins));
+			case SsaOp.GUARD_STR: g.branchTag(NE, g.useReg(ins.a, Masm.scratchOp0), 3, g.deoptLabel(ins));
 			case SsaOp.GUARD_EPOCH: guardEpoch(g, ins);
 			case SsaOp.GUARD_DEPS: g.branchInvalid(g.deoptLabel(ins));
 			case SsaOp.GUARD_SLOT: guardSlot(g, ins);
@@ -226,7 +179,7 @@ class SsaLower {
 		var s = g.useRegFor(ins.a, d);
 		var deopt = g.deoptLabel(ins);
 		g.untagChecked(d, s, 4, deopt);
-		var sid = SsaGen.scratchVal;
+		var sid = Masm.scratchVal;
 		g.load32(sid, d, Val.OBJ_SHAPE_ID);
 		var ok = g.newLabel();
 		var last = ins.sids.length - 1;
@@ -249,7 +202,7 @@ class SsaLower {
 			g.branch32(NE, d, Val.ARR_KIND, ins.imm, deopt);
 		} else if (ins.imm <= -2) {
 			var mask = -(ins.imm + 2);
-			var kind = SsaGen.scratchVal;
+			var kind = Masm.scratchVal;
 			g.load32(kind, d, Val.ARR_KIND);
 			var ok = g.newLabel();
 			for (k in 0...8) if ((mask & (1 << k)) != 0) g.branch32RI(EQ, kind, k, ok);
@@ -261,9 +214,9 @@ class SsaLower {
 
 	// a is a function of proto id imm
 	static inline function guardFnPid(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var deopt = g.deoptLabel(ins);
-		var fn = SsaGen.scratchPtr;
+		var fn = Masm.scratchPtr;
 		g.untagChecked(fn, s, 6, deopt);
 		g.branch32(NE, fn, Val.FN_PROTO_ID, ins.imm, deopt);
 	}
@@ -271,9 +224,9 @@ class SsaLower {
 	// a is a function with no own properties (imm == 0) or with own properties of shape imm, and a null
 	// prototype slot (FN_PROTO: no prototype object made yet)
 	static inline function guardFnPlain(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var deopt = g.deoptLabel(ins);
-		var fn = SsaGen.scratchPtr, v = SsaGen.scratchVal;
+		var fn = Masm.scratchPtr, v = Masm.scratchVal;
 		g.untagChecked(fn, s, 6, deopt);
 		g.loadPtr(v, fn, Val.FN_PROTO);
 		g.branchPtrImm(NE, v, Val.NULL(), deopt);
@@ -312,9 +265,9 @@ class SsaLower {
 
 	// a is a function whose prototype object is imm64 (pinned: the code embeds it)
 	static inline function guardCtorProto(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var deopt = g.deoptLabel(ins);
-		var fn = SsaGen.scratchPtr, proto = SsaGen.scratchVal;
+		var fn = Masm.scratchPtr, proto = Masm.scratchVal;
 		g.untagChecked(fn, s, 6, deopt);
 		g.loadPtr(proto, fn, Val.FN_CTOR_PROTO);
 		Gc.jitPinnedVals.push(ins.imm64);
@@ -323,9 +276,9 @@ class SsaLower {
 
 	// a is a function whose prototype object has no own shape (sid 0) and a root shape of id imm
 	static inline function guardCtorShape(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var deopt = g.deoptLabel(ins);
-		var p = SsaGen.scratchPtr, v = SsaGen.scratchVal;
+		var p = Masm.scratchPtr, v = Masm.scratchVal;
 		g.untagChecked(p, s, 6, deopt);
 		g.loadPtr(v, p, Val.FN_CTOR_PROTO);
 		g.untagChecked(p, v, 4, deopt);
@@ -337,9 +290,9 @@ class SsaLower {
 
 	// a is a prototype object (OBJ_CAP's bit 30) with no own shape and a root shape of id imm
 	static inline function guardProtoObj(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var deopt = g.deoptLabel(ins);
-		var p = SsaGen.scratchPtr;
+		var p = Masm.scratchPtr;
 		g.untagChecked(p, s, 4, deopt);
 		g.branchTest32(NE, p, Val.OBJ_SHAPE_ID, deopt);
 		g.branchTestBit32(EQ, p, Val.OBJ_CAP, 30, deopt);
@@ -350,21 +303,21 @@ class SsaLower {
 
 	// a is an array with no flags (ARR_FLAGS: holes, own properties, ...)
 	static inline function guardArrPlain(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var deopt = g.deoptLabel(ins);
-		var arr = SsaGen.scratchPtr;
+		var arr = Masm.scratchPtr;
 		g.untagChecked(arr, s, 5, deopt);
 		g.branchTest32(NE, arr, Val.ARR_FLAGS, deopt);
 	}
 
 	// The constants epoch is still imm
 	static inline function guardEpoch(g:SsaGen, ins:SsaInst)
-		branchConstEpoch(g, SsaGen.scratchPtr, ins.imm, g.deoptLabel(ins));
+		branchConstEpoch(g, Masm.scratchPtr, ins.imm, g.deoptLabel(ins));
 
 	// A helper's arguments into its argument registers: those from registers as one parallel move (a
 	// cycle broken through argTmp), then the constants
 	public static function setArgs(g:SsaGen, args:Array<HelperArg>)
-		moveArgs(g, [for (i in 0...args.length) g.argReg(i)], args, SsaGen.argTmp);
+		moveArgs(g, [for (i in 0...args.length) g.argReg(i)], args, Masm.argTmp);
 
 	// args into the registers dsts, in parallel (a cycle broken through tmp)
 	static function moveArgs(g:SsaGen, dsts:Array<Int>, args:Array<HelperArg>, tmp:Int) {
@@ -406,7 +359,7 @@ class SsaLower {
 		var deopt = g.deoptLabel(ins);
 		var miss = g.newLabel(), back = g.newLabel();
 		g.untagChecked(d, s, 4, deopt);
-		var way = SsaGen.scratchPtr;
+		var way = Masm.scratchPtr;
 		g.movePtrImm(way, ins.imm64);
 		g.load32(way, way, Val.PIC_WAYS);
 		if (ins.imm2 != 0) g.and32Imm(way, ~Val.Heap.FT_WAY_BIT);
@@ -418,7 +371,7 @@ class SsaLower {
 			g.bind(miss);
 			// (d may be where the result comes back)
 			g.callHelperSaving(JitA64.H_GUARD_SLOT, [Reg(d), I64(icAddr), I32(slotMode)], d, true);
-			g.branchTest32R(EQ, SsaGen.scratchRet, deopt);
+			g.branchTest32R(EQ, Masm.scratchRet, deopt);
 			g.jump(back);
 		});
 	}
@@ -426,8 +379,8 @@ class SsaLower {
 	// a (int32) is below b (an array's length, int32); with imm == 1 and c (the array) a store at the
 	// length appends instead (the length grows by 1, the elements too if full: H_ARR_GROW)
 	static inline function guardBounds(g:SsaGen, ins:SsaInst) {
-		var ri = g.useReg(ins.a, SsaGen.scratchOp0);
-		var rl = g.useReg(ins.b, SsaGen.scratchOp1);
+		var ri = g.useReg(ins.a, Masm.scratchOp0);
+		var rl = g.useReg(ins.b, Masm.scratchOp1);
 		var deopt = g.deoptLabel(ins);
 		g.cmp32(ri, rl);
 		if (ins.imm == 1 && ins.c >= 0) {
@@ -438,9 +391,9 @@ class SsaLower {
 			g.outOfLine(() -> {
 				g.bind(chk);
 				g.branchFlags(NE, deopt);
-				var arr = g.useReg(arrId, SsaGen.scratchOp2);
+				var arr = g.useReg(arrId, Masm.scratchOp2);
 				g.branch32RM(HS, rl, arr, Val.ARR_CAP, grow);
-				var len = SsaGen.scratchTmp;
+				var len = Masm.scratchTmp;
 				g.add32Imm(len, rl, 1);
 				g.store32(arr, Val.ARR_LEN, len);
 				g.jump(ok);
@@ -458,7 +411,7 @@ class SsaLower {
 	// indices baseInit + minOff .. baseInit + trip + maxOff are within [0, len); no trip: nothing to check.
 	static inline function guardRange(g:SsaGen, ins:SsaInst) {
 		var deopt = g.deoptLabel(ins), skip = g.newLabel();
-		var trip = SsaGen.scratchOp0, base = SsaGen.scratchOp1, edge = SsaGen.scratchOp2;
+		var trip = Masm.scratchOp0, base = Masm.scratchOp1, edge = Masm.scratchOp2;
 		g.sext32(trip, g.useReg(ins.args[1], trip));
 		g.sext32(base, g.useReg(ins.args[0], base));
 		g.sub64(trip, trip, base);
@@ -565,7 +518,7 @@ class SsaLower {
 		var d = g.defReg(ins.id);
 		var x = ins.a, y = ins.b;
 		if (x != y && g.holds(y, d)) { x = ins.b; y = ins.a; }
-		var ry = g.useReg(y, SsaGen.scratchOp1);
+		var ry = g.useReg(y, Masm.scratchOp1);
 		var rx = g.useRegFor(x, d);
 		g.mul32Ovf(d, rx, ry, g.deoptLabel(ins), ins.imm2 != 1);
 		g.putGpr(ins.id, d);
@@ -589,7 +542,7 @@ class SsaLower {
 
 	// a / b truncated, deopting on b == 0 and INT_MIN / -1
 	static inline function divI32(g:SsaGen, ins:SsaInst) {
-		var rx = g.useReg(ins.a, SsaGen.scratchOp0), ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var rx = g.useReg(ins.a, Masm.scratchOp0), ry = g.useReg(ins.b, Masm.scratchOp1);
 		var deopt = g.deoptLabel(ins);
 		g.branchTest32R(EQ, ry, deopt);
 		var ok = g.newLabel();
@@ -603,7 +556,7 @@ class SsaLower {
 
 	// a % b for a >= 0 and b > 0, else deopt
 	static inline function modI32Pos(g:SsaGen, ins:SsaInst) {
-		var rx = g.useReg(ins.a, SsaGen.scratchOp0), ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var rx = g.useReg(ins.a, Masm.scratchOp0), ry = g.useReg(ins.b, Masm.scratchOp1);
 		var deopt = g.deoptLabel(ins);
 		g.branch32RI(LE, ry, 0, deopt);
 		g.branch32RI(LT, rx, 0, deopt);
@@ -614,7 +567,7 @@ class SsaLower {
 
 	// a (uint32) % |b|, deopting on b == 0
 	static inline function modU32(g:SsaGen, ins:SsaInst) {
-		var rx = g.useReg(ins.a, SsaGen.scratchOp0), ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var rx = g.useReg(ins.a, Masm.scratchOp0), ry = g.useReg(ins.b, Masm.scratchOp1);
 		var d = g.defReg(ins.id);
 		g.modAbsU32(d, rx, ry, g.deoptLabel(ins));
 		g.putGpr(ins.id, d);
@@ -622,7 +575,7 @@ class SsaLower {
 
 	static inline function minMaxI32(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		var ry = g.useReg(ins.b, SsaGen.scratchOp1);
+		var ry = g.useReg(ins.b, Masm.scratchOp1);
 		var rx = g.useRegFor(ins.a, d);
 		g.minMax32(ins.op == SsaOp.MAX_I32, d, rx, ry);
 		g.putGpr(ins.id, d);
@@ -630,7 +583,7 @@ class SsaLower {
 
 	// a compared with b (imm: SsaCmp) as 1 or 0
 	static inline function cmpI32(g:SsaGen, ins:SsaInst) {
-		var rx = g.useReg(ins.a, SsaGen.scratchOp0);
+		var rx = g.useReg(ins.a, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
 		g.cmp32Set(intCond(ins.imm), d, rx, ins.b);
 		g.putGpr(ins.id, d);
@@ -647,10 +600,10 @@ class SsaLower {
 
 	// Math.pow(a, b) or a % b on doubles, by a helper
 	static inline function f64Helper(g:SsaGen, ins:SsaInst) {
-		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
-		var fy = g.useFpr(ins.b, SsaGen.scratchF1);
+		var fx = g.useFpr(ins.a, Masm.scratchF0);
+		var fy = g.useFpr(ins.b, Masm.scratchF1);
 		g.callHelperF64(ins.op == SsaOp.POW_F64 ? JitA64.H_POW_F64 : JitA64.H_MOD_F64, fx, fy);
-		g.putFpr(ins.id, SsaGen.scratchF0);
+		g.putFpr(ins.id, Masm.scratchF0);
 	}
 
 	static inline function f64Unary(g:SsaGen, ins:SsaInst) {
@@ -666,8 +619,8 @@ class SsaLower {
 	}
 
 	static inline function minMaxF64(g:SsaGen, ins:SsaInst) {
-		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
-		var fy = g.useFpr(ins.b, SsaGen.scratchF1);
+		var fx = g.useFpr(ins.a, Masm.scratchF0);
+		var fy = g.useFpr(ins.b, Masm.scratchF1);
 		var fd = g.defFpr(ins.id);
 		g.minMaxF64(ins.op == SsaOp.MAX_F64, fd, fx, fy);
 		g.putFpr(ins.id, fd);
@@ -675,15 +628,15 @@ class SsaLower {
 
 	// a compared with b (imm: SsaCmp) as 1 or 0
 	static inline function cmpF64(g:SsaGen, ins:SsaInst) {
-		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
-		var fy = g.useFpr(ins.b, SsaGen.scratchF1);
+		var fx = g.useFpr(ins.a, Masm.scratchF0);
+		var fy = g.useFpr(ins.b, Masm.scratchF1);
 		var d = g.defReg(ins.id);
 		g.cmpF64Set(fltCond(ins.imm), d, fx, fy);
 		g.putGpr(ins.id, d);
 	}
 
 	static inline function i32ToF64(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var fd = g.defFpr(ins.id);
 		g.convertInt32ToF64(fd, s);
 		g.putFpr(ins.id, fd);
@@ -691,7 +644,7 @@ class SsaLower {
 
 	// ToInt32(a) of a double, deopting where the processor cannot convert it (SsaGen.truncF64ToInt32)
 	static inline function f64ToI32Trunc(g:SsaGen, ins:SsaInst) {
-		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var fx = g.useFpr(ins.a, Masm.scratchF0);
 		var d = g.defReg(ins.id);
 		g.truncF64ToInt32(d, fx, g.deoptLabel(ins));
 		g.putGpr(ins.id, d);
@@ -699,7 +652,7 @@ class SsaLower {
 
 	// a double that is an int32, deopting otherwise
 	static inline function f64ToI32Exact(g:SsaGen, ins:SsaInst) {
-		var fx = g.useFpr(ins.a, SsaGen.scratchF0);
+		var fx = g.useFpr(ins.a, Masm.scratchF0);
 		var d = g.defReg(ins.id);
 		g.convertF64ToInt32Exact(d, fx, g.deoptLabel(ins));
 		g.putGpr(ins.id, d);
@@ -732,7 +685,7 @@ class SsaLower {
 
 	// The number in a as a double, deopting on anything else
 	static inline function unboxF64(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var fd = g.defFpr(ins.id);
 		g.unboxDouble(fd, s, g.deoptLabel(ins));
 		g.putFpr(ins.id, fd);
@@ -745,7 +698,7 @@ class SsaLower {
 	}
 
 	static inline function boxF64(g:SsaGen, ins:SsaInst) {
-		var fs = g.useFpr(ins.a, SsaGen.scratchF0);
+		var fs = g.useFpr(ins.a, Masm.scratchF0);
 		var d = g.defReg(ins.id);
 		g.boxDouble(d, fs);
 		g.putGpr(ins.id, d);
@@ -753,7 +706,7 @@ class SsaLower {
 
 	static inline function boxBool(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		g.boxBool(d, g.useReg(ins.a, SsaGen.scratchOp1));
+		g.boxBool(d, g.useReg(ins.a, Masm.scratchOp1));
 		g.putGpr(ins.id, d);
 	}
 
@@ -762,7 +715,7 @@ class SsaLower {
 	static inline function cmpValEqConst(g:SsaGen, ins:SsaInst) {
 		var kb = g.identityConstOf(ins.b);
 		var d = g.defBool(ins.id);
-		var r = g.useReg(kb ? ins.a : ins.b, SsaGen.scratchOp0);
+		var r = g.useReg(kb ? ins.a : ins.b, Masm.scratchOp0);
 		g.cmpPtrImmSet(ins.imm != 0 ? EQ : NE, d, r, g.fn.insts[kb ? ins.b : ins.a].imm64);
 		g.putGpr(ins.id, d);
 	}
@@ -770,31 +723,31 @@ class SsaLower {
 	// a == null (undefined or null)
 	static inline function isNullish(g:SsaGen, ins:SsaInst) {
 		var d = g.defBool(ins.id);
-		g.nullishSet(true, d, g.useReg(ins.a, SsaGen.scratchOp0));
+		g.nullishSet(true, d, g.useReg(ins.a, Masm.scratchOp0));
 		g.putGpr(ins.id, d);
 	}
 
 	static inline function isUndefOrNull(g:SsaGen, ins:SsaInst) {
 		var d = g.defBool(ins.id);
-		var r = g.useReg(ins.a, SsaGen.scratchOp0);
+		var r = g.useReg(ins.a, Masm.scratchOp0);
 		g.cmpPtrImmSet(EQ, d, r, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL());
 		g.putGpr(ins.id, d);
 	}
 
 	static inline function lnotBool(g:SsaGen, ins:SsaInst) {
 		var d = g.defBool(ins.id);
-		g.test32Set(EQ, d, g.useReg(ins.a, SsaGen.scratchOp0));
+		g.test32Set(EQ, d, g.useReg(ins.a, Masm.scratchOp0));
 		g.putGpr(ins.id, d);
 	}
 
 	// Helper imm of a and b (+, -, ... on any values): may run JS, so may throw
 	static inline function binValHelper(g:SsaGen, ins:SsaInst) {
-		var x = SsaGen.scratchOp0, y = SsaGen.scratchOp1;
+		var x = Masm.scratchOp0, y = Masm.scratchOp1;
 		g.useRegIn(ins.a, x);
 		g.useRegIn(ins.b, y);
 		g.callHelperArgs(ins.imm, [Reg(x), Reg(y)]);
 		g.checkExc();
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 	}
 
 	// Helper imm of a (typeof, ToString, ...): may run JS, so may throw
@@ -802,7 +755,7 @@ class SsaLower {
 		g.useRegIn(ins.a, g.argReg(0));
 		g.callHelper(ins.imm);
 		g.checkExc();
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 	}
 
 	// a instanceof b as 1 or 0: the prototype walk of SsaGen.emitInstanceof (a fused BRANCH_BOOL walks
@@ -824,10 +777,10 @@ class SsaLower {
 	// Selects in a row on one condition test it once, when building their operands keeps the flags.
 	static inline function select(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		var rf = g.useReg(ins.c, SsaGen.scratchOp1);
+		var rf = g.useReg(ins.c, Masm.scratchOp1);
 		var rt = g.useRegFor(ins.b, d);
 		if (g.lastSelectCondId != ins.a || !g.useKeepsFlags(ins.b) || !g.useKeepsFlags(ins.c)) {
-			g.test32(g.useReg(ins.a, SsaGen.scratchOp2));
+			g.test32(g.useReg(ins.a, Masm.scratchOp2));
 			g.lastSelectCondId = ins.a;
 		}
 		g.select(NE, ins.rep != SsaRep.I32 && ins.rep != SsaRep.BOOL, d, rt, rf);
@@ -836,7 +789,7 @@ class SsaLower {
 
 	// a >>> b boxed: an int below 2^31, else a double
 	static inline function ushrVal(g:SsaGen, ins:SsaInst) {
-		var u = SsaGen.scratchOp0;
+		var u = Masm.scratchOp0;
 		g.int32Op(SHR, u, g.useReg(ins.a, u), ins.b);
 		var big = g.newLabel(), done = g.newLabel();
 		g.branchNeg32(u, big);
@@ -846,8 +799,8 @@ class SsaLower {
 		g.putGpr(ins.id, d);
 		g.outOfLine(() -> {
 			g.bind(big);
-			g.convertUint32ToF64(SsaGen.scratchF0, u);
-			g.boxDouble(d, SsaGen.scratchF0);
+			g.convertUint32ToF64(Masm.scratchF0, u);
+			g.boxDouble(d, Masm.scratchF0);
 			g.jump(done);
 		});
 	}
@@ -855,7 +808,7 @@ class SsaLower {
 	// ToBoolean(a) as 1 or 0: an int or double not 0 (nor NaN), true, a symbol, a string not empty, any
 	// object
 	static inline function truthy(g:SsaGen, ins:SsaInst) {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
 		var notInt = g.newLabel(), notDbl = g.newLabel(), notSpec = g.newLabel();
 		var ret0 = g.newLabel(), ret1 = g.newLabel(), done = g.newLabel();
@@ -867,7 +820,7 @@ class SsaLower {
 		g.branchFalsyDouble(s, ret0);
 		g.jump(ret1);
 		g.bind(notDbl);
-		var t = SsaGen.scratchVal;
+		var t = Masm.scratchVal;
 		g.loadTag(t, s);
 		g.branchTagIn(NE, t, 2, notSpec);
 		// true and the symbols are above false, null and undefined
@@ -875,7 +828,7 @@ class SsaLower {
 		g.jump(ret0);
 		g.bind(notSpec);
 		g.branchTagIn(NE, t, 3, ret1); // a function, an array, an object
-		var p = SsaGen.scratchPtr;
+		var p = Masm.scratchPtr;
 		g.untagKnown(p, s, 3);
 		g.load32(p, p, Val.STR_LEN);
 		g.branchTest32R(EQ, p, ret0);
@@ -891,7 +844,7 @@ class SsaLower {
 	// a === b (imm 1) or !== (imm 0), deopting on nothing: identical values inline, two strings by
 	// SsaGen.emitStrPairEq, else (a double, a string that needs comparing) by H_STRICT_EQ
 	static inline function cmpValEq(g:SsaGen, ins:SsaInst) {
-		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		var x = g.useReg(ins.a, Masm.scratchOp0), y = g.useReg(ins.b, Masm.scratchOp1);
 		var d = g.defBool(ins.id);
 		var isEq = ins.imm != 0;
 		var slow = g.newLabel(), strs = g.newLabel(), done = g.newLabel();
@@ -915,14 +868,14 @@ class SsaLower {
 			g.jump(done);
 			g.bind(slow);
 			g.callHelperSaving(JitA64.H_STRICT_EQ, [Reg(x), Reg(y)], -1, true);
-			if (isEq) g.zext32(d, SsaGen.scratchRet) else g.test32Set(EQ, d, SsaGen.scratchRet);
+			if (isEq) g.zext32(d, Masm.scratchRet) else g.test32Set(EQ, d, Masm.scratchRet);
 			g.jump(done);
 		});
 	}
 
 	// a < b, <=, >, >= (imm: SsaCmp) as 1 or 0: two ints inline, else H_REL_CMP (may run JS; -1: it threw)
 	static inline function relCmpH(g:SsaGen, ins:SsaInst) {
-		var x = SsaGen.scratchOp0, y = SsaGen.scratchOp1;
+		var x = Masm.scratchOp0, y = Masm.scratchOp1;
 		g.useRegIn(ins.a, x);
 		g.useRegIn(ins.b, y);
 		var d = g.defReg(ins.id);
@@ -936,8 +889,8 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slow);
 			g.callHelperArgs(JitA64.H_REL_CMP, [Reg(x), Reg(y), I32(cmp)]);
-			g.branchNeg32(SsaGen.helperRet, g.excTarget());
-			if (d != SsaGen.helperRet) g.zext32(d, SsaGen.helperRet);
+			g.branchNeg32(Masm.helperRet, g.excTarget());
+			if (d != Masm.helperRet) g.zext32(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -945,7 +898,7 @@ class SsaLower {
 	// a == b (imm 1) or != (imm 0) once the int speculation deopted: two objects, two ints, two numbers,
 	// null or undefined on a side inline, else H_LOOSE_EQ (may run JS; -1: it threw)
 	static inline function looseEqH(g:SsaGen, ins:SsaInst) {
-		var x = SsaGen.scratchOp0, y = SsaGen.scratchOp1;
+		var x = Masm.scratchOp0, y = Masm.scratchOp1;
 		g.useRegIn(ins.a, x);
 		g.useRegIn(ins.b, y);
 		var d = g.defReg(ins.id);
@@ -970,9 +923,9 @@ class SsaLower {
 		g.jump(done);
 		g.bind(notBothInt);
 		// two numbers: as doubles (NaN equals nothing)
-		g.unboxDouble(SsaGen.scratchF0, x, notBothNum);
-		g.unboxDouble(SsaGen.scratchF1, y, notBothNum);
-		g.cmpF64Set(eq, d, SsaGen.scratchF0, SsaGen.scratchF1);
+		g.unboxDouble(Masm.scratchF0, x, notBothNum);
+		g.unboxDouble(Masm.scratchF1, y, notBothNum);
+		g.cmpF64Set(eq, d, Masm.scratchF0, Masm.scratchF1);
 		g.jump(done);
 		g.bind(notBothNum);
 		// null or undefined on a side: equal if both are
@@ -988,11 +941,11 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slow);
 			g.callHelperArgs(JitA64.H_LOOSE_EQ, [Reg(x), Reg(y)]);
-			g.branchNeg32(SsaGen.helperRet, g.excTarget());
+			g.branchNeg32(Masm.helperRet, g.excTarget());
 			if (isEq) {
-				if (d != SsaGen.helperRet) g.zext32(d, SsaGen.helperRet);
+				if (d != Masm.helperRet) g.zext32(d, Masm.helperRet);
 			} else {
-				g.test32Set(EQ, d, SsaGen.helperRet);
+				g.test32Set(EQ, d, Masm.helperRet);
 			}
 			g.jump(done);
 		});
@@ -1040,7 +993,7 @@ class SsaLower {
 	// Element b of the elements a, an int32
 	static inline function loadArrI32(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
 		g.load32Index(d, dp, ri);
 		g.putGpr(ins.id, d);
 	}
@@ -1049,7 +1002,7 @@ class SsaLower {
 	// where it is that int
 	static inline function loadArrI32Holey(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
 		g.load32Index(d, dp, ri);
 		var maybeHole = g.newLabel(), got = g.newLabel();
 		g.branch32RI(EQ, d, Val.HOLE_I32, maybeHole);
@@ -1058,7 +1011,7 @@ class SsaLower {
 		var deopt = g.deoptLabel(ins), arrId = ins.c;
 		g.outOfLine(() -> {
 			g.bind(maybeHole);
-			g.branch32(NE, g.useReg(arrId, SsaGen.scratchOp2), Val.ARR_KIND, Val.ELEM_INT, deopt);
+			g.branch32(NE, g.useReg(arrId, Masm.scratchOp2), Val.ARR_KIND, Val.ELEM_INT, deopt);
 			g.jump(got);
 		});
 	}
@@ -1067,7 +1020,7 @@ class SsaLower {
 	// NaN (a NaN with tag bits would box as a tagged value)
 	static inline function loadArrF64(g:SsaGen, ins:SsaInst) {
 		var fd = g.defFpr(ins.id);
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
 		g.loadF64Index(fd, dp, ri);
 		if (ins.imm == 1) {
 			var isNan = g.newLabel(), got = g.newLabel();
@@ -1085,7 +1038,7 @@ class SsaLower {
 	// Element b of the elements a as a double, deopting on the hole or any tagged value: only a NaN's
 	// bits can be one, checked out of line
 	static inline function loadArrHoleyDbl(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
 		var fd = g.defFpr(ins.id);
 		g.loadF64Index(fd, dp, ri);
 		var isNan = g.newLabel(), got = g.newLabel();
@@ -1095,7 +1048,7 @@ class SsaLower {
 		var deopt = g.deoptLabel(ins);
 		g.outOfLine(() -> {
 			g.bind(isNan);
-			var bits = SsaGen.scratchOp0;
+			var bits = Masm.scratchOp0;
 			g.boxDouble(bits, fd);
 			g.branchDouble(false, bits, deopt);
 			g.jump(got);
@@ -1105,7 +1058,7 @@ class SsaLower {
 	// Element b of the elements a, a value (LOAD_ARR_HOLEY: deopting on the hole)
 	static inline function loadArrVal(g:SsaGen, ins:SsaInst) {
 		var d = g.defReg(ins.id);
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
 		g.loadPtrIndex(d, dp, ri);
 		if (ins.op == SsaOp.LOAD_ARR_HOLEY) g.branchPtrImm(EQ, d, Val.HOLE(), g.deoptLabel(ins));
 		g.putGpr(ins.id, d);
@@ -1114,8 +1067,8 @@ class SsaLower {
 	// Element b of the elements a of the array c, as a value: an int boxed (ELEM_INT), else a value,
 	// deopting on the hole
 	static inline function loadArrIntHoley(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp1), ri = g.useIndex(ins.b, SsaGen.scratchOp2);
-		var arr = g.useReg(ins.c, SsaGen.scratchOp0);
+		var dp = g.useReg(ins.a, Masm.scratchOp1), ri = g.useIndex(ins.b, Masm.scratchOp2);
+		var arr = g.useReg(ins.c, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
 		var isHoley = g.newLabel(), done = g.newLabel();
 		g.branchTest32(NE, arr, Val.ARR_KIND, isHoley);
@@ -1132,8 +1085,8 @@ class SsaLower {
 	// LOAD_ARR_INT_HOLEY + UNBOX_I32 (imm 0) or TO_I32_TRUNC (imm 1): ELEM_INT loads the int; the holey
 	// path is out of line (the hole is neither int nor double: deopts)
 	static inline function loadArrIntHoleyI32(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp1), ri = g.useIndex(ins.b, SsaGen.scratchOp2);
-		var arr = g.useReg(ins.c, SsaGen.scratchOp0);
+		var dp = g.useReg(ins.a, Masm.scratchOp1), ri = g.useIndex(ins.b, Masm.scratchOp2);
+		var arr = g.useReg(ins.c, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
 		var isHoley = g.newLabel(), got = g.newLabel();
 		g.branchTest32(NE, arr, Val.ARR_KIND, isHoley);
@@ -1151,15 +1104,15 @@ class SsaLower {
 
 	// Element b of the elements a = c, an int32
 	static inline function storeArrI32(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
-		g.store32Index(dp, ri, g.useReg(ins.c, SsaGen.scratchOp2));
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
+		g.store32Index(dp, ri, g.useReg(ins.c, Masm.scratchOp2));
 	}
 
 	// Element b of the elements a = c, an int32: HOLE_I32 is only an int in an ELEM_INT array (args[0]),
 	// otherwise deopt (the runtime transitions)
 	static inline function storeArrI32Holey(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
-		var v = g.useReg(ins.c, SsaGen.scratchOp2);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
+		var v = g.useReg(ins.c, Masm.scratchOp2);
 		if (SsaOp.neverHoleI32(g.fn, ins.c)) {
 			g.store32Index(dp, ri, v);
 			return;
@@ -1171,32 +1124,32 @@ class SsaLower {
 		var deopt = g.deoptLabel(ins), arrId = ins.args[0];
 		g.outOfLine(() -> {
 			g.bind(isHoleBits);
-			g.branch32(NE, g.useReg(arrId, SsaGen.scratchOp3), Val.ARR_KIND, Val.ELEM_INT, deopt);
+			g.branch32(NE, g.useReg(arrId, Masm.scratchOp3), Val.ARR_KIND, Val.ELEM_INT, deopt);
 			g.jump(st);
 		});
 	}
 
 	static inline function storeArrF64(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
-		g.storeF64Index(dp, ri, g.useFpr(ins.c, SsaGen.scratchF0));
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
+		g.storeF64Index(dp, ri, g.useFpr(ins.c, Masm.scratchF0));
 	}
 
 	// Element b of the elements a = c, a value; the write barrier on the array args[0] (none: a store
 	// that needs none)
 	static inline function storeArrVal(g:SsaGen, ins:SsaInst) {
-		var dp = g.useReg(ins.a, SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
-		var v = g.useReg(ins.c, SsaGen.scratchOp2);
+		var dp = g.useReg(ins.a, Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
+		var v = g.useReg(ins.c, Masm.scratchOp2);
 		g.storePtrIndex(dp, ri, v);
 		if (ins.args != null && ins.args.length > 0 && !SsaOp.isNonPtrVal(g.fn, ins.c))
-			writeBarrier(g, g.useReg(ins.args[0], SsaGen.scratchOp0), ins.c, ins.args[0], v);
+			writeBarrier(g, g.useReg(ins.args[0], Masm.scratchOp0), ins.c, ins.args[0], v);
 	}
 
 	// Element b of the elements a of the array args[0] = c: an ELEM_INT array takes an int (else
 	// deopt), a holey or value one any value (with the write barrier)
 	static inline function storeArrIntHoley(g:SsaGen, ins:SsaInst) {
-		var arr = g.useReg(ins.args[0], SsaGen.scratchOp0), ri = g.useIndex(ins.b, SsaGen.scratchOp1);
-		var v = g.useReg(ins.c, SsaGen.scratchOp2);
-		var dp = g.useReg(ins.a, SsaGen.scratchOp3);
+		var arr = g.useReg(ins.args[0], Masm.scratchOp0), ri = g.useIndex(ins.b, Masm.scratchOp1);
+		var v = g.useReg(ins.c, Masm.scratchOp2);
+		var dp = g.useReg(ins.a, Masm.scratchOp3);
 		var isHoley = g.newLabel(), done = g.newLabel();
 		g.branchTest32(NE, arr, Val.ARR_KIND, isHoley);
 		g.branchInt(false, v, g.deoptLabel(ins));
@@ -1218,8 +1171,8 @@ class SsaLower {
 		// even from a register: that copy stays behind in a scratch register, and the collector's
 		// conservative scan seeing it or not changes its schedule (earley-boyer: 3 more collections
 		// under callgrind without it).
-		var p = SsaGen.scratchOp1, n = SsaGen.scratchOp0, dp = SsaGen.scratchOp3, k = SsaGen.scratchOp2;
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var p = Masm.scratchOp1, n = Masm.scratchOp0, dp = Masm.scratchOp3, k = Masm.scratchOp2;
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		g.branchTag(NE, s, 5, slow);
 		g.untagKnown(p, s, 5);
 		g.load32(n, p, Val.ARR_LEN);
@@ -1274,9 +1227,9 @@ class SsaLower {
 			writeBarrier(g, p, bId);
 			g.jump(done);
 			g.bind(slow);
-			var ra = g.useReg(aId, SsaGen.scratchOp0), rb = g.useReg(bId, SsaGen.scratchOp1);
+			var ra = g.useReg(aId, Masm.scratchOp0), rb = g.useReg(bId, Masm.scratchOp1);
 			g.callHelperSaving(JitA64.H_ARR_PUSH, [Reg(ra), Reg(rb)]);
-			g.zext32(d, SsaGen.helperRet);
+			g.zext32(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -1285,8 +1238,8 @@ class SsaLower {
 	// H_ARR_POP (the caller-saved registers kept)
 	static inline function arrPopFast(g:SsaGen, ins:SsaInst) {
 		var slow = g.newLabel(), done = g.newLabel(), notInt = g.newLabel();
-		var p = SsaGen.scratchPtr, n = SsaGen.scratchOp0, dp = SsaGen.scratchOp1, k = SsaGen.scratchOp3;
-		var s = g.useReg(ins.a, SsaGen.scratchOp0);
+		var p = Masm.scratchPtr, n = Masm.scratchOp0, dp = Masm.scratchOp1, k = Masm.scratchOp3;
+		var s = g.useReg(ins.a, Masm.scratchOp0);
 		g.branchTag(NE, s, 5, slow);
 		g.untagKnown(p, s, 5);
 		g.load32(n, p, Val.ARR_LEN);
@@ -1309,8 +1262,8 @@ class SsaLower {
 		var aId = ins.a;
 		g.outOfLine(() -> {
 			g.bind(slow);
-			g.callHelperSaving(JitA64.H_ARR_POP, [Reg(g.useReg(aId, SsaGen.scratchOp0))]);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.callHelperSaving(JitA64.H_ARR_POP, [Reg(g.useReg(aId, Masm.scratchOp0))]);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -1318,9 +1271,9 @@ class SsaLower {
 	// The string a's Str* in scratchPtr, flat and Latin-1 (a rope's flat copy, made by the H_STR_FLAT stub
 	// the first time), with b below its length; else deopt. b's index register.
 	static inline function strLatin1Index(g:SsaGen, ins:SsaInst):Int {
-		var s = g.useReg(ins.a, SsaGen.scratchOp0), i = g.useIndex(ins.b, SsaGen.scratchOp1);
+		var s = g.useReg(ins.a, Masm.scratchOp0), i = g.useIndex(ins.b, Masm.scratchOp1);
 		var deopt = g.deoptLabel(ins);
-		var p = SsaGen.scratchPtr, f = SsaGen.scratchOp3;
+		var p = Masm.scratchPtr, f = Masm.scratchOp3;
 		var rope = g.newLabel(), flat = g.newLabel(), back = g.newLabel();
 		g.untagChecked(p, s, 3, deopt);
 		g.load32(f, p, Val.STR_FLAGS);
@@ -1346,29 +1299,29 @@ class SsaLower {
 	static inline function strCharCodeAt(g:SsaGen, ins:SsaInst) {
 		var i = strLatin1Index(g, ins);
 		var d = g.defReg(ins.id);
-		g.load8Index(d, SsaGen.scratchPtr, i, Val.STR_DATA);
+		g.load8Index(d, Masm.scratchPtr, i, Val.STR_DATA);
 		g.putGpr(ins.id, d);
 	}
 
 	// a.charAt(b) of a Latin-1 string where that is ASCII, else deopt
 	static inline function strCharAt(g:SsaGen, ins:SsaInst) {
 		var i = strLatin1Index(g, ins);
-		var c = SsaGen.scratchVal;
-		g.load8Index(c, SsaGen.scratchPtr, i, Val.STR_DATA);
+		var c = Masm.scratchVal;
+		g.load8Index(c, Masm.scratchPtr, i, Val.STR_DATA);
 		g.branch32RI(HS, c, 128, g.deoptLabel(ins));
 		ascii1(g, ins, c);
 	}
 
 	// String.fromCharCode(a) for an ASCII a, else deopt
 	static inline function strFromCharCode(g:SsaGen, ins:SsaInst) {
-		var c = g.useIndex(ins.a, SsaGen.scratchOp1);
+		var c = g.useIndex(ins.a, Masm.scratchOp1);
 		g.branch32RI(HS, c, 128, g.deoptLabel(ins));
 		ascii1(g, ins, c);
 	}
 
 	// The one-character string of the ASCII code c (below 128), from H_CONST_ASCII1's table
 	static inline function ascii1(g:SsaGen, ins:SsaInst, c:Int) {
-		var t = SsaGen.scratchPtr;
+		var t = Masm.scratchPtr;
 		g.loadHelperSlot(t, JitA64.H_CONST_ASCII1);
 		var d = g.defReg(ins.id);
 		g.loadPtrIndex(d, t, c);
@@ -1379,33 +1332,33 @@ class SsaLower {
 	// The string a + the int b (imm 0) or b + a (imm 1) by H_STR_ADD_INT, a + b of two strings by
 	// H_STR_ADD_STR, a + b + c by H_STR_ADD3 (may throw), the caller-saved registers kept
 	static inline function strAddInt(g:SsaGen, ins:SsaInst) {
-		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		var x = g.useReg(ins.a, Masm.scratchOp0), y = g.useReg(ins.b, Masm.scratchOp1);
 		g.callHelperSaving(JitA64.H_STR_ADD_INT, [Reg(x), RegPlus32(y, 0), I32(ins.imm)]);
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 	}
 
 	static inline function strAddStr(g:SsaGen, ins:SsaInst) {
-		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
+		var x = g.useReg(ins.a, Masm.scratchOp0), y = g.useReg(ins.b, Masm.scratchOp1);
 		g.callHelperSaving(JitA64.H_STR_ADD_STR, [Reg(x), Reg(y)]);
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 	}
 
 	static inline function strAdd3(g:SsaGen, ins:SsaInst) {
-		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
-		var z = g.useReg(ins.c, SsaGen.scratchOp2);
+		var x = g.useReg(ins.a, Masm.scratchOp0), y = g.useReg(ins.b, Masm.scratchOp1);
+		var z = g.useReg(ins.c, Masm.scratchOp2);
 		g.callHelperSaving(JitA64.H_STR_ADD3, [Reg(x), Reg(y), Reg(z)]);
 		g.checkExc();
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 	}
 
 	// Helper hid of the values a, b (and c with three: RX_EXEC_FAST is a regexp's exec of a string,
 	// STR_REPLACE_FAST a string's replace): may run JS, so may throw
 	static inline function callValHelper(g:SsaGen, ins:SsaInst, hid:Int, three:Bool) {
-		var x = g.useReg(ins.a, SsaGen.scratchOp0), y = g.useReg(ins.b, SsaGen.scratchOp1);
-		if (three) g.callHelperArgs(hid, [Reg(x), Reg(y), Reg(g.useReg(ins.c, SsaGen.scratchOp2))]);
+		var x = g.useReg(ins.a, Masm.scratchOp0), y = g.useReg(ins.b, Masm.scratchOp1);
+		if (three) g.callHelperArgs(hid, [Reg(x), Reg(y), Reg(g.useReg(ins.c, Masm.scratchOp2))]);
 		else g.callHelperArgs(hid, [Reg(x), Reg(y)]);
 		g.checkExc();
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 	}
 
 	// Slot imm of the object a (an Obj*): inline, or in its overflow array
@@ -1418,8 +1371,8 @@ class SsaLower {
 	// Slot imm of the object a = b, with the write barrier; imm2 > 0: a store that adds the slot, the
 	// object's shape becomes imm64 (of id imm2)
 	static inline function storeSlot(g:SsaGen, ins:SsaInst) {
-		var o = g.useReg(ins.a, SsaGen.scratchOp0), v = g.useReg(ins.b, SsaGen.scratchOp1);
-		var t = SsaGen.scratchPtr;
+		var o = g.useReg(ins.a, Masm.scratchOp0), v = g.useReg(ins.b, Masm.scratchOp1);
+		var t = Masm.scratchPtr;
 		if (ins.imm < Val.OBJ_INLINE_N) {
 			g.storePtr(o, Val.OBJ_INLINE + ins.imm * 8, v);
 		} else {
@@ -1446,7 +1399,7 @@ class SsaLower {
 	// read-only bits are its high bits) is GLOB_MANY, else deopt (the interpreter's SET_GLOB). No
 	// write barrier: the globals are a root of every collection (Gc).
 	static inline function storeGlob(g:SsaGen, ins:SsaInst) {
-		var v = g.useReg(ins.a, SsaGen.scratchOp0);
+		var v = g.useReg(ins.a, Masm.scratchOp0);
 		var gl = g.globalsReg();
 		g.branch8(NE, gl, Ir.GLOB_STATE_OFF - ins.imm, Ir.GLOB_MANY, g.deoptLabel(ins));
 		g.storePtr(gl, ins.imm * 8, v);
@@ -1454,7 +1407,7 @@ class SsaLower {
 
 	// The cell of upvalue k of the function fnId (-1: this frame's), in scratchPtr
 	static inline function upvalCell(g:SsaGen, fnId:Int, k:Int):Int {
-		var p = SsaGen.scratchPtr;
+		var p = Masm.scratchPtr;
 		var f = p;
 		if (fnId >= 0) g.untagKnown(p, g.useReg(fnId, p), 6);
 		else f = g.frameFnReg(p);
@@ -1473,7 +1426,7 @@ class SsaLower {
 
 	// Upvalue imm of the function b (-1: this frame's) = a, with the write barrier on its cell
 	static inline function storeUpval(g:SsaGen, ins:SsaInst) {
-		var v = g.useReg(ins.a, SsaGen.scratchOp0);
+		var v = g.useReg(ins.a, Masm.scratchOp0);
 		var p = upvalCell(g, ins.b, ins.imm);
 		g.storePtr(p, 0, v);
 		writeBarrier(g, p, ins.a);
@@ -1482,7 +1435,7 @@ class SsaLower {
 	// A new cell holding a: bump-allocated from the young generation (H_CONST_HEAP_CTL: its bump pointer
 	// at HCTL_BUMP == 0, its limit at HCTL_LIMIT == 8), else by H_NEW_CELL (the caller-saved registers kept)
 	static inline function newCell(g:SsaGen, ins:SsaInst) {
-		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, t = SsaGen.scratchOp1;
+		var ctl = Masm.scratchPtr, p = Masm.scratchOp0, t = Masm.scratchOp1;
 		var slow = g.newLabel(), done = g.newLabel();
 		g.loadHelperSlot(ctl, JitA64.H_CONST_HEAP_CTL);
 		g.bumpAlloc(p, ctl, Val.GC_CELL_ALLOC, t, slow);
@@ -1497,15 +1450,15 @@ class SsaLower {
 		var aId = ins.a;
 		g.outOfLine(() -> {
 			g.bind(slow);
-			g.callHelperSaving(JitA64.H_NEW_CELL, [Reg(g.useReg(aId, SsaGen.scratchOp0))]);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.callHelperSaving(JitA64.H_NEW_CELL, [Reg(g.useReg(aId, Masm.scratchOp0))]);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
 
 	// The value in the cell a, a = b (with the write barrier)
 	static inline function loadCell(g:SsaGen, ins:SsaInst) {
-		var p = SsaGen.scratchOp1;
+		var p = Masm.scratchOp1;
 		g.untagKnown(p, g.useReg(ins.a, p), 7);
 		var d = g.defReg(ins.id);
 		g.loadPtr(d, p, 0);
@@ -1513,9 +1466,9 @@ class SsaLower {
 	}
 
 	static inline function storeCell(g:SsaGen, ins:SsaInst) {
-		var p = SsaGen.scratchOp1;
+		var p = Masm.scratchOp1;
 		g.untagKnown(p, g.useReg(ins.a, p), 7);
-		var v = g.useReg(ins.b, SsaGen.scratchOp2);
+		var v = g.useReg(ins.b, Masm.scratchOp2);
 		g.storePtr(p, 0, v);
 		writeBarrier(g, p, ins.b, ins.a, v);
 	}
@@ -1536,8 +1489,8 @@ class SsaLower {
 
 	// arguments[a]: the frame's register vaBaseReg + a when a is below the count, else undefined
 	static inline function argsGet(g:SsaGen, ins:SsaInst) {
-		var i = g.useIndex(ins.a, SsaGen.scratchOp1);
-		var r = g.frameRegsReg(SsaGen.scratchOp0);
+		var i = g.useIndex(ins.a, Masm.scratchOp1);
+		var r = g.frameRegsReg(Masm.scratchOp0);
 		var d = g.defReg(ins.id);
 		var oob = g.newLabel(), done = g.newLabel();
 		g.branch32RM(HS, i, r, g.fn.p.vaLenReg * 8, oob);
@@ -1588,7 +1541,7 @@ class SsaLower {
 		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
 		if (cnt > Val.PIC_MAX_WAYS) cnt = Val.PIC_MAX_WAYS;
 		var d = g.defReg(ins.id);
-		var sid = SsaGen.scratchVal;
+		var sid = Masm.scratchVal;
 		var done = g.newLabel();
 		if (ins.imm2 == 2) {
 			var obj = g.useRegFor(ins.a, d);
@@ -1634,12 +1587,12 @@ class SsaLower {
 	// H_GET_PROP(a, ic), H_SET_PROP(a, ic, b): a property by the runtime (may run JS, so may throw); the
 	// result in helperRet
 	static inline function getPropHelper(g:SsaGen, aId:Int, ic:Ptr) {
-		g.callHelperArgs(JitA64.H_GET_PROP, [Reg(g.useReg(aId, SsaGen.scratchOp0)), I64(ic.toI64())]);
+		g.callHelperArgs(JitA64.H_GET_PROP, [Reg(g.useReg(aId, Masm.scratchOp0)), I64(ic.toI64())]);
 		g.checkExc();
 	}
 
 	static inline function setPropHelper(g:SsaGen, aId:Int, bId:Int, ic:Ptr) {
-		var x = g.useReg(aId, SsaGen.scratchOp0), v = g.useReg(bId, SsaGen.scratchOp1);
+		var x = g.useReg(aId, Masm.scratchOp0), v = g.useReg(bId, Masm.scratchOp1);
 		g.callHelperArgs(JitA64.H_SET_PROP, [Reg(x), I64(ic.toI64()), Reg(v)]);
 		g.checkExc();
 	}
@@ -1664,14 +1617,14 @@ class SsaLower {
 		}
 		if (!isProto && !hasObj && !hasArr && !hasStr && !hasFn) {
 			getPropHelper(g, ins.a, ic);
-			g.putGpr(ins.id, SsaGen.helperRet);
+			g.putGpr(ins.id, Masm.helperRet);
 			return;
 		}
 		// x: the value; p: its Obj*, Arr* or Fn*; t: the epoch's (x may be built there: no way reads x
 		// once it has matched)
-		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var x = g.useReg(ins.a, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
-		var p = SsaGen.scratchOp2, t = SsaGen.scratchOp0;
+		var p = Masm.scratchOp2, t = Masm.scratchOp0;
 		var slow = g.newLabel(), done = g.newLabel();
 		if (isProto) {
 			g.branchTag(NE, x, 6, slow);
@@ -1682,7 +1635,7 @@ class SsaLower {
 		} else {
 			var ep = Mem.getI32(ic, Val.PIC_EPOCH);
 			if (hasObj) {
-				var notObj = g.newLabel(), sid = SsaGen.scratchOp1, sh = SsaGen.scratchOp3;
+				var notObj = g.newLabel(), sid = Masm.scratchOp1, sh = Masm.scratchOp3;
 				g.branchTag(NE, x, 4, notObj);
 				g.untagKnown(p, x, 4);
 				g.load32(sid, p, Val.OBJ_SHAPE_ID);
@@ -1727,7 +1680,7 @@ class SsaLower {
 			}
 			if (hasFn) {
 				// props: the function's own properties (an Obj*, or 0); proto: its prototype slot, as t
-				var notFn = g.newLabel(), props = SsaGen.scratchOp3, proto = t;
+				var notFn = g.newLabel(), props = Masm.scratchOp3, proto = t;
 				g.branchTag(NE, x, 6, notFn);
 				g.untagKnown(p, x, 6);
 				g.loadPtr(props, p, Val.FN_PROPS);
@@ -1771,7 +1724,7 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slow);
 			getPropHelper(g, aId, ic);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -1797,12 +1750,12 @@ class SsaLower {
 			return;
 		}
 		var slow = g.newLabel(), done = g.newLabel();
-		var p = SsaGen.scratchOp2, sid = SsaGen.scratchOp1, t = SsaGen.scratchOp3;
-		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var p = Masm.scratchOp2, sid = Masm.scratchOp1, t = Masm.scratchOp3;
+		var x = g.useReg(ins.a, Masm.scratchOp0);
 		g.branchTag(NE, x, 4, slow);
 		g.untagKnown(p, x, 4);
 		g.load32(sid, p, Val.OBJ_SHAPE_ID);
-		var v = g.useReg(ins.b, SsaGen.scratchOp0);
+		var v = g.useReg(ins.b, Masm.scratchOp0);
 		for (w in 0...cnt) {
 			var ws = Mem.getI32(ic, wayOff(w)), sl = Mem.getI32(ic, wayOff(w) + 4);
 			var dstSh = Mem.getPtr(ic, wayOff(w) + 8);
@@ -1846,9 +1799,9 @@ class SsaLower {
 
 	// The length of an array or a string a, else by H_GET_LEN (a call)
 	static inline function getLenIc(g:SsaGen, ins:SsaInst) {
-		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var x = g.useReg(ins.a, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
-		var t = SsaGen.scratchOp1;
+		var t = Masm.scratchOp1;
 		var notArr = g.newLabel(), slow = g.newLabel(), done = g.newLabel();
 		g.loadTag(t, x);
 		g.branchTagIn(NE, t, 5, notArr);
@@ -1866,9 +1819,9 @@ class SsaLower {
 		var aId = ins.a;
 		g.outOfLine(() -> {
 			g.bind(slow);
-			g.callHelperArgs(JitA64.H_GET_LEN, [Reg(g.useReg(aId, SsaGen.scratchOp0))]);
+			g.callHelperArgs(JitA64.H_GET_LEN, [Reg(g.useReg(aId, Masm.scratchOp0))]);
 			g.checkExc();
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -1876,14 +1829,14 @@ class SsaLower {
 	// H_GET_ELEM(a, b, eic), H_SET_ELEM(a, b, c, eic): an element by the runtime (may run JS, so may
 	// throw); the result in helperRet
 	static inline function getElemHelper(g:SsaGen, aId:Int, bId:Int, eic:Ptr) {
-		var x = g.useReg(aId, SsaGen.scratchOp0), k = g.useReg(bId, SsaGen.scratchOp1);
+		var x = g.useReg(aId, Masm.scratchOp0), k = g.useReg(bId, Masm.scratchOp1);
 		g.callHelperArgs(JitA64.H_GET_ELEM, [Reg(x), Reg(k), I64(eic.toI64())]);
 		g.checkExc();
 	}
 
 	static inline function setElemHelper(g:SsaGen, aId:Int, bId:Int, cId:Int, eic:Ptr) {
-		var x = g.useReg(aId, SsaGen.scratchOp0), k = g.useReg(bId, SsaGen.scratchOp1);
-		var v = g.useReg(cId, SsaGen.scratchOp2);
+		var x = g.useReg(aId, Masm.scratchOp0), k = g.useReg(bId, Masm.scratchOp1);
+		var v = g.useReg(cId, Masm.scratchOp2);
 		g.callHelperArgs(JitA64.H_SET_ELEM, [Reg(x), Reg(k), Reg(v), I64(eic.toI64())]);
 		g.checkExc();
 	}
@@ -1898,14 +1851,14 @@ class SsaLower {
 		var isArr = kinds != 0 && (kinds & Val.EIC_BIT_OBJ) == 0;
 		if (!isArr && (kinds & Val.EIC_BIT_OBJ_INT) == 0) {
 			getElemHelper(g, ins.a, ins.b, eic);
-			g.putGpr(ins.id, SsaGen.helperRet);
+			g.putGpr(ins.id, Masm.helperRet);
 			return;
 		}
 		var slow = g.newLabel(), done = g.newLabel();
-		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var x = g.useReg(ins.a, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
 		// i: the index; p: the Arr* or Obj*, then its elements; k: the kind or capacity
-		var i = SsaGen.scratchOp1, p = SsaGen.scratchOp2, k = SsaGen.scratchOp3;
+		var i = Masm.scratchOp1, p = Masm.scratchOp2, k = Masm.scratchOp3;
 		if (isArr) {
 			var notInt = g.newLabel(), notVal = g.newLabel(), isHi = g.newLabel();
 			g.branchTag(NE, x, 5, slow);
@@ -1950,7 +1903,7 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slow);
 			getElemHelper(g, aId, bId, eic);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -1983,17 +1936,17 @@ class SsaLower {
 			return;
 		}
 		var slow = g.newLabel(), done = g.newLabel();
-		var x = g.useReg(ins.a, SsaGen.scratchOp0);
+		var x = g.useReg(ins.a, Masm.scratchOp0);
 		// p: the Arr* or Obj* (x is then free); i: the index; v: the value; t: the length, kind,
 		// capacity or elements
-		var p = SsaGen.scratchOp0, i = SsaGen.scratchOp1, t = SsaGen.scratchOp3;
+		var p = Masm.scratchOp0, i = Masm.scratchOp1, t = Masm.scratchOp3;
 		var v = -1;
 		if (isArr) {
 			var inBounds = g.newLabel();
 			g.branchTag(NE, x, 5, slow);
 			g.unboxIndex(i, g.useReg(ins.b, i), slow);
 			g.untagKnown(p, x, 5);
-			v = g.useReg(ins.c, SsaGen.scratchOp2);
+			v = g.useReg(ins.c, Masm.scratchOp2);
 			g.load32(t, p, Val.ARR_LEN);
 			g.cmp32(i, t);
 			g.branchFlags(LO, inBounds);
@@ -2036,9 +1989,9 @@ class SsaLower {
 			g.jump(done);
 			g.bind(dblInt);
 			g.branchInt(false, v, slow);
-			g.convertInt32ToF64(SsaGen.scratchF0, v);
+			g.convertInt32ToF64(Masm.scratchF0, v);
 			g.loadPtr(t, p, Val.ARR_DATA);
-			g.storeF64Index(t, i, SsaGen.scratchF0);
+			g.storeF64Index(t, i, Masm.scratchF0);
 			g.jump(done);
 			g.bind(notDbl);
 			g.branch32RI(LO, t, Val.ELEM_VAL, slow);
@@ -2071,7 +2024,7 @@ class SsaLower {
 			g.branchInt(false, s, slow);
 			i = g.zextIndex(s, i);
 			g.untagKnown(p, x, 4);
-			v = g.useReg(ins.c, SsaGen.scratchOp2);
+			v = g.useReg(ins.c, Masm.scratchOp2);
 			dictElements(g, t, p, i, slow);
 			g.storePtrIndex(t, i, v);
 			writeBarrier(g, p, ins.c);
@@ -2112,10 +2065,10 @@ class SsaLower {
 	static function storeValues(g:SsaGen, vals:Array<Int>, off:Int) {
 		for (i in 0...vals.length) {
 			var v = vals[i];
-			var r = g.useReg(v, SsaGen.scratchOp0);
+			var r = g.useReg(v, Masm.scratchOp0);
 			if (g.fn.insts[v].rep == SsaRep.I32) {
-				g.boxInt32(SsaGen.scratchOp0, r, v);
-				r = SsaGen.scratchOp0;
+				g.boxInt32(Masm.scratchOp0, r, v);
+				r = Masm.scratchOp0;
 			}
 			g.storeStack(off + i * 8, r);
 		}
@@ -2128,7 +2081,7 @@ class SsaLower {
 		var inlN = ins.imm == 2 || ins.imm == 8 ? ins.imm : 4;
 		var size = Val.objAllocSize(inlN);
 		var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
-		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, t = SsaGen.scratchOp1;
+		var ctl = Masm.scratchPtr, p = Masm.scratchOp0, t = Masm.scratchOp1;
 		var o = Val.GC_HDR;
 		var slow = g.newLabel(), done = g.newLabel();
 		heapCtl(g, ctl);
@@ -2147,7 +2100,7 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slow);
 			g.callHelperSaving(JitA64.H_NEW_OBJ_N, [I64(Rt.objProto), I32(inlN)]);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -2174,10 +2127,10 @@ class SsaLower {
 			storeValues(g, args, off);
 			g.callHelperArgs(JitA64.H_NEW_ARR, [StackAddr(off), I32(n)]);
 			g.popValues(n, 2);
-			g.putGpr(ins.id, SsaGen.helperRet);
+			g.putGpr(ins.id, Masm.helperRet);
 			return;
 		}
-		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, t = SsaGen.scratchOp1, t2 = SsaGen.scratchOp2;
+		var ctl = Masm.scratchPtr, p = Masm.scratchOp0, t = Masm.scratchOp1, t2 = Masm.scratchOp2;
 		var o = Val.GC_HDR, e = Val.GC_HDR + Val.ARR_INLINE;
 		var slow = g.newLabel(), done = g.newLabel();
 		heapCtl(g, ctl);
@@ -2263,7 +2216,7 @@ class SsaLower {
 			storeValues(g, args, off);
 			g.callHelperSaving(JitA64.H_NEW_ARR, [n > 0 ? StackAddr(off) : I32(0), I32(n)]);
 			g.popValues(n, 2);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -2280,17 +2233,17 @@ class SsaLower {
 		var ntConst = constFnOf(g.fn, ins.a);
 		var known = g.knownCtorProto != (0 : I64);
 		// the prototype (kept for H_NEW_OBJ), the root shape, the allocation, the control block
-		var proto = SsaGen.scratchOp2, sh = SsaGen.scratchOp1, p = SsaGen.scratchOp0, ctl = SsaGen.scratchOp3;
+		var proto = Masm.scratchOp2, sh = Masm.scratchOp1, p = Masm.scratchOp0, ctl = Masm.scratchOp3;
 		var o = Val.GC_HDR;
 		if (known) {
 			g.movePtrConst(proto, g.knownCtorProto);
 		} else {
-			var nt = SsaGen.scratchOp1;
+			var nt = Masm.scratchOp1;
 			if (ntConst != (0 : I64)) {
 				Gc.jitPinnedVals.push(ntConst);
 				g.movePtrConst(nt, Val.asPtr(ntConst).toI64());
 			} else {
-				g.untagChecked(nt, g.useReg(ins.a, SsaGen.scratchOp0), 6, deopt);
+				g.untagChecked(nt, g.useReg(ins.a, Masm.scratchOp0), 6, deopt);
 			}
 			g.loadPtr(proto, nt, Val.FN_CTOR_PROTO);
 		}
@@ -2335,14 +2288,14 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slowAlloc);
 			g.callHelperSaving(JitA64.H_NEW_OBJ, [Reg(proto)]);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 		var aId = ins.a;
 		if (lazyProto != deopt) g.outOfLine(() -> {
 			g.bind(lazyProto);
-			g.callHelperSaving(JitA64.H_NEW_CTOR_OBJ, [ntConst != (0 : I64) ? I64(ntConst) : Reg(g.useReg(aId, SsaGen.scratchOp0))]);
-			if (d != SsaGen.helperRet) g.movePtr(d, SsaGen.helperRet);
+			g.callHelperSaving(JitA64.H_NEW_CTOR_OBJ, [ntConst != (0 : I64) ? I64(ntConst) : Reg(g.useReg(aId, Masm.scratchOp0))]);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -2371,7 +2324,7 @@ class SsaLower {
 	// What `new` gives: a, the value the constructor returned, if it is an object (a function, an array,
 	// an object), else b, the object it made
 	static inline function ctorRetSel(g:SsaGen, ins:SsaInst) {
-		var r = g.useReg(ins.a, SsaGen.scratchOp0), inst = g.useReg(ins.b, SsaGen.scratchOp1);
+		var r = g.useReg(ins.a, Masm.scratchOp0), inst = g.useReg(ins.b, Masm.scratchOp1);
 		var d = g.defReg(ins.id);
 		g.cmpTagOffset(r, 0x10000 - Val.T_FN, Val.T_OBJ - Val.T_FN);
 		g.select(LS, true, d, r, inst);
@@ -2388,8 +2341,8 @@ class SsaLower {
 		var size = Val.GC_FN_ALLOC + upvAlloc;
 		// the control block, the allocation, its upvalue array, a temporary (x64: the control block's
 		// register), the parent's upvalues
-		var ctl = SsaGen.scratchPtr, p = SsaGen.scratchOp0, up = SsaGen.scratchOp1, t = SsaGen.scratchOp2;
-		var parent = SsaGen.scratchOp3;
+		var ctl = Masm.scratchPtr, p = Masm.scratchOp0, up = Masm.scratchOp1, t = Masm.scratchOp2;
+		var parent = Masm.scratchOp3;
 		var o = Val.GC_HDR;
 		var slow = g.newLabel(), fill = g.newLabel();
 		heapCtl(g, ctl);
@@ -2433,7 +2386,7 @@ class SsaLower {
 		g.outOfLine(() -> {
 			g.bind(slow);
 			g.callHelperSaving(JitA64.H_NEW_CLOSURE, [I32(pid)]);
-			g.untagKnown(p, SsaGen.helperRet, 6);
+			g.untagKnown(p, Masm.helperRet, 6);
 			if (nup > 0) g.loadPtr(up, p, Val.FN_UPVALS);
 			g.add64Imm(p, p, -o);
 			g.jump(fill);
@@ -2465,7 +2418,7 @@ class SsaLower {
 		}
 		arg(g.fastArgReg(0), thisArg);
 		for (i in 0...cp.argCount) arg(g.fastArgReg(i + 1), i < args.length ? Value(args[i]) : Undef);
-		moveArgs(g, dsts, srcs, SsaGen.scratchPtr);
+		moveArgs(g, dsts, srcs, Masm.scratchPtr);
 		var u = -1;
 		for (m in late) {
 			if (m.v >= 0) g.useRegIn(m.v, m.dst);
@@ -2477,24 +2430,24 @@ class SsaLower {
 	// A call of cp's standard entry (in callTarget; the callee in callFn) with a register file on the
 	// stack: this, the arguments, undefined in the other locals; va: the arguments again for `arguments`
 	static function stdCall(g:SsaGen, cp:Proto, thisArg:CallArg, args:Array<Int>, va:Bool) {
-		var n = args.length, u = SsaGen.scratchOp0;
+		var n = args.length, u = Masm.scratchOp0;
 		var off = g.pushValues(cp.numRegs, 4);
 		var thisOff = off + cp.thisReg * 8;
 		switch thisArg { case InReg(r): g.storeStack(thisOff, r); default: }
 		var copyN = n < cp.argCount ? n : cp.argCount;
-		for (i in 0...copyN) g.storeStack(off + i * 8, g.useReg(args[i], SsaGen.scratchOp0));
+		for (i in 0...copyN) g.storeStack(off + i * 8, g.useReg(args[i], Masm.scratchOp0));
 		var thisUndef = thisArg.match(Undef);
 		if (thisUndef || copyN < cp.localCount) g.movePtrImm(u, Val.UNDEF());
 		switch thisArg {
-			case Value(v): g.storeStack(thisOff, g.useReg(v, SsaGen.scratchOp2));
+			case Value(v): g.storeStack(thisOff, g.useReg(v, Masm.scratchOp2));
 			case Undef: g.storeStack(thisOff, u);
 			default:
 		}
 		for (i in copyN...cp.localCount) g.storeStack(off + i * 8, u);
 		if (va) {
-			for (i in 0...n) g.storeStack(off + (cp.vaBaseReg + i) * 8, g.useReg(args[i], SsaGen.scratchOp0));
-			g.movePtrImm(SsaGen.scratchOp0, Val.ofInt(n));
-			g.storeStack(off + cp.vaLenReg * 8, SsaGen.scratchOp0);
+			for (i in 0...n) g.storeStack(off + (cp.vaBaseReg + i) * 8, g.useReg(args[i], Masm.scratchOp0));
+			g.movePtrImm(Masm.scratchOp0, Val.ofInt(n));
+			g.storeStack(off + cp.vaLenReg * 8, Masm.scratchOp0);
 		}
 		g.callStd(SsaGen.callTarget, off);
 		g.popValues(cp.numRegs, 4);
@@ -2507,8 +2460,8 @@ class SsaLower {
 		var off = g.pushValues(n, nh);
 		storeValues(g, args, off);
 		var argp = n > 0 ? StackAddr(off) : I32(0);
-		var f = g.useReg(ins.b, SsaGen.scratchOp1);
-		if (isMeth) g.callHelperArgs(JitA64.H_CALL_METH, [Reg(g.useReg(ins.a, SsaGen.scratchOp0)), Reg(f), argp, I32(n), I64(cic.toI64())]);
+		var f = g.useReg(ins.b, Masm.scratchOp1);
+		if (isMeth) g.callHelperArgs(JitA64.H_CALL_METH, [Reg(g.useReg(ins.a, Masm.scratchOp0)), Reg(f), argp, I32(n), I64(cic.toI64())]);
 		else g.callHelperArgs(JitA64.H_CALL, [Reg(f), argp, I32(n), I64(cic.toI64())]);
 		g.popValues(n, nh);
 		g.checkExc();
@@ -2552,14 +2505,14 @@ class SsaLower {
 			// a constant callee: its code (protoId) is known here and never changes
 			var calleeConst = constFnOf(fn, ins.b);
 			var knownPid = calleeConst != (0 : I64) ? Mem.getI32(Val.asPtr(calleeConst), Val.FN_PROTO_ID) : -1;
-			var pidR = SsaGen.scratchPtr, fnConst = (0 : I64);
+			var pidR = Masm.scratchPtr, fnConst = (0 : I64);
 			if (knownPid >= 0 && targets.indexOf(knownPid) >= 0) {
 				targets = [knownPid];
 				Gc.jitPinnedVals.push(calleeConst);
 				fnConst = Val.asPtr(calleeConst).toI64();
 			} else {
 				knownPid = -1;
-				g.untagChecked(f, g.useReg(ins.b, SsaGen.scratchOp0), 6, slow);
+				g.untagChecked(f, g.useReg(ins.b, Masm.scratchOp0), 6, slow);
 				g.load32(pidR, f, Val.FN_PROTO_ID);
 			}
 			for (ti in 0...targets.length) {
@@ -2599,7 +2552,7 @@ class SsaLower {
 		} else if ((!isFnCall && tpid == -2 && nargs <= 6) || isDirectFnCall) {
 			// the callee's FnMeta, the frame size and then the arguments' count and this's index, its
 			// register file (and a temporary)
-			var m = SsaGen.scratchOp2, t = SsaGen.scratchOp0, regs = SsaGen.scratchOp3;
+			var m = Masm.scratchOp2, t = Masm.scratchOp0, regs = Masm.scratchOp3;
 			if (isDirectFnCall) {
 				// fn.call(this, ...): ins.b the builtin, ins.a the callee
 				g.untagChecked(f, g.useReg(ins.b, t), 6, slow);
@@ -2652,11 +2605,11 @@ class SsaLower {
 			g.checkExc();
 		} else {
 			callByHelper(g, ins, helperCic, isMeth);
-			g.putGpr(ins.id, SsaGen.helperRet);
+			g.putGpr(ins.id, Masm.helperRet);
 			return;
 		}
 		g.bind(done);
-		g.putGpr(ins.id, SsaGen.helperRet);
+		g.putGpr(ins.id, Masm.helperRet);
 		g.outOfLine(() -> {
 			g.bind(slow);
 			callByHelper(g, ins, helperCic, isMeth);
@@ -2705,13 +2658,13 @@ class SsaLower {
 		var callP = fwdInitP != null ? fwdInitP : cp;
 		if (cp == null || callP.isDerivedCtor || !(cp.forwardInitKey.isNull() || fwdInitP != null)) {
 			callNewByHelper(g, ins, cic);
-			g.putGpr(ins.id, SsaGen.helperRet);
+			g.putGpr(ins.id, Masm.helperRet);
 			return;
 		}
 		var slow = g.newLabel(), done = g.newLabel();
-		var f = SsaGen.callFn, e = SsaGen.callTarget, t = SsaGen.scratchOp0;
+		var f = SsaGen.callFn, e = SsaGen.callTarget, t = Masm.scratchOp0;
 		// the prototype, the root shape, the object, the control block
-		var proto = SsaGen.scratchOp2, sh = SsaGen.scratchOp1, inst = SsaGen.scratchOp0, ctl = SsaGen.scratchOp3;
+		var proto = Masm.scratchOp2, sh = Masm.scratchOp1, inst = Masm.scratchOp0, ctl = Masm.scratchOp3;
 		g.untagChecked(f, g.useReg(ins.a, t), 6, slow);
 		g.branch32(NE, f, Val.FN_PROTO_ID, tpid, slow);
 		g.untagChecked(proto, g.useReg(ins.b, t), 6, slow);
@@ -2729,10 +2682,10 @@ class SsaLower {
 		g.branchTestPtr(EQ, e, slow);
 		objFromProto(g, inst, inst, proto, sh, ctl, 0, slow, slow, slow);
 		// new.target (its previous value kept with the object), the callee again
-		var nt = SsaGen.scratchOp3, prev = SsaGen.scratchOp1;
+		var nt = Masm.scratchOp3, prev = Masm.scratchOp1;
 		g.loadHelperSlot(nt, JitA64.H_CONST_NEWTARGET_PTR);
 		g.loadPtr(prev, nt, 0);
-		g.storePtr(nt, 0, g.useReg(ins.b, SsaGen.scratchOp2));
+		g.storePtr(nt, 0, g.useReg(ins.b, Masm.scratchOp2));
 		g.pushPair(inst, prev);
 		if (fwdInitP != null) g.movePtrConst(f, Val.asPtr(fwdInitFn).toI64());
 		else g.untagKnown(f, g.useReg(ins.a, f), 6);
@@ -2756,12 +2709,12 @@ class SsaLower {
 			g.loadPtr(e, e, Val.FM_ENTRY);
 			stdCall(g, callP, InReg(inst), args, false);
 		}
-		var obj = SsaGen.scratchOp2;
+		var obj = Masm.scratchOp2;
 		g.popPair(obj, prev);
 		g.loadHelperSlot(nt, JitA64.H_CONST_NEWTARGET_PTR);
 		g.storePtr(nt, 0, prev);
 		g.checkExc();
-		var r = SsaGen.helperRet;
+		var r = Masm.helperRet;
 		if (fwdInitP != null) {
 			// the forwarding constructor returns undefined
 			g.movePtr(r, obj);
@@ -2862,7 +2815,7 @@ class SsaLower {
 	static inline function param(g:SsaGen, ins:SsaInst) {
 		if (g.fastEntry) return;
 		var d = g.defReg(ins.id);
-		g.loadPtr(d, g.frameRegsReg(SsaGen.scratchTmp), ins.imm * 8);
+		g.loadPtr(d, g.frameRegsReg(Masm.scratchTmp), ins.imm * 8);
 		g.putGpr(ins.id, d);
 	}
 
@@ -2870,7 +2823,7 @@ class SsaLower {
 	public static function epilogue(g:SsaGen) {
 		g.outOfLine(() -> {
 			g.bind(g.excLabel);
-			g.movePtrImm(SsaGen.returnReg, Val.EXC());
+			g.movePtrImm(Masm.returnReg, Val.EXC());
 			g.jump(g.epiLabel);
 		});
 		g.bind(g.epiLabel);
@@ -3031,9 +2984,9 @@ class SsaLower {
 		var fn = g.fn;
 		var used = [for (d in fn.deopts) if (d.used) d];
 		if (used.length == 0) return 0;
-		var gprBase = Deopt.S_HEADER, fprBase = gprBase + SsaGen.numGprs;
+		var gprBase = Deopt.S_HEADER, fprBase = gprBase + Masm.numGprs;
 		var tb = new DeoptTable(fn, g.spillBase());
-		var table = tb.build(used, SsaGen.callLocalBytes, gprBase, fprBase, SsaGen.numFprs, fn.p.numRegs, g.fastEntry);
+		var table = tb.build(used, Masm.callLocalBytes, gprBase, fprBase, Masm.numFprs, fn.p.numRegs, g.fastEntry);
 		var sitesL = g.newLabel(), exitL = g.newLabel();
 		g.bind(sitesL);
 		for (d in used) {
@@ -3041,21 +2994,21 @@ class SsaLower {
 			g.callLocal(exitL);
 		}
 		g.bind(exitL);
-		g.takeReturnAddress(SsaGen.scratchTmp);
+		g.takeReturnAddress(Masm.scratchTmp);
 		var base = g.pushValues(tb.slots, 2);
 		for (r in tb.gprs) g.storeStack(base + (gprBase + r) * 8, r);
 		for (l in tb.fprs) g.storeStackF64(base + (fprBase + l) * 8, g.fprOfLoc(l));
-		g.addressOf(SsaGen.scratchOp0, sitesL);
-		g.sub64(SsaGen.scratchTmp, SsaGen.scratchTmp, SsaGen.scratchOp0);
-		g.storeStack(base + Deopt.S_SITE * 8, SsaGen.scratchTmp);
-		g.storeStack(base + Deopt.S_REGS * 8, g.deoptRegsReg(SsaGen.scratchOp0));
-		g.storeStack(base + Deopt.S_FN * 8, g.frameFnReg(SsaGen.scratchOp0));
-		g.storeStack(base + Deopt.S_FP * 8, SsaGen.framePtr);
+		g.addressOf(Masm.scratchOp0, sitesL);
+		g.sub64(Masm.scratchTmp, Masm.scratchTmp, Masm.scratchOp0);
+		g.storeStack(base + Deopt.S_SITE * 8, Masm.scratchTmp);
+		g.storeStack(base + Deopt.S_REGS * 8, g.deoptRegsReg(Masm.scratchOp0));
+		g.storeStack(base + Deopt.S_FN * 8, g.frameFnReg(Masm.scratchOp0));
+		g.storeStack(base + Deopt.S_FP * 8, Masm.framePtr);
 		g.stackAddr(g.argReg(0), base);
 		g.movePtrImm(g.argReg(1), table.toI64());
 		g.callHelper(JitA64.H_DEOPT_EXIT);
 		g.popValues(tb.slots, 2);
-		if (tb.anyCatch && fn.osrPc >= 0) g.branchPtrImm(EQ, SsaGen.returnReg, helder.js.Vm.REENTER(), g.blkLabels[0]);
+		if (tb.anyCatch && fn.osrPc >= 0) g.branchPtrImm(EQ, Masm.returnReg, helder.js.Vm.REENTER(), g.blkLabels[0]);
 		g.jump(g.epiLabel);
 		return tb.bytes;
 	}
@@ -3137,7 +3090,7 @@ class SsaLower {
 				edgeMoves(g, b.id, b.termT0);
 				if (!fallsInto(g.fn, ri, b.termT0)) g.jump(g.blkLabels[b.termT0]);
 			case SsaTerm.RET:
-				g.useRegIn(b.termA, SsaGen.returnReg);
+				g.useRegIn(b.termA, Masm.returnReg);
 				if (nextBid >= 0) g.jump(g.epiLabel);
 			case SsaTerm.DEOPT:
 				g.jump(g.deoptLabels[b.termDeopt]);
@@ -3168,7 +3121,7 @@ class SsaLower {
 			var deopt = g.deoptLabel(gs);
 			g.untagChecked(d, s, 4, deopt);
 			g.putGpr(gs.id, d);
-			var sid = SsaGen.scratchVal;
+			var sid = Masm.scratchVal;
 			g.load32(sid, d, Val.OBJ_SHAPE_ID);
 			g.branch32RI(EQ, sid, inv ? other : b.termCmp, toL);
 			g.branch32RI(NE, sid, inv ? b.termCmp : other, deopt);
@@ -3176,34 +3129,34 @@ class SsaLower {
 			boolBranch(g, b.termA, !inv, toL);
 		} else if (b.term == SsaTerm.BRANCH_I32) {
 			var c = intCond(inv ? SsaOpt.invertCmp(b.termCmp) : b.termCmp);
-			var x = g.useReg(b.termA, SsaGen.scratchOp0);
+			var x = g.useReg(b.termA, Masm.scratchOp0);
 			var bi = fn.insts[b.termB];
 			if (bi.op == SsaOp.CONST_I32) {
 				g.branch32RI(c, x, bi.imm, toL);
 			} else {
-				g.cmp32(x, g.useReg(b.termB, SsaGen.scratchOp1));
+				g.cmp32(x, g.useReg(b.termB, Masm.scratchOp1));
 				g.branchFlags(c, toL);
 			}
 		} else if (shapePtr) {
 			var c:Cond = inv ? NE : EQ;
-			if (g.shapeInScratch) g.branch32RI(c, SsaGen.scratchVal, b.termCmp, toL);
-			else g.branch32(c, g.useReg(b.termA, SsaGen.scratchOp0), Val.OBJ_SHAPE_ID, b.termCmp, toL);
+			if (g.shapeInScratch) g.branch32RI(c, Masm.scratchVal, b.termCmp, toL);
+			else g.branch32(c, g.useReg(b.termA, Masm.scratchOp0), Val.OBJ_SHAPE_ID, b.termCmp, toL);
 		} else if (b.term == SsaTerm.BRANCH_FN_PID || b.term == SsaTerm.BRANCH_OBJ_SHAPE) {
 			// a function of proto id termCmp, an object of shape termCmp
 			var isFn = b.term == SsaTerm.BRANCH_FN_PID;
-			var r = g.useReg(b.termA, SsaGen.scratchOp0);
-			var ptr = SsaGen.scratchPtr;
+			var r = g.useReg(b.termA, Masm.scratchOp0);
+			var ptr = Masm.scratchPtr;
 			var miss = g.newLabel();
 			g.untagChecked(ptr, r, isFn ? 6 : 4, miss);
 			g.branch32(EQ, ptr, isFn ? Val.FN_PROTO_ID : Val.OBJ_SHAPE_ID, b.termCmp, toL);
 			g.bind(miss);
 		} else if (b.term == SsaTerm.BRANCH_F64) {
-			var x = g.useFpr(b.termA, SsaGen.scratchF0), y = g.useFpr(b.termB, SsaGen.scratchF1);
+			var x = g.useFpr(b.termA, Masm.scratchF0), y = g.useFpr(b.termB, Masm.scratchF1);
 			g.branchF64(fltCond(b.termCmp), x, y, toL);
 		} else if (g.identityConstOf(b.termA) || g.identityConstOf(b.termB)) {
 			// === against a constant compared by identity: one 64-bit compare
 			var kb = g.identityConstOf(b.termB);
-			var r = g.useReg(kb ? b.termA : b.termB, SsaGen.scratchOp0);
+			var r = g.useReg(kb ? b.termA : b.termB, Masm.scratchOp0);
 			g.branchPtrConst(b.termCmp == SsaCmp.EQ ? EQ : NE, r, fn.insts[kb ? b.termB : b.termA].imm64, toL);
 		} else {
 			valEqBranch(g, b, toL);
@@ -3233,17 +3186,17 @@ class SsaLower {
 				g.bind(other);
 				return;
 			}
-			var r = g.useReg(ins.a, SsaGen.scratchOp0);
+			var r = g.useReg(ins.a, Masm.scratchOp0);
 			if (ins.op == SsaOp.IS_NULLISH) g.branchNullish(ifTrue, r, l);
 			else g.branchPtrImm(ifTrue ? EQ : NE, r, ins.op == SsaOp.IS_UNDEF ? Val.UNDEF() : Val.NULL(), l);
 			return;
 		}
-		g.branchTest32R(ifTrue ? NE : EQ, g.useReg(v, SsaGen.scratchOp0), l);
+		g.branchTest32R(ifTrue ? NE : EQ, g.useReg(v, Masm.scratchOp0), l);
 	}
 
 	// BRANCH_VAL_EQ: termA === termB (termCmp EQ) or !==, to l when it holds, as cmpValEq decides it
 	static function valEqBranch(g:SsaGen, b:SsaBlock, l:Int) {
-		var x = g.useReg(b.termA, SsaGen.scratchOp0), y = g.useReg(b.termB, SsaGen.scratchOp1);
+		var x = g.useReg(b.termA, Masm.scratchOp0), y = g.useReg(b.termB, Masm.scratchOp1);
 		var isEq = b.termCmp == SsaCmp.EQ;
 		var slow = g.newLabel(), strs = g.newLabel(), done = g.newLabel();
 		g.branchDouble(true, x, slow);
@@ -3265,7 +3218,7 @@ class SsaLower {
 			g.emitStrPairEq(x, y, isEq ? l : done, isEq ? done : l, slow);
 			g.bind(slow);
 			g.callHelperSaving(JitA64.H_STRICT_EQ, [Reg(x), Reg(y)]);
-			g.branchTest32R(isEq ? NE : EQ, SsaGen.helperRet, l);
+			g.branchTest32R(isEq ? NE : EQ, Masm.helperRet, l);
 			g.jump(done);
 		});
 	}
@@ -3294,10 +3247,10 @@ class SsaLower {
 			var dl = fn.loc[phi.id], v = phi.args[pi];
 			if (phi.rep == SsaRep.F64) {
 				if (dl >= 0) g.emitRematFpr(g.fprOfLoc(dl), v);
-				else { g.emitRematFpr(SsaGen.scratchF0, v); g.storeSpillF64(dl, SsaGen.scratchF0); }
+				else { g.emitRematFpr(Masm.scratchF0, v); g.storeSpillF64(dl, Masm.scratchF0); }
 			} else {
 				if (dl >= 0) g.emitRematGpr(dl, v);
-				else { g.emitRematGpr(SsaGen.scratchOp0, v); g.storeSpill(dl, SsaGen.scratchOp0); }
+				else { g.emitRematGpr(Masm.scratchOp0, v); g.storeSpill(dl, Masm.scratchOp0); }
 			}
 		}
 	}
@@ -3308,7 +3261,7 @@ class SsaLower {
 	// Moves between registers and spill slots (< 0) in parallel: GPRs, or FPRs (f64). A cycle is broken
 	// through scratchVal (scratchF1); slot to slot goes through scratchOp0 (scratchF0).
 	static function parallelMoves(g:SsaGen, moves:Array<{dst:Int, src:Int}>, f64:Bool) {
-		var tmp = f64 ? SsaGen.scratchF1 : SsaGen.scratchVal;
+		var tmp = f64 ? Masm.scratchF1 : Masm.scratchVal;
 		while (moves.length > 0) {
 			var ready = -1;
 			for (i in 0...moves.length) {
@@ -3333,12 +3286,12 @@ class SsaLower {
 			if (d >= 0 && s >= 0) g.moveF64(d, s);
 			else if (d >= 0) g.loadSpillF64(d, s);
 			else if (s >= 0) g.storeSpillF64(d, s);
-			else { g.loadSpillF64(SsaGen.scratchF0, s); g.storeSpillF64(d, SsaGen.scratchF0); }
+			else { g.loadSpillF64(Masm.scratchF0, s); g.storeSpillF64(d, Masm.scratchF0); }
 		} else {
 			if (d >= 0 && s >= 0) g.movePtr(d, s);
 			else if (d >= 0) g.loadSpill(d, s);
 			else if (s >= 0) g.storeSpill(d, s);
-			else { g.loadSpill(SsaGen.scratchOp0, s); g.storeSpill(d, SsaGen.scratchOp0); }
+			else { g.loadSpill(Masm.scratchOp0, s); g.storeSpill(d, Masm.scratchOp0); }
 		}
 	}
 }
