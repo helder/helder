@@ -3997,7 +3997,7 @@ class JitA64 extends JsMasmA64 {
 				a.logicR(1, true, 0, 0, R_TINT);
 				a.bind(done);
 				storeV(ra, 0);
-				setKnownInt(ra, true);
+				setKnownInt(ra, false); // (the slow path calls whatever Math.imul is now)
 				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done); });
 				return true;
 
@@ -4127,37 +4127,22 @@ class JitA64 extends JsMasmA64 {
 				return true;
 
 			case Rt.B_MATH_POW if (nargs == 2):
-				// Fast inline exponentiation by squaring for small non-negative integer exponents (0..64)!
-				var slow = a.newLabel(), done = a.newLabel(), isI = a.newLabel(), got = a.newLabel(), pLoop = a.newLabel(), pSkip = a.newLabel();
+				// libm's pow through H_POW_F64, as the interpreter and Tier 2 have it (squaring rounds otherwise)
+				var slow = a.newLabel(), done = a.newLabel(), isNan = a.newLabel();
 				guardBuiltin(slow);
 				loadV(0, argBase); loadV(1, argBase + 1);
-				a.cmpR(true, 1, R_TINT); a.bcond(Asm.LO, slow);
-				a.cmpI(false, 1, 64); a.bcond(Asm.HI, slow); // negative or > 64 -> slow
-				a.cmpR(true, 0, R_TINT); a.bcond(Asm.HS, isI);
-				a.cmpR(true, 0, R_TMIN); a.bcond(Asm.HS, slow);
-				a.fmovFromGpr(Asm.D0, 0); a.bLabel(got);
-				a.bind(isI); a.scvtf(false, Asm.D0, 0);
-				a.bind(got);
-				movI64(2, Val.ofDbl(1.0));
-				a.fmovFromGpr(Asm.D0 + 1, 2); // d1 = acc = 1.0
-				a.movR(false, 2, 1); // w2 = exp
-				a.cbz(false, 2, done);
-				a.bind(pLoop);
-				a.tbz(2, 0, pSkip);
-				a.fop2(0, Asm.D0 + 1, Asm.D0 + 1, Asm.D0); // acc *= base
-				a.bind(pSkip);
-				a.lsrI(false, 2, 2, 1);
-				a.cbz(false, 2, done);
-				a.fop2(0, Asm.D0, Asm.D0, Asm.D0); // base *= base
-				a.bLabel(pLoop);
+				unboxNumber(Asm.D0, 0, slow);
+				unboxNumber(Asm.D0 + 1, 1, slow);
+				callHelper(H_POW_F64);
+				a.fcmp(Asm.D0, Asm.D0); a.bcond(Asm.VS, isNan);
+				a.fmovToGpr(0, Asm.D0);
 				a.bind(done);
-				a.fmovToGpr(0, Asm.D0 + 1);
-				var afterStore = a.newLabel();
-				a.bLabel(afterStore);
-				addCold(() -> { a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(afterStore); });
-				a.bind(afterStore);
 				storeV(ra, 0);
 				setKnownInt(ra, false);
+				addCold(() -> {
+					a.bind(isNan); movI64(0, Val.CANON_NAN()); a.bLabel(done);
+					a.bind(slow); emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic); a.bLabel(done);
+				});
 				return true;
 
 			case Rt.B_MATH_MIN | Rt.B_MATH_MAX if (nargs == 2):
