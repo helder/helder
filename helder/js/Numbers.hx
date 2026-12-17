@@ -409,7 +409,7 @@ class Numbers {
 		return out;
 	}
 
-	static inline function isSpace(c:Int):Bool {
+	public static inline function isSpace(c:Int):Bool {
 		return (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
 	}
 

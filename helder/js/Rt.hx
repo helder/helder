@@ -1117,6 +1117,7 @@ class Rt {
 		markVal(fnProto);
 		markVal(strProto);
 		markVal(numProto); markVal(boolProto);
+		BigIntRt.traceRoots(markVal);
 		markVal(errProto);
 		markVal(typeErrProto);
 		markVal(rangeErrProto);
@@ -1963,6 +1964,7 @@ class Rt {
 		RegExpRt.init();
 		PromiseRt.init();
 		ProxyRt.init();
+		BigIntRt.init();
 		evalFnVal = makeNativeFn(B_EVAL, 1);
 		Ir.setGlobal("eval", evalFnVal);
 		initGlobalObject();
@@ -2284,6 +2286,7 @@ class Rt {
 		if (Val.isStr(a)) return strProto;
 		if (Val.isNum(a)) return numProto;
 		if (Val.isSym(a)) return symProto;
+		if (Val.isBigInt(a)) return BigIntRt.bigIntProto;
 		if (Val.isBool(a)) return boolProto;
 		return Val.NULL();
 	}
@@ -2446,6 +2449,7 @@ class Rt {
 		}
 		if (Val.isNum(v)) return getPropWithRecv(numProto, recv, key);
 		if (Val.isBool(v)) return getPropWithRecv(boolProto, recv, key);
+		if (Val.isBigInt(v)) return getPropWithRecv(BigIntRt.bigIntProto, recv, key);
 		if (v == Val.UNDEF() || v == Val.NULL()) {
 			return throwError("TypeError", "Cannot read properties of " + (v == Val.NULL() ? "null" : "undefined") + " (reading '" + Heap.toHx(key) + "')");
 		}
@@ -3329,6 +3333,7 @@ class Rt {
 		if (v == Val.FALSE() || v == Val.NULL() || v == Val.UNDEF() || v == Val.HOLE()) return false;
 		if (v == Val.TRUE()) return true;
 		if (Val.isStr(v)) return Heap.strLen(Val.asPtr(v)) > 0;
+		if (Val.isBigInt(v)) return !BigIntRt.isZero(v);
 		return true;
 	}
 
@@ -3385,6 +3390,7 @@ class Rt {
 		if (v == Val.TRUE()) return 1.0;
 		if (Val.isStr(v)) return strToNum(Val.asPtr(v));
 		if (Val.isSym(v)) { throwError("TypeError", "Cannot convert a Symbol value to a number"); return Math.NaN; }
+		if (Val.isBigInt(v)) { throwError("TypeError", "Cannot convert a BigInt value to a number"); return Math.NaN; }
 		if (Val.isObj(v) || Val.isArr(v) || Val.isFn(v)) {
 			var prim = toPrimitive(v, false);
 			if (hasExc || prim == Val.EXC()) return Math.NaN;
@@ -3488,6 +3494,7 @@ class Rt {
 		if (v == Val.TRUE()) return sTrue;
 		if (v == Val.FALSE()) return sFalse;
 		if (Val.isSym(v)) { throwError("TypeError", "Cannot convert a Symbol value to a string"); return Heap.emptyStr; }
+		if (Val.isBigInt(v)) return BigIntRt.toStrPtr(v);
 		if (Val.isObj(v) || Val.isArr(v) || Val.isFn(v)) {
 			var prim = toPrimitive(v, true);
 			if (hasExc || prim == Val.EXC()) return Heap.emptyStr;
@@ -3531,6 +3538,7 @@ class Rt {
 			var sb = toStrPtr(pb); if (hasExc) return Val.EXC();
 			return Val.ofStr(Heap.concatStr(sa, sb));
 		}
+		if (Val.isBigInt(pa) || Val.isBigInt(pb)) return numericBinary(IrOp.ADD_K, pa, pb);
 		var fa = toNum(pa); if (hasExc) return Val.EXC();
 		var fb = toNum(pb); if (hasExc) return Val.EXC();
 		return Val.ofNum(fa + fb);
@@ -3544,9 +3552,7 @@ class Rt {
 			return Val.ofDbl((Val.asInt(a) : Float) - (Val.asInt(b) : Float));
 		}
 		if (Val.isNum(a) && Val.isNum(b)) return Val.ofNum(Val.toNumFast(a) - Val.toNumFast(b));
-		var fa = toNum(a); if (hasExc) return Val.EXC();
-		var fb = toNum(b); if (hasExc) return Val.EXC();
-		return Val.ofNum(fa - fb);
+		return numericBinary(IrOp.SUB, a, b);
 	}
 
 	public static inline function mulVals(a:I64, b:I64):I64 {
@@ -3558,17 +3564,12 @@ class Rt {
 			return Val.ofDbl((ia : Float) * (ib : Float));
 		}
 		if (Val.isNum(a) && Val.isNum(b)) return Val.ofNum(Val.toNumFast(a) * Val.toNumFast(b));
-		var fa = toNum(a); if (hasExc) return Val.EXC();
-		var fb = toNum(b); if (hasExc) return Val.EXC();
-		return Val.ofNum(fa * fb);
+		return numericBinary(IrOp.MUL, a, b);
 	}
 
 	public static inline function divVals(a:I64, b:I64):I64 {
-		var fa = Val.isNum(a) ? Val.toNumFast(a) : toNum(a);
-		if (hasExc) return Val.EXC();
-		var fb = Val.isNum(b) ? Val.toNumFast(b) : toNum(b);
-		if (hasExc) return Val.EXC();
-		return Val.ofNum(fa / fb);
+		if (Val.isNum(a) && Val.isNum(b)) return Val.ofNum(Val.toNumFast(a) / Val.toNumFast(b));
+		return numericBinary(IrOp.DIV, a, b);
 	}
 
 	public static function modVals(a:I64, b:I64):I64 {
@@ -3579,11 +3580,8 @@ class Rt {
 				if (r != 0 || ia >= 0) return Val.ofInt(r);
 			}
 		}
-		var fa = Val.isNum(a) ? Val.toNumFast(a) : toNum(a);
-		if (hasExc) return Val.EXC();
-		var fb = Val.isNum(b) ? Val.toNumFast(b) : toNum(b);
-		if (hasExc) return Val.EXC();
-		return Val.ofNum(numMod(fa, fb));
+		if (!Val.isNum(a) || !Val.isNum(b)) return numericBinary(IrOp.MOD, a, b);
+		return Val.ofNum(numMod(Val.toNumFast(a), Val.toNumFast(b)));
 	}
 
 	// Number::remainder (a % b). fmod's result is exact, so for integral operands below 2^53 it is the
@@ -3618,6 +3616,8 @@ class Rt {
 		}
 		if (Val.isNum(a) && Val.isNum(b)) return Val.toNumFast(a) == Val.toNumFast(b);
 		if (Val.isStr(a) && Val.isStr(b)) return Heap.strEq(Val.asPtr(a), Val.asPtr(b));
+		// (two BigInts are equal by value: their cells are not shared)
+		if (Val.isBigInt(a) && Val.isBigInt(b)) return BigIntRt.equals(a, b);
 		return false;
 	}
 
@@ -3627,6 +3627,9 @@ class Rt {
 		if (Val.isNullish(a) || Val.isNullish(b)) return false;
 		if (Val.isNum(a) && Val.isStr(b)) return Val.toNumFast(a) == strToNum(Val.asPtr(b));
 		if (Val.isStr(a) && Val.isNum(b)) return strToNum(Val.asPtr(a)) == Val.toNumFast(b);
+		// (a BigInt and a number or a string: compared as mathematical values)
+		if (Val.isBigInt(a) && (Val.isNum(b) || Val.isStr(b))) return BigIntRt.compare(a, b) == 0;
+		if (Val.isBigInt(b) && (Val.isNum(a) || Val.isStr(a))) return BigIntRt.compare(b, a) == 0;
 		if (Val.isBool(a)) return looseEq(Val.ofInt(a == Val.TRUE() ? 1 : 0), b);
 		if (Val.isBool(b)) return looseEq(a, Val.ofInt(b == Val.TRUE() ? 1 : 0));
 		var aObj = Val.isObj(a) || Val.isArr(a) || Val.isFn(a);
@@ -3665,6 +3668,22 @@ class Rt {
 		var pb = (Val.isObj(b) || Val.isArr(b) || Val.isFn(b)) ? toPrimitive(b, false) : b;
 		if (hasExc || pb == Val.EXC()) return false;
 		if (Val.isStr(pa) && Val.isStr(pb)) return strRel(pa, pb, op);
+		if (Val.isBigInt(pa) || Val.isBigInt(pb)) {
+			// (IsLessThan with a BigInt: a string side as StringToBigInt, else ToNumeric; unordered is false)
+			var c:Int;
+			if (Val.isBigInt(pa)) {
+				var other = Val.isStr(pb) ? pb : toNumericVal(pb);
+				if (other == Val.EXC()) return false;
+				c = BigIntRt.compare(pa, other);
+			} else {
+				var other = Val.isStr(pa) ? pa : toNumericVal(pa);
+				if (other == Val.EXC()) return false;
+				c = BigIntRt.compare(pb, other);
+				if (c != BigNum.UNORDERED) c = -c;
+			}
+			if (c == BigNum.UNORDERED) return false;
+			return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
+		}
 		var fa = toNum(pa); if (hasExc) return false;
 		var fb = toNum(pb); if (hasExc) return false;
 		return switch op { case 0: fa < fb; case 1: fa <= fb; case 2: fa > fb; case _: fa >= fb; };
@@ -3676,6 +3695,80 @@ class Rt {
 		return switch op { case 0: c < 0; case 1: c <= 0; case 2: c > 0; case _: c >= 0; };
 	}
 
+	// ToNumeric (7.1.3): a number, or a BigInt (EXC on a throw)
+	public static function toNumericVal(v:I64):I64 {
+		if (Val.isNum(v) || Val.isBigInt(v)) return v;
+		var p = Val.isObj(v) || Val.isArr(v) || Val.isFn(v) ? toPrimitive(v, false) : v;
+		if (p == Val.EXC() || hasExc) return Val.EXC();
+		if (Val.isBigInt(p)) return p;
+		var f = toNum(p);
+		return hasExc ? Val.EXC() : Val.ofNum(f);
+	}
+
+	static inline function floatToInt32(f:Float):Int {
+		if (f != f || f == Math.POSITIVE_INFINITY || f == Math.NEGATIVE_INFINITY) return 0;
+		var t = f < 0 ? Math.fceil(f) : Math.ffloor(f);
+		var m = t % 4294967296.0;
+		if (m < 0) m += 4294967296.0;
+		if (m >= 2147483648.0) m -= 4294967296.0;
+		return Std.int(m);
+	}
+
+	// a op b for any operands (op an IrOp: SUB, MUL, DIV, MOD, POW, BAND, BOR, BXOR, SHL, SAR, SHR; ADD as +;
+	// ADD_K standing for the numeric + of two primitives that are not strings): ToNumeric on each, then the
+	// Number or BigInt operation, a BigInt with a Number a TypeError. The interpreter's and the JIT's slow
+	// paths for an operand that is not a number. EXC on a throw.
+	public static function numericBinary(op:Int, a:I64, b:I64):I64 {
+		if (op == IrOp.ADD) return addVals(a, b);
+		var na = toNumericVal(a);
+		if (na == Val.EXC()) return na;
+		var nb = toNumericVal(b);
+		if (nb == Val.EXC()) return nb;
+		var ba = Val.isBigInt(na), bb = Val.isBigInt(nb);
+		if (ba || bb) {
+			if (!ba || !bb) return throwError("TypeError", "Cannot mix BigInt and other types, use explicit conversions");
+			return BigIntRt.binary(op == IrOp.ADD_K ? IrOp.ADD : op, na, nb);
+		}
+		var fa = Val.toNumFast(na), fb = Val.toNumFast(nb);
+		return switch op {
+			case IrOp.ADD_K: Val.ofNum(fa + fb);
+			case IrOp.SUB: Val.ofNum(fa - fb);
+			case IrOp.MUL: Val.ofNum(fa * fb);
+			case IrOp.DIV: Val.ofNum(fa / fb);
+			case IrOp.MOD: Val.ofNum(numMod(fa, fb));
+			case IrOp.POW: Val.ofNum(numberPow(fa, fb));
+			case IrOp.BAND: Val.ofInt(floatToInt32(fa) & floatToInt32(fb));
+			case IrOp.BOR: Val.ofInt(floatToInt32(fa) | floatToInt32(fb));
+			case IrOp.BXOR: Val.ofInt(floatToInt32(fa) ^ floatToInt32(fb));
+			case IrOp.SHL: Val.ofInt(floatToInt32(fa) << (floatToInt32(fb) & 31));
+			case IrOp.SAR: Val.ofInt(floatToInt32(fa) >> (floatToInt32(fb) & 31));
+			case IrOp.SHR:
+				var u = ((floatToInt32(fa) : I64) & Val.LOW32()) >>> (floatToInt32(fb) & 31);
+				u <= (0x7FFFFFFF : I64) ? Val.ofInt(u.toInt()) : Val.ofDbl((u.toInt() : Float) + 4294967296.0);
+			case _: throwError("TypeError", "not a numeric operator");
+		}
+	}
+
+	// op v for any operand (op an IrOp: NEG, BNOT, INC, DEC; TO_NUM as ToNumeric; POS as ToNumber, a BigInt a
+	// TypeError). EXC on a throw.
+	public static function numericUnary(op:Int, v:I64):I64 {
+		if (op == IrOp.POS) {
+			var f = toNum(v);
+			return hasExc ? Val.EXC() : Val.ofNum(f);
+		}
+		var n = toNumericVal(v);
+		if (n == Val.EXC()) return n;
+		if (Val.isBigInt(n)) return op == IrOp.TO_NUM ? n : BigIntRt.unary(op, n);
+		var f = Val.toNumFast(n);
+		return switch op {
+			case IrOp.NEG: Val.ofDbl(-f);
+			case IrOp.BNOT: Val.ofInt(~floatToInt32(f));
+			case IrOp.INC: Val.ofNum(f + 1.0);
+			case IrOp.DEC: Val.ofNum(f - 1.0);
+			case _: n;
+		}
+	}
+
 	public static function typeofVal(v:I64):I64 {
 		if (Val.isNum(v)) return Val.ofStr(sNumber);
 		if (Val.isStr(v)) return Val.ofStr(sString);
@@ -3683,6 +3776,7 @@ class Rt {
 		if (v == Val.TRUE() || v == Val.FALSE()) return Val.ofStr(sBoolean);
 		if (Val.isFn(v)) return Val.ofStr(sFunction);
 		if (Val.isSym(v)) return Val.ofStr(sSymbol);
+		if (Val.isBigInt(v)) return Val.ofStr(Heap.internHx("bigint"));
 		return Val.ofStr(sObject);
 	}
 
@@ -4631,7 +4725,7 @@ class Rt {
 	}
 
 	static function jsonTransform(holder:I64, keyStr:Ptr, v:I64):I64 {
-		if (Val.isObj(v) || Val.isArr(v)) {
+		if (Val.isObj(v) || Val.isArr(v) || Val.isBigInt(v)) {
 			var tj = getProp(v, sToJSON);
 			if (hasExc) return Val.EXC();
 			if (Val.isFn(tj)) {
@@ -4668,6 +4762,7 @@ class Rt {
 		if (v == Val.TRUE()) { jStr(sTrue); return; }
 		if (v == Val.FALSE()) { jStr(sFalse); return; }
 		if (Val.isStr(v)) { jQuoteStr(Val.asPtr(v)); return; }
+		if (Val.isBigInt(v)) { throwError("TypeError", "Do not know how to serialize a BigInt"); return; }
 		if (Val.isArr(v)) {
 			var a = Val.asPtr(v);
 			for (p in jsonActive) if (p == a) { throwError("TypeError", "Converting circular structure to JSON"); return; }
@@ -5071,6 +5166,7 @@ class Rt {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
 		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
 		if (bid >= PromiseRt.B_ASYNC_ITER_SELF && bid <= PromiseRt.B_AFS_CLOSE) return PromiseRt.callAsyncIterBuiltin(bid, self, args, argc);
+		if (bid >= BigIntRt.B_BIGINT_CTOR && bid <= BigIntRt.B_BIGINT_TOLOCALE) return BigIntRt.callBuiltin(bid, self, args, argc);
 		if (bid == Host.B_HOST_CALL || bid == Host.B_DYN_IMPORT) return Host.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_ARR_FOREACH | B_ARR_SOME | B_ARR_EVERY | B_ARR_MAP | B_ARR_FILTER | B_ARR_FIND | B_ARR_FINDIDX | B_ARR_FINDLAST
@@ -5087,6 +5183,8 @@ class Rt {
 						out.add("-0");
 					} else if (Val.isSym(v)) {
 						out.add(Heap.toHx(symToStr(Val.asPtr(v))));
+					} else if (Val.isBigInt(v)) {
+						out.add(Heap.toHx(BigIntRt.toStrPtr(v)) + "n");
 					} else {
 						var s = toStrPtr(v);
 						if (hasExc) return Val.EXC();
@@ -6071,7 +6169,7 @@ class Rt {
 			case B_OBJ_TOSTRING:
 				if (self == Val.UNDEF()) return Val.ofStr(Heap.internHx("[object Undefined]"));
 				if (self == Val.NULL()) return Val.ofStr(Heap.internHx("[object Null]"));
-				if (!symToStringTag.isNull() && (Val.isObj(self) || Val.isArr(self) || Val.isFn(self) || Val.isSym(self))) {
+				if (!symToStringTag.isNull() && (Val.isObj(self) || Val.isArr(self) || Val.isFn(self) || Val.isSym(self) || Val.isBigInt(self))) {
 					var tag = getProp(self, symToStringTag);
 					if (hasExc) return Val.EXC();
 					if (Val.isStr(tag)) return Val.ofStr(Heap.fromHx("[object " + Heap.toHx(Val.asPtr(tag)) + "]"));
@@ -6251,7 +6349,10 @@ class Rt {
 				if (rInt == 10) return Val.ofStr(Heap.fromHx(helder.js.Numbers.text(f)));
 				return Val.ofStr(Heap.fromHx(helder.js.Numbers.radixText(f, rInt)));
 			case B_NUM_CTOR:
-				return argc == 0 ? Val.ofInt(0) : Val.ofNum(toNum(Mem.getI64(args, 0)));
+				// (ToNumeric: a BigInt is its nearest number)
+				if (argc == 0) return Val.ofInt(0);
+				var n = toNumericVal(Mem.getI64(args, 0));
+				return n == Val.EXC() ? n : Val.isBigInt(n) ? Val.ofNum(BigIntRt.toNumber(n)) : n;
 			case B_SPECIES_GET:
 				return self;
 			case B_BOOL_CTOR:

@@ -682,6 +682,14 @@ class Ir {
 			if (Std.isOfType(raw, String)) return Val.ofStr(Heap.internHx(cast raw));
 			if (Std.isOfType(raw, Float) || Std.isOfType(raw, Int)) return Val.ofNum(cast raw);
 			if (Std.isOfType(raw, Bool)) return Val.ofBool(cast raw);
+			// (a BigInt literal: the engine's parser gives a BigNum, the old runtime's its JsBigInt)
+			if (Std.isOfType(raw, BigNum)) return BigIntRt.make(cast raw);
+			#if !helder_jit3
+			if (Std.isOfType(raw, helder.js.BigInts.JsBigInt)) {
+				var jb:helder.js.BigInts.JsBigInt = cast raw;
+				return BigIntRt.make(new BigNum(jb.neg, jb.mag.copy()));
+			}
+			#end
 			#if helder_jit3
 			if (Reflect.isObject(raw) && Reflect.hasField(raw, "cooked") && Reflect.hasField(raw, "raw")) {
 				var cooked:Array<Dynamic> = Reflect.field(raw, "cooked");

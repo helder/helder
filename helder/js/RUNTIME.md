@@ -42,13 +42,16 @@ everything else proceeds.
    at build time); the new one does not. Keep freezing on the new engine
    for compiled programs, or drop it?
 5. ~~BigInt in the value encoding~~ **Decided by the owner, Dec 17:** a
-   heap cell, as symbols are: a BigInt is a GC-allocated cell (`T_CELL`,
-   its own kind in the GC header) holding a sign and 30-bit limbs, the
-   least first, with `BigInts.hx`'s limb arithmetic kept as the engine's.
-   The value encoding does not change (its eight 16-bit tags are all
-   taken: seven in use, `0xFFF8` reserved for x86-64's NaN), so the JIT's
-   type checks do not either: a BigInt is a cell to them. A faster path
-   for small BigInts can come later inside the cell, without a new tag.
+   heap cell, as symbols are: a BigInt is a GC-allocated cell holding a
+   sign and 30-bit limbs, the least first, with `BigInts.hx`'s limb
+   arithmetic kept as the engine's (`BigNum.hx`). The value encoding does
+   not change (its eight 16-bit tags are all taken: seven in use,
+   `0xFFF8` reserved for x86-64's NaN). As built (Dec 17): the value is
+   `T_SPEC | pointer`, exactly as a symbol's, told apart by its GC kind
+   (`GC_BIGINT`), not `T_CELL` as first written: `T_CELL` marks a captured
+   variable's box at run time (GET_CELL/SET_CELL, in both JIT tiers), so
+   a BigInt there would be read as one. A faster path for small BigInts
+   can come later inside the cell, without a new tag.
 
 ### Safety-relevant behaviour that moves (AGENTS.md)
 
@@ -155,6 +158,7 @@ neither side sees the other's later writes.
 | engine, with built-ins' properties not enumerable | 26699 | 63.8% |
 | engine, with async generators, `for await`, async `yield*` | 30329 | 72.4% |
 | engine, with Array's iteration methods by the spec, HasProperty | 31115 | 74.3% |
+| engine, with BigInt (values, operators, BigInt and its prototype) | 31293 | 74.7% |
 
 Largest failure clusters at baseline (`bin/test262/report-engine.md`):
 reads of `undefined` (8118, mostly no global object / top-level `this`),
@@ -378,6 +382,16 @@ programs, `validate.mjs`), independently, on `jit3`.
   are defines; GlobalDeclarationInstantiation's checks; eval's `this`
   and strictness. The JIT session is asked for the matching JIT paths
   (accessor/read-only globals, the define, `GLOBAL_DECL`).
+- Dec 17: BigInt (decision 5): `BigNum.hx` (the limb arithmetic, from
+  `BigInts.hx`), `BigIntRt.hx` (cells, operators, ToBigInt, `BigInt`,
+  `asIntN`/`asUintN`, the prototype); literals (the parser's BigNum, Ir's
+  constant); ToNumeric in every numeric operator (`Rt.numericBinary`,
+  `Rt.numericUnary`: the JIT's slow paths are to call them); equality,
+  comparison, Map keys, typeof, JSON, `Number(1n)`, the Bridge. Under
+  the JIT, bitwise operators, shifts, unary `-`/`~`, `**`, `++`/`--` and
+  `===` on two BigInts still need the JIT session's change (they have the
+  list). Not yet: BigInt64Array/BigUint64Array, DataView's BigInt
+  methods, `Object(1n)` (no wrapper objects) (74.7%).
 - Dec 16: Array.prototype's iteration methods (forEach, map, filter, some,
   every, find*, reduce*, indexOf, lastIndexOf, includes, at) by the spec in
   `ArrayRt.hx`, ported from `Arrays.hx` (ToObject, LengthOfArrayLike,
