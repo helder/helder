@@ -2694,12 +2694,16 @@ class JitA64 extends JsMasmA64 {
 				#if (hxmc.arch == "arm64")
 				JitLower.looseEq(this, op == IrOp.EQ, ra, rb, c);
 				#end
-			case IrOp.IN_OP:
-				loadV(0, rb); loadV(1, c); callHelper(H_IN_OP); checkExc(); storeV(ra, 0);
-				setKnownInt(ra, false);
-			case IrOp.INSTANCEOF:
-				loadV(0, rb); loadV(1, c); callHelper(H_INSTOF); checkExc(); storeV(ra, 0);
-				setKnownInt(ra, false);
+			// (a helper call each, JitLower.helperOp)
+			case IrOp.COPY_PROPS | IrOp.SET_PROTO | IrOp.ITER_CLOSE | IrOp.FOR_IN_START | IrOp.TO_OBJ | IrOp.TO_STR |
+				IrOp.DEL_ELEM | IrOp.INSTANCEOF | IrOp.IN_OP | IrOp.GET_SUPER_VAL | IrOp.REGEXP | IrOp.APPEND_ARR |
+				IrOp.DEF_ARR_EL | IrOp.DEF_METHOD_COMP | IrOp.APPLY_CALL | IrOp.DEF_METHOD | IrOp.THROW | IrOp.FOR_OF_START |
+				IrOp.FOR_IN_NEXT | IrOp.FOR_OF_NEXT | IrOp.CHECK_CTOR | IrOp.CHECK_CTOR_RET | IrOp.GET_SUPER |
+				IrOp.SET_HOME_OBJ:
+				#if (hxmc.arch == "arm64")
+				JitLower.helperOp(this, op, ra, rb, c);
+				#end
+				if (op == IrOp.SET_PROTO || op == IrOp.APPLY_CALL) epochChecked = false;
 			case IrOp.IS_NULLISH | IrOp.IS_UNDEF | IrOp.IS_NULL:
 				#if (hxmc.arch == "arm64")
 				JitLower.isNullish(this, op, ra, rb);
@@ -2819,30 +2823,6 @@ class JitA64 extends JsMasmA64 {
 				#if (hxmc.arch == "arm64")
 				JitLower.setElem(this, ra, rb, c & 0xFFF, c >>> 12);
 				#end
-
-			case IrOp.DEF_ARR_EL:
-				loadV(0, ra); loadV(1, rb); loadV(2, c);
-				callHelper(H_DEF_ELEM); checkExc();
-
-			case IrOp.APPEND_ARR:
-				loadV(0, ra); loadV(1, rb); callHelper(H_APPEND_ARR); checkExc();
-				storeV(c, 0); setKnownInt(c, false);
-
-			case IrOp.DEL_ELEM:
-				loadV(0, rb); loadV(1, c); callHelper(H_DEL_ELEM); checkExc(); storeV(ra, 0);
-				setKnownInt(ra, false);
-
-			case IrOp.SET_PROTO:
-				loadV(0, ra); loadV(1, rb); callHelper(H_SET_PROTO);
-				epochChecked = false;
-
-			case IrOp.TO_OBJ:
-				loadV(0, rb); callHelper(H_TO_OBJ); checkExc(); storeV(ra, 0);
-				setKnownInt(ra, false);
-
-			case IrOp.TO_STR:
-				loadV(0, rb); callHelper(c == 1 ? H_TO_PROPKEY : H_TO_STR); checkExc(); storeV(ra, 0);
-				setKnownInt(ra, false);
 
 			// ---- Globals, Cells, Upvalues ----
 			case IrOp.GET_GLOB | IrOp.GET_GLOB_UNDEF:
@@ -2998,12 +2978,6 @@ class JitA64 extends JsMasmA64 {
 				emitCall(pc, ra, rb, c & 0xFF, c >>> 8, true);
 			case IrOp.CALL_NEW:
 				emitCallNew(ra, rb, c & 0xFF, c >>> 8);
-			case IrOp.APPLY_CALL:
-				loadV(0, rb); loadV(1, rb + 1); loadV(2, rb + 2); a.movI(false, 3, c, 0);
-				callHelper(H_APPLY_CALL); checkExc(); storeV(ra, 0);
-				setKnownInt(ra, false);
-				epochChecked = false;
-
 			case IrOp.RET:
 				loadV(0, ra);
 				a.bLabel(epiLabel);
@@ -3011,30 +2985,6 @@ class JitA64 extends JsMasmA64 {
 			case IrOp.RET_UNDEF:
 				movI64(0, Val.UNDEF());
 				a.bLabel(epiLabel);
-
-			case IrOp.CHECK_CTOR_RET:
-				var r1 = regOf(rb, 0);
-				var isObjL = a.newLabel(), isUndefL = a.newLabel(), badL = a.newLabel(), done = a.newLabel();
-				a.asrI(true, 16, r1, 48);
-				a.addSubI(0, true, 16, 16, 6); // FN=-6->0, ARR=-5->1, OBJ=-4->2
-				a.cmpI(true, 16, 2);
-				a.bcond(Asm.LS, isObjL);
-				movI64(16, Val.UNDEF());
-				a.cmpR(true, r1, 16);
-				a.bcond(Asm.NE, badL);
-				movI64(0, Val.TRUE());
-				a.bLabel(done);
-				a.bind(isObjL);
-				movI64(0, Val.FALSE());
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-				addCold(() -> {
-					a.bind(badL);
-					callHelper(H_THROW_CTOR_RET);
-					checkExc();
-					a.bLabel(done);
-				});
 
 			case IrOp.THIS_FUNC:
 				#if (hxmc.arch == "arm64")
@@ -3046,72 +2996,10 @@ class JitA64 extends JsMasmA64 {
 				JitLower.newTarget(this, ra);
 				#end
 
-			case IrOp.CHECK_CTOR:
-				var badL = a.newLabel(), okL = a.newLabel();
-				ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
-				ldr64(17, 16, 0);
-				movI64(16, Val.UNDEF());
-				a.cmpR(true, 17, 16);
-				a.bcond(Asm.EQ, badL);
-				a.bind(okL);
-				addCold(() -> {
-					a.bind(badL);
-					callHelper(H_CHECK_CTOR);
-					checkExc();
-					a.bLabel(okL);
-				});
-
 			case IrOp.HOME_OBJECT:
 				#if (hxmc.arch == "arm64")
 				JitLower.homeObject(this, ra);
 				#end
-
-			case IrOp.SET_HOME_OBJ:
-				var rFn = regOf(rb, 1);
-				var skipL = a.newLabel();
-				checkTag(rFn, 6); // T_FN (-6)
-				a.bcond(Asm.NE, skipL);
-				a.logicI(0, true, 16, rFn, -1, 0xFFFF);
-				loadV(0, ra);
-				str64(0, 16, Val.FN_HOME);
-				a.bind(skipL);
-
-			case IrOp.GET_SUPER:
-				var rIn = regOf(rb, 1);
-				var notFn = a.newLabel(), notObj = a.newLabel(), notArr = a.newLabel(), checkZero = a.newLabel(), done = a.newLabel();
-				a.asrI(true, 16, rIn, 48);
-				a.cmnI(true, 16, 6); // T_FN (-6)
-				a.bcond(Asm.NE, notFn);
-				a.logicI(0, true, 17, rIn, -1, 0xFFFF);
-				ldr64(0, 17, Val.FN_PROTO);
-				a.bLabel(checkZero);
-				a.bind(notFn);
-				a.cmnI(true, 16, 4); // T_OBJ (-4)
-				a.bcond(Asm.NE, notObj);
-				a.logicI(0, true, 17, rIn, -1, 0xFFFF);
-				ldr64(0, 17, Val.OBJ_PROTO);
-				a.bLabel(checkZero);
-				a.bind(notObj);
-				a.cmnI(true, 16, 5); // T_ARR (-5)
-				a.bcond(Asm.NE, notArr);
-				a.logicI(0, true, 17, rIn, -1, 0xFFFF);
-				ldr64(0, 17, Val.ARR_PROTO);
-				a.bind(checkZero);
-				a.cbz(true, 0, notArr);
-				a.bLabel(done);
-				a.bind(notArr);
-				movI64(0, Val.NULL());
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-
-			case IrOp.GET_SUPER_VAL:
-				loadV(0, rb);
-				loadV(1, c);
-				callHelper(H_GET_SUPER_VAL);
-				checkExc();
-				storeV(ra, 0);
-				setKnownInt(ra, false);
 
 			case IrOp.DEF_CLASS:
 				loadV(0, ra); loadV(1, rb);
@@ -3122,84 +3010,6 @@ class JitA64 extends JsMasmA64 {
 				storeV(rb, 0);
 				setKnownInt(ra, false);
 				setKnownInt(rb, false);
-
-			case IrOp.DEF_METHOD:
-				loadV(0, ra); loadV(1, rb);
-				var nptr = Val.asPtr(Mem.getI64(p.consts, (c & 0xFFFF) * 8));
-				movPtr(2, nptr);
-				a.movI(false, 3, (c >>> 16) & 0xFF, 0);
-				callHelper(H_DEF_METH);
-
-			case IrOp.DEF_METHOD_COMP:
-				loadV(0, ra); loadV(1, rb); loadV(2, c & 0xFFFF);
-				a.movI(false, 3, (c >>> 16) & 0xFF, 0);
-				callHelper(H_DEF_METH_COMP); checkExc();
-
-			case IrOp.COPY_PROPS:
-				loadV(0, ra); loadV(1, rb); callHelper(H_COPY_PROPS);
-
-			case IrOp.REGEXP:
-				loadV(0, rb); loadV(1, c); callHelper(H_REGEXP);
-				checkExc();
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-
-			case IrOp.THROW:
-				loadV(0, ra); callHelper(H_THROW); a.bLabel(excLabel);
-
-			case IrOp.FOR_IN_START:
-				loadV(0, rb); callHelper(H_FORIN_ST); storeV(ra, 0);
-				setKnownInt(ra, false);
-
-			case IrOp.FOR_IN_NEXT:
-				loadV(0, c);
-				callHelper(H_FORIN_NX);
-				movI64(16, Val.HOLE());
-				a.cmpR(true, 0, 16);
-				var isDone = a.newLabel(), end = a.newLabel();
-				a.bcond(Asm.EQ, isDone);
-				storeV(ra, 0);
-				movI64(1, Val.FALSE());
-				storeV(rb, 1);
-				a.bLabel(end);
-				a.bind(isDone);
-				movI64(0, Val.UNDEF());
-				storeV(ra, 0);
-				movI64(1, Val.TRUE());
-				storeV(rb, 1);
-				a.bind(end);
-				setKnownInt(ra, false);
-				setKnownInt(rb, false);
-
-			case IrOp.FOR_OF_START:
-				loadV(0, ra); callHelper(H_FOROF_ST); checkExc(); storeV(ra, 0);
-				movI64(0, Val.UNDEF()); storeV(rb, 0); storeV(c, 0);
-				setKnownInt(ra, false);
-				setKnownInt(rb, false);
-				setKnownInt(c, false);
-
-			case IrOp.FOR_OF_NEXT:
-				loadV(0, c);
-				callHelper(H_FOROF_NX); checkExc();
-				movI64(16, Val.HOLE());
-				a.cmpR(true, 0, 16);
-				var isDone = a.newLabel(), end = a.newLabel();
-				a.bcond(Asm.EQ, isDone);
-				storeV(ra, 0);
-				movI64(1, Val.FALSE());
-				storeV(rb, 1);
-				a.bLabel(end);
-				a.bind(isDone);
-				movI64(0, Val.UNDEF());
-				storeV(ra, 0);
-				movI64(1, Val.TRUE());
-				storeV(rb, 1);
-				a.bind(end);
-				setKnownInt(ra, false);
-				setKnownInt(rb, false);
-
-			case IrOp.ITER_CLOSE:
-				loadV(0, ra); callHelper(H_ITER_CLOSE); checkExc();
 
 			case _:
 				// Fallback

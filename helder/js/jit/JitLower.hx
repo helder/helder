@@ -1893,6 +1893,149 @@ class JitLower {
 		});
 	}
 
+	// ra = helper hid of IR registers r0, r1, r2 (those >= 0) and the int k3 (>= 0) as its first
+	// arguments, through checkExc where it may throw (ra < 0: no result kept)
+	static function helperCall(g:JitGen, hid:Int, ra:Int, r0:Int, r1:Int, r2:Int, k3:Int, throws:Bool) {
+		if (r0 >= 0) g.loadV(g.argReg(0), r0);
+		if (r1 >= 0) g.loadV(g.argReg(1), r1);
+		if (r2 >= 0) g.loadV(g.argReg(2), r2);
+		if (k3 >= 0) g.move32Imm(g.argReg(3), k3);
+		g.callHelper(hid);
+		if (throws) g.checkExc();
+		if (ra >= 0) {
+			g.storeV(ra, Masm.helperRet);
+			g.setKnownInt(ra, false);
+		}
+	}
+
+	// Ops that are a runtime helper's call, with at most a little code around it
+	public static function helperOp(g:JitGen, op:Int, ra:Int, rb:Int, c:Int) {
+		switch op {
+			case IrOp.COPY_PROPS: helperCall(g, JitA64.H_COPY_PROPS, -1, ra, rb, -1, -1, false);
+			case IrOp.SET_PROTO: helperCall(g, JitA64.H_SET_PROTO, -1, ra, rb, -1, -1, false);
+			case IrOp.ITER_CLOSE: helperCall(g, JitA64.H_ITER_CLOSE, -1, ra, -1, -1, -1, true);
+			case IrOp.REST_ARGS: helperCall(g, JitA64.H_REST_ARGS, ra, -1, -1, -1, -1, false);
+			case IrOp.FOR_IN_START: helperCall(g, JitA64.H_FORIN_ST, ra, rb, -1, -1, -1, false);
+			case IrOp.TO_OBJ: helperCall(g, JitA64.H_TO_OBJ, ra, rb, -1, -1, -1, true);
+			case IrOp.TO_STR: helperCall(g, c == 1 ? JitA64.H_TO_PROPKEY : JitA64.H_TO_STR, ra, rb, -1, -1, -1, true);
+			case IrOp.DEL_ELEM: helperCall(g, JitA64.H_DEL_ELEM, ra, rb, c, -1, -1, true);
+			case IrOp.INSTANCEOF: helperCall(g, JitA64.H_INSTOF, ra, rb, c, -1, -1, true);
+			case IrOp.IN_OP: helperCall(g, JitA64.H_IN_OP, ra, rb, c, -1, -1, true);
+			case IrOp.GET_SUPER_VAL: helperCall(g, JitA64.H_GET_SUPER_VAL, ra, rb, c, -1, -1, true);
+			case IrOp.REGEXP: helperCall(g, JitA64.H_REGEXP, ra, rb, c, -1, -1, true);
+			case IrOp.APPEND_ARR: helperCall(g, JitA64.H_APPEND_ARR, c, ra, rb, -1, -1, true);
+			case IrOp.DEF_ARR_EL: helperCall(g, JitA64.H_DEF_ELEM, -1, ra, rb, c, -1, true);
+			case IrOp.DEF_METHOD_COMP: helperCall(g, JitA64.H_DEF_METH_COMP, -1, ra, rb, c & 0xFFFF, (c >>> 16) & 0xFF, true);
+			case IrOp.APPLY_CALL: helperCall(g, JitA64.H_APPLY_CALL, ra, rb, rb + 1, rb + 2, c, true);
+			case IrOp.DEF_METHOD:
+				// (the name: a string constant)
+				g.movPtr(g.argReg(2), Val.asPtr(Mem.getI64(g.p.consts, (c & 0xFFFF) * 8)));
+				helperCall(g, JitA64.H_DEF_METH, -1, ra, rb, -1, (c >>> 16) & 0xFF, false);
+			case IrOp.THROW:
+				g.loadV(g.argReg(0), ra);
+				g.callHelper(JitA64.H_THROW);
+				g.jump(g.excLabel);
+			case IrOp.FOR_OF_START:
+				// ra = the iterator; rb, c (its next method's cache, done) undefined
+				var d = Masm.scratchOp0;
+				helperCall(g, JitA64.H_FOROF_ST, ra, ra, -1, -1, -1, true);
+				g.movePtrImm(d, Val.UNDEF());
+				g.storeV(rb, d);
+				g.storeV(c, d);
+				g.setKnownInt(rb, false);
+				g.setKnownInt(c, false);
+			case IrOp.FOR_IN_NEXT | IrOp.FOR_OF_NEXT:
+				// ra = the next value and rb = false, or (the helper's hole: the end) undefined and true
+				var d = Masm.scratchOp0, t = Masm.scratchOp1;
+				var end = g.newLabel(), next = g.newLabel();
+				g.loadV(g.argReg(0), c);
+				g.callHelper(op == IrOp.FOR_OF_NEXT ? JitA64.H_FOROF_NX : JitA64.H_FORIN_NX);
+				if (op == IrOp.FOR_OF_NEXT) g.checkExc();
+				if (Masm.helperRet != d) g.movePtr(d, Masm.helperRet);
+				g.movePtrImm(t, Val.HOLE());
+				g.cmp64(d, t);
+				g.branchFlags(EQ, end);
+				g.storeV(ra, d);
+				g.movePtrImm(t, Val.FALSE());
+				g.storeV(rb, t);
+				g.jump(next);
+				g.bind(end);
+				g.movePtrImm(d, Val.UNDEF());
+				g.storeV(ra, d);
+				g.movePtrImm(t, Val.TRUE());
+				g.storeV(rb, t);
+				g.bind(next);
+				g.setKnownInt(ra, false);
+				g.setKnownInt(rb, false);
+			case IrOp.CHECK_CTOR:
+				// a class constructor called without new: H_CHECK_CTOR throws
+				var bad = g.newLabel(), ok = g.newLabel(), t = JitGen.tmp0; // (MasmX64.branch64Imm: through RAX)
+				g.loadHelperSlot(t, JitA64.H_CONST_NEWTARGET_PTR);
+				g.branch64Imm(EQ, t, 0, Val.UNDEF(), bad);
+				g.bind(ok);
+				g.addCold(() -> {
+					g.bind(bad);
+					g.callHelper(JitA64.H_CHECK_CTOR);
+					g.checkExc();
+					g.jump(ok);
+				});
+			case IrOp.CHECK_CTOR_RET:
+				// ra = false where rb is an object (the constructor's result), true where undefined (this
+				// is), else H_THROW_CTOR_RET throws
+				var d = Masm.scratchOp0, isObj = g.newLabel(), bad = g.newLabel(), done = g.newLabel();
+				var v = g.regOf(rb, Masm.scratchOp1);
+				g.cmpTagOffset(v, 6, 2); // a function, an array, an object: 0..2
+				g.branchFlags(LS, isObj);
+				g.movePtrImm(d, Val.UNDEF());
+				g.cmp64(v, d);
+				g.branchFlags(NE, bad);
+				g.movePtrImm(d, Val.TRUE());
+				g.jump(done);
+				g.bind(isObj);
+				g.movePtrImm(d, Val.FALSE());
+				g.bind(done);
+				g.storeV(ra, d);
+				g.setKnownInt(ra, false);
+				g.addCold(() -> {
+					g.bind(bad);
+					g.callHelper(JitA64.H_THROW_CTOR_RET);
+					g.checkExc();
+					g.jump(done);
+				});
+			case IrOp.GET_SUPER:
+				// ra = the prototype of rb (a function, an object or an array), else (or none) null
+				var d = Masm.scratchOp0, o = JitGen.tmp0, none = g.newLabel(), got = g.newLabel(), done = g.newLabel();
+				var v = g.regOf(rb, Masm.scratchOp1);
+				for (k in [{tag: 6, off: Val.FN_PROTO}, {tag: 4, off: Val.OBJ_PROTO}, {tag: 5, off: Val.ARR_PROTO}]) {
+					var next = k.tag == 5 ? none : g.newLabel();
+					g.branchTag(NE, v, k.tag, next);
+					g.untagKnown(o, v, k.tag);
+					g.loadPtr(d, o, k.off);
+					if (k.tag != 5) {
+						g.jump(got);
+						g.bind(next);
+					}
+				}
+				g.bind(got);
+				g.branchTestPtr(NE, d, done);
+				g.bind(none);
+				g.movePtrImm(d, Val.NULL());
+				g.bind(done);
+				g.storeV(ra, d);
+				g.setKnownInt(ra, false);
+			case IrOp.SET_HOME_OBJ:
+				// a method's home object (rb: the method) = ra
+				var skip = g.newLabel(), f = JitGen.tmp0, v = Masm.scratchOp0;
+				var fv = g.regOf(rb, Masm.scratchOp1);
+				g.branchTag(NE, fv, 6, skip);
+				g.untagKnown(f, fv, 6);
+				g.storePtr(f, Val.FN_HOME, g.regOf(ra, v));
+				g.bind(skip);
+			default:
+				throw 'JitLower.helperOp: op $op';
+		}
+	}
+
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
 	// all inline, for code already out of line
 	static function boxNumber(g:JitGen, d:Int, fd:Int) {

@@ -952,15 +952,13 @@ class JitX64 extends JsMasmX64 {
 			case IrOp.TYPEOF:
 				JitLower.typeOf(this, ra, rb);
 
-			case IrOp.IN_OP:
-				loadV(argReg(0), rb); loadV(argReg(1), c);
-				callHelper(JitA64.H_IN_OP); checkExc();
-				storeV(ra, Asm.RAX);
-
-			case IrOp.INSTANCEOF:
-				loadV(argReg(0), rb); loadV(argReg(1), c);
-				callHelper(JitA64.H_INSTOF); checkExc();
-				storeV(ra, Asm.RAX);
+			// (a helper call each, JitLower.helperOp)
+			case IrOp.COPY_PROPS | IrOp.SET_PROTO | IrOp.ITER_CLOSE | IrOp.REST_ARGS | IrOp.FOR_IN_START | IrOp.TO_OBJ |
+				IrOp.TO_STR | IrOp.DEL_ELEM | IrOp.INSTANCEOF | IrOp.IN_OP | IrOp.GET_SUPER_VAL | IrOp.REGEXP |
+				IrOp.APPEND_ARR | IrOp.DEF_ARR_EL | IrOp.DEF_METHOD_COMP | IrOp.APPLY_CALL | IrOp.DEF_METHOD |
+				IrOp.THROW | IrOp.FOR_OF_START | IrOp.FOR_IN_NEXT | IrOp.FOR_OF_NEXT | IrOp.CHECK_CTOR | IrOp.CHECK_CTOR_RET |
+				IrOp.GET_SUPER | IrOp.SET_HOME_OBJ:
+				JitLower.helperOp(this, op, ra, rb, c);
 
 			case IrOp.IS_NULLISH | IrOp.IS_UNDEF | IrOp.IS_NULL:
 				JitLower.isNullish(this, op, ra, rb);
@@ -1036,11 +1034,6 @@ class JitX64 extends JsMasmX64 {
 			case IrOp.SET_ELEM:
 				JitLower.setElem(this, ra, rb, c & 0xFFF, c >>> 12);
 
-			case IrOp.DEL_ELEM:
-				loadV(argReg(0), rb); loadV(argReg(1), c);
-				callHelper(JitA64.H_DEL_ELEM); checkExc();
-				storeV(ra, Asm.RAX);
-
 			case IrOp.NEW_OBJ:
 				emitInlineNewObj(ra, true, c);
 
@@ -1054,32 +1047,6 @@ class JitX64 extends JsMasmX64 {
 					callHelper(JitA64.H_NEW_ARR);
 					storeV(ra, Asm.RAX);
 				}
-
-			case IrOp.DEF_ARR_EL:
-				loadV(argReg(0), ra);
-				loadV(argReg(1), rb);
-				loadV(argReg(2), c);
-				callHelper(JitA64.H_DEF_ELEM); checkExc();
-
-			case IrOp.APPEND_ARR:
-				loadV(argReg(0), ra);
-				loadV(argReg(1), rb);
-				callHelper(JitA64.H_APPEND_ARR); checkExc();
-				storeV(c, Asm.RAX);
-
-			case IrOp.SET_PROTO:
-				loadV(argReg(0), ra); loadV(argReg(1), rb);
-				callHelper(JitA64.H_SET_PROTO);
-
-			case IrOp.COPY_PROPS:
-				loadV(argReg(0), ra); loadV(argReg(1), rb);
-				callHelper(JitA64.H_COPY_PROPS);
-
-			case IrOp.REGEXP:
-				loadV(argReg(0), rb); loadV(argReg(1), c);
-				callHelper(JitA64.H_REGEXP);
-				checkExc();
-				storeV(ra, Asm.RAX);
 
 			case IrOp.CLOSURE:
 				var childP = Ir.protos[c];
@@ -1208,180 +1175,11 @@ class JitX64 extends JsMasmX64 {
 			case IrOp.THIS_FUNC:
 				JitLower.thisFunc(this, ra);
 
-			case IrOp.TO_STR:
-				loadV(argReg(0), rb);
-				callHelper(c == 1 ? JitA64.H_TO_PROPKEY : JitA64.H_TO_STR); checkExc();
-				storeV(ra, Asm.RAX);
-
-			case IrOp.TO_OBJ:
-				loadV(argReg(0), rb);
-				callHelper(JitA64.H_TO_OBJ); checkExc();
-				storeV(ra, Asm.RAX);
-
-			case IrOp.FOR_IN_START:
-				loadV(argReg(0), rb);
-				callHelper(JitA64.H_FORIN_ST);
-				storeV(ra, Asm.RAX);
-
-			case IrOp.FOR_IN_NEXT:
-				loadV(argReg(0), c);
-				callHelper(JitA64.H_FORIN_NX);
-				movI64(Asm.RCX, Val.HOLE());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
-				var doneL = a.newLabel(), endL = a.newLabel();
-				a.jcc(CC.E, doneL);
-				storeV(ra, Asm.RAX);
-				movI64(Asm.RAX, Val.FALSE());
-				storeV(rb, Asm.RAX);
-				a.jmp(endL);
-				a.bind(doneL);
-				movI64(Asm.RAX, Val.UNDEF()); storeV(ra, Asm.RAX);
-				movI64(Asm.RAX, Val.TRUE()); storeV(rb, Asm.RAX);
-				a.bind(endL);
-
-			case IrOp.FOR_OF_START:
-				loadV(argReg(0), ra);
-				callHelper(JitA64.H_FOROF_ST); checkExc();
-				storeV(ra, Asm.RAX);
-				movI64(Asm.RAX, Val.UNDEF());
-				storeV(rb, Asm.RAX);
-				storeV(c, Asm.RAX);
-
-			case IrOp.FOR_OF_NEXT:
-				loadV(argReg(0), c);
-				callHelper(JitA64.H_FOROF_NX); checkExc();
-				movI64(Asm.RCX, Val.HOLE());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
-				var doneL = a.newLabel(), endL = a.newLabel();
-				a.jcc(CC.E, doneL);
-				storeV(ra, Asm.RAX);
-				movI64(Asm.RAX, Val.FALSE()); storeV(rb, Asm.RAX);
-				a.jmp(endL);
-				a.bind(doneL);
-				movI64(Asm.RAX, Val.UNDEF()); storeV(ra, Asm.RAX);
-				movI64(Asm.RAX, Val.TRUE()); storeV(rb, Asm.RAX);
-				a.bind(endL);
-
-			case IrOp.ITER_CLOSE:
-				loadV(argReg(0), ra);
-				callHelper(JitA64.H_ITER_CLOSE); checkExc();
-
-			case IrOp.THROW:
-				loadV(argReg(0), ra);
-				callHelper(JitA64.H_THROW);
-				a.jmp(excLabel);
-
-			case IrOp.DEF_METHOD:
-				var ki = c & 0xFFFF;
-				var flags = (c >>> 16) & 0xFF;
-				loadV(argReg(0), ra);
-				loadV(argReg(1), rb);
-				movPtr(argReg(2), Val.asPtr(Mem.getI64(p.consts, ki * 8)));
-				a.movRI(4, argReg(3), flags);
-				callHelper(JitA64.H_DEF_METH);
-
-			case IrOp.DEF_METHOD_COMP:
-				loadV(argReg(0), ra);
-				loadV(argReg(1), rb);
-				loadV(argReg(2), c & 0xFFFF);
-				a.movRI(4, argReg(3), (c >>> 16) & 0xFF);
-				callHelper(JitA64.H_DEF_METH_COMP); checkExc();
-
-			case IrOp.REST_ARGS:
-				callHelper(JitA64.H_REST_ARGS);
-				storeV(ra, Asm.RAX);
-
-			case IrOp.CHECK_CTOR:
-				var badL = a.newLabel(), okL = a.newLabel();
-				a.load(8, Asm.R10, mem(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
-				a.load(8, Asm.RAX, mem(Asm.R10, 0));
-				movI64(Asm.RCX, Val.UNDEF());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
-				a.jcc(CC.E, badL);
-				a.bind(okL);
-				addCold(() -> {
-					a.bind(badL);
-					callHelper(JitA64.H_CHECK_CTOR); checkExc();
-					a.jmp(okL);
-				});
-
 			case IrOp.NEW_TARGET:
 				JitLower.newTarget(this, ra);
 
-			case IrOp.CHECK_CTOR_RET:
-				var isObjL = a.newLabel(), badL = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, rb);
-				a.movRR(8, Asm.RCX, Asm.RAX);
-				a.shiftI(Asm.SAR, 8, Asm.RCX, 48);
-				a.aluRI(Asm.ADD, 8, Asm.RCX, 6); // FN=-6->0, ARR=-5->1, OBJ=-4->2
-				a.aluRI(Asm.CMP, 8, Asm.RCX, 2);
-				a.jcc(CC.BE, isObjL);
-				movI64(Asm.RCX, Val.UNDEF());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RCX);
-				a.jcc(CC.NE, badL);
-				movI64(Asm.RAX, Val.TRUE());
-				a.jmp(done);
-				a.bind(isObjL);
-				movI64(Asm.RAX, Val.FALSE());
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
-					a.bind(badL);
-					callHelper(JitA64.H_THROW_CTOR_RET); checkExc();
-					a.jmp(done);
-				});
-
 			case IrOp.HOME_OBJECT:
 				JitLower.homeObject(this, ra);
-
-			case IrOp.SET_HOME_OBJ:
-				var skipL = a.newLabel();
-				loadV(Asm.RCX, rb);
-				checkTag(Asm.RCX, 6); a.jcc(CC.NE, skipL);
-				untagPtr(Asm.RCX, Asm.RCX);
-				loadV(Asm.RAX, ra);
-				a.store(8, mem(Asm.RCX, Val.FN_HOME), Asm.RAX);
-				a.bind(skipL);
-
-			case IrOp.GET_SUPER:
-				var notFn = a.newLabel(), notObj = a.newLabel(), notArr = a.newLabel(), checkZero = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RCX, rb);
-				a.movRR(8, Asm.RDX, Asm.RCX);
-				a.shiftI(Asm.SAR, 8, Asm.RDX, 48);
-				a.aluRI(Asm.CMP, 8, Asm.RDX, -6); a.jcc(CC.NE, notFn);
-				untagPtr(Asm.R8, Asm.RCX);
-				a.load(8, Asm.RAX, mem(Asm.R8, Val.FN_PROTO));
-				a.jmp(checkZero);
-				a.bind(notFn);
-				a.aluRI(Asm.CMP, 8, Asm.RDX, -4); a.jcc(CC.NE, notObj);
-				untagPtr(Asm.R8, Asm.RCX);
-				a.load(8, Asm.RAX, mem(Asm.R8, Val.OBJ_PROTO));
-				a.jmp(checkZero);
-				a.bind(notObj);
-				a.aluRI(Asm.CMP, 8, Asm.RDX, -5); a.jcc(CC.NE, notArr);
-				untagPtr(Asm.R8, Asm.RCX);
-				a.load(8, Asm.RAX, mem(Asm.R8, Val.ARR_PROTO));
-				a.bind(checkZero);
-				a.testRR(8, Asm.RAX, Asm.RAX); a.jcc(CC.E, notArr);
-				a.jmp(done);
-				a.bind(notArr);
-				movI64(Asm.RAX, Val.NULL());
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-
-			case IrOp.GET_SUPER_VAL:
-				loadV(argReg(0), rb);
-				loadV(argReg(1), c);
-				callHelper(JitA64.H_GET_SUPER_VAL); checkExc();
-				storeV(ra, Asm.RAX);
-
-			case IrOp.APPLY_CALL:
-				loadV(argReg(0), rb);
-				loadV(argReg(1), rb + 1);
-				loadV(argReg(2), rb + 2);
-				a.movRI(4, argReg(3), c);
-				callHelper(JitA64.H_APPLY_CALL); checkExc();
-				storeV(ra, Asm.RAX);
 
 			case IrOp.CALL:
 				emitCall(pc, ra, rb, c, false, false);
