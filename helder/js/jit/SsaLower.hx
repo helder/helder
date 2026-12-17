@@ -806,8 +806,8 @@ class SsaLower {
 		});
 	}
 
-	// ToBoolean(a) as 1 or 0: an int or double not 0 (nor NaN), true, a symbol, a string not empty, any
-	// object
+	// ToBoolean(a) as 1 or 0: an int or double not 0 (nor NaN), true, a symbol, a BigInt not 0n, a string
+	// not empty, any object
 	static inline function truthy(g:SsaGen, ins:SsaInst) {
 		var s = g.useReg(ins.a, Masm.scratchOp0);
 		var d = g.defReg(ins.id);
@@ -824,14 +824,20 @@ class SsaLower {
 		var t = Masm.scratchVal;
 		g.loadTag(t, s);
 		g.branchTagIn(NE, t, 2, notSpec);
-		// true and the symbols are above false, null and undefined
-		g.branchPtrImm(HS, s, Val.TRUE(), ret1);
-		g.jump(ret0);
+		// true is above false, null and undefined; the pointers above it are a symbol (truthy) or a BigInt,
+		// whose limb count is where a string's length is
+		var p = Masm.scratchPtr, len = g.newLabel();
+		g.cmp64Imm(s, Val.TRUE());
+		g.branchFlags(EQ, ret1);
+		g.branchFlags(LO, ret0);
+		g.untagKnown(p, s, 2);
+		g.branchTestBit32(NE, p, Val.STR_FLAGS, 2, ret1); // (STR_FLAG_SYMBOL: 0 in a BigInt)
+		g.jump(len);
 		g.bind(notSpec);
 		g.branchTagIn(NE, t, 3, ret1); // a function, an array, an object
-		var p = Masm.scratchPtr;
 		g.untagKnown(p, s, 3);
-		g.load32(p, p, Val.STR_LEN);
+		g.bind(len);
+		g.load32(p, p, Val.STR_LEN); // (Val.BIG_COUNT)
 		g.branchTest32R(EQ, p, ret0);
 		g.bind(ret1);
 		g.move32Imm(d, 1);
@@ -843,21 +849,21 @@ class SsaLower {
 	}
 
 	// a === b (imm 1) or !== (imm 0), deopting on nothing: identical values inline, two strings by
-	// SsaGen.emitStrPairEq, else (a double, a string that needs comparing) by H_STRICT_EQ
+	// SsaGen.emitStrPairEq, else (a double, a string that needs comparing, two BigInts) by H_STRICT_EQ
 	static inline function cmpValEq(g:SsaGen, ins:SsaInst) {
 		var x = g.useReg(ins.a, Masm.scratchOp0), y = g.useReg(ins.b, Masm.scratchOp1);
 		var d = g.defBool(ins.id);
 		var isEq = ins.imm != 0;
-		var slow = g.newLabel(), strs = g.newLabel(), done = g.newLabel();
+		var slow = g.newLabel(), strs = g.newLabel(), specs = g.newLabel(), done = g.newLabel();
 		g.branchDouble(true, x, slow);
 		g.branchDouble(true, y, slow);
 		g.cmpPtrSet(isEq ? EQ : NE, d, x, y);
 		g.branchFlags(EQ, done);
-		g.branchTag(NE, x, 3, done);
-		g.branchTag(EQ, y, 3, strs);
+		otherBits(g, x, y, done, strs, specs);
 		g.bind(done);
 		g.putGpr(ins.id, d);
 		g.outOfLine(() -> {
+			bigIntPair(g, x, y, specs, done, slow);
 			g.bind(strs);
 			var eqL = g.newLabel(), neL = g.newLabel();
 			g.emitStrPairEq(x, y, eqL, neL, slow);
@@ -3195,6 +3201,27 @@ class SsaLower {
 		g.branchTest32R(ifTrue ? NE : EQ, g.useReg(v, Masm.scratchOp0), l);
 	}
 
+	// x and y, not doubles, have different bits: to strs if both are strings, to specs if x is a T_SPEC
+	// value or an int (bigIntPair tells), else to ne. (The tags in order: ..., a string, T_SPEC, an int.)
+	static inline function otherBits(g:SsaGen, x:Int, y:Int, ne:Int, strs:Int, specs:Int) {
+		var t = Masm.scratchTmp;
+		g.loadTag(t, x);
+		g.branchTagIn(LO, t, 3, ne);
+		g.branchTagIn(HI, t, 3, specs);
+		g.branchTag(EQ, y, 3, strs);
+	}
+
+	// At specs (x a T_SPEC value or an int): to slow (H_STRICT_EQ) if y is a T_SPEC pointer above 5 (a
+	// BigInt, a symbol), else to ne
+	static function bigIntPair(g:SsaGen, x:Int, y:Int, specs:Int, ne:Int, slow:Int) {
+		g.bind(specs);
+		g.branchTag(NE, y, 2, ne);
+		g.movePtrImm(Masm.scratchTmp, Val.TAG_SPEC() | (5 : I64)); // (not cmp64Imm: ARM64's x1 may be y)
+		g.cmp64(y, Masm.scratchTmp);
+		g.branchFlags(LS, ne);
+		g.jump(slow);
+	}
+
 	// BRANCH_VAL_EQ: termA === termB (termCmp EQ) or !==, to l when it holds, as cmpValEq decides it
 	static function valEqBranch(g:SsaGen, b:SsaBlock, l:Int) {
 		var x = g.useReg(b.termA, Masm.scratchOp0), y = g.useReg(b.termB, Masm.scratchOp1);
@@ -3202,19 +3229,19 @@ class SsaLower {
 		var slow = g.newLabel(), strs = g.newLabel(), done = g.newLabel();
 		g.branchDouble(true, x, slow);
 		g.branchDouble(true, y, slow);
+		var specs = g.newLabel();
 		g.cmp64(x, y);
 		if (isEq) {
 			g.branchFlags(EQ, l);
-			g.branchTag(NE, x, 3, done);
-			g.branchTag(EQ, y, 3, strs);
+			otherBits(g, x, y, done, strs, specs);
 		} else {
 			g.branchFlags(EQ, done);
-			g.branchTag(NE, x, 3, l);
-			g.branchTag(EQ, y, 3, strs);
+			otherBits(g, x, y, l, strs, specs);
 			g.jump(l);
 		}
 		g.bind(done);
 		g.outOfLine(() -> {
+			bigIntPair(g, x, y, specs, isEq ? done : l, slow);
 			g.bind(strs);
 			g.emitStrPairEq(x, y, isEq ? l : done, isEq ? done : l, slow);
 			g.bind(slow);

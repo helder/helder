@@ -37,22 +37,20 @@ class JitLower {
 		}
 	}
 
-	// ra = rb op rc for &, |, ^, <<, >>, >>>: both ToInt32 (ints and doubles inline, anything else
-	// through H_TO_INT32), >>> boxing a result of 2^31 or more as a double
+	// ra = rb op rc for &, |, ^, <<, >>, >>>: both ToInt32 (ints and doubles inline), >>> boxing a result
+	// of 2^31 or more as a double; anything else (an object, a BigInt) through H_NUM_BIN
 	public static function bitwise(g:JitGen, irOp:Int, ra:Int, rb:Int, rc:Int) {
 		var op = intOp(irOp);
 		// (x is the result's register too; y is not x64's RCX, which the ToInt32 of a double uses)
 		var x = Masm.scratchOp0, y = Masm.scratchOp2, d = Masm.scratchOp0;
 		var k1 = g.isKnownInt(rb), k2 = g.isKnownInt(rc);
-		var slow = g.newLabel(), doOp = g.newLabel(), done = g.newLabel();
+		var slow = g.newLabel(), done = g.newLabel();
 		if (k1 && k2) {
 			x = g.regOf(rb, x);
 			y = g.regOf(rc, y);
 		} else {
-			// (the int halves joined in x and y, where the slow path leaves them too)
 			int32Of(g, x, rb, k1, slow);
 			int32Of(g, y, rc, k2, slow);
-			g.bind(doOp);
 		}
 		g.int32OpReg(op, d, x, y);
 		if (op == SHR) {
@@ -68,50 +66,47 @@ class JitLower {
 		g.boxInt32Zx(d, d);
 		g.bind(done);
 		g.storeV(ra, d);
-		g.setKnownInt(ra, op != SHR);
+		// (an int: two BigInts give a BigInt, a BigInt with an int throws)
+		g.setKnownInt(ra, op != SHR && (k1 || k2));
 		if (!(k1 && k2)) {
 			g.addCold(() -> {
 				g.bind(slow);
-				g.loadV(g.argReg(0), rb);
-				g.callHelper(JitA64.H_TO_INT32);
-				g.saveAcrossCall(Masm.helperRet);
-				g.loadV(g.argReg(0), rc);
-				g.callHelper(JitA64.H_TO_INT32);
-				g.movePtr(y, Masm.helperRet);
-				g.restoreAfterCall(x);
-				g.jump(doOp);
+				g.move32Imm(g.argReg(0), irOp);
+				g.loadV(g.argReg(1), rb);
+				g.loadV(g.argReg(2), rc);
+				g.callHelper(JitA64.H_NUM_BIN);
+				g.checkExc();
+				if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+				g.jump(done);
 			});
 		}
 	}
 
-	// ra = ~rb (ToInt32 as bitwise does)
+	// ra = ~rb (ToInt32 as bitwise does; anything else, a BigInt too, through H_BNOT_VAL)
 	public static function bnot(g:JitGen, ra:Int, rb:Int) {
 		var x = Masm.scratchOp0, d = Masm.scratchOp0;
 		var k = g.isKnownInt(rb);
-		var slow = g.newLabel(), doOp = g.newLabel();
-		if (k) {
-			x = g.regOf(rb, x);
-		} else {
-			int32Of(g, x, rb, false, slow);
-			g.bind(doOp);
-		}
+		var slow = g.newLabel(), done = g.newLabel();
+		if (k) x = g.regOf(rb, x) else int32Of(g, x, rb, false, slow);
 		g.not32(d, x);
 		g.boxInt32Zx(d, d);
+		g.bind(done);
 		g.storeV(ra, d);
-		g.setKnownInt(ra, true);
+		g.setKnownInt(ra, k);
 		if (!k) {
 			g.addCold(() -> {
 				g.bind(slow);
 				g.loadV(g.argReg(0), rb);
-				g.callHelper(JitA64.H_TO_INT32);
-				if (x != Masm.helperRet) g.movePtr(x, Masm.helperRet);
-				g.jump(doOp);
+				g.callHelper(JitA64.H_BNOT_VAL);
+				g.checkExc();
+				if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+				g.jump(done);
 			});
 		}
 	}
 
 	// ra = (rb + rc) | 0 or (rb - rc) | 0: ints inline, anything else through H_ADD or H_SUB, then
-	// H_TO_INT32
+	// toInt32Val
 	public static function addSubInt32(g:JitGen, irOp:Int, ra:Int, rb:Int, rc:Int) {
 		var op = intOp(irOp);
 		var d = Masm.scratchOp0;
@@ -132,17 +127,14 @@ class JitLower {
 				g.loadV(g.argReg(1), rc);
 				g.callHelper(op == ADD ? JitA64.H_ADD : JitA64.H_SUB);
 				g.checkExc();
-				if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-				g.callHelper(JitA64.H_TO_INT32);
-				g.zext32(d, Masm.helperRet);
-				g.boxInt32Zx(d, d);
+				toInt32Val(g, d);
 				g.jump(done);
 			});
 		}
 	}
 
 	// ra = (rb / rc) | 0: ints inline (not by 0, nor INT_MIN by -1), anything else through H_DIV, then
-	// H_TO_INT32
+	// toInt32Val
 	public static function divInt32(g:JitGen, ra:Int, rb:Int, rc:Int) {
 		var d = Masm.scratchOp0;
 		var k1 = g.isKnownInt(rb), k2 = g.isKnownInt(rc);
@@ -165,10 +157,7 @@ class JitLower {
 			g.loadV(g.argReg(1), rc);
 			g.callHelper(JitA64.H_DIV);
 			g.checkExc();
-			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.callHelper(JitA64.H_TO_INT32);
-			g.zext32(d, Masm.helperRet);
-			g.boxInt32Zx(d, d);
+			toInt32Val(g, d);
 			g.jump(done);
 		});
 	}
@@ -206,7 +195,7 @@ class JitLower {
 	}
 
 	// ++ra / --ra: an int inline (no check where ra is known to be one; no overflow check where it is
-	// always one), anything else through H_TO_NUM, then H_ADD or H_SUB
+	// always one), anything else through H_INC_VAL or H_DEC_VAL (ToNumeric: a BigInt stays one)
 	public static function incDec(g:JitGen, isInc:Bool, ra:Int) {
 		var d = Masm.scratchOp0;
 		var kA = g.isKnownInt(ra), always = g.isAlwaysInt(ra);
@@ -228,18 +217,14 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			g.loadV(g.argReg(0), ra);
-			g.callHelper(JitA64.H_TO_NUM); // ++x is ToNumber(x) + 1, never a string concat
-			g.checkExc();
-			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.movePtrImm(g.argReg(1), Val.ofInt(1));
-			g.callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB);
+			g.callHelper(isInc ? JitA64.H_INC_VAL : JitA64.H_DEC_VAL); // (never a string concat)
 			g.checkExc();
 			g.jump(done);
 		});
 	}
 
-	// ra = rb++ / rb--: ra the old value (ToNumber), rb one more or less; ints inline, anything else
-	// through H_TO_NUM, then H_ADD or H_SUB
+	// ra = rb++ / rb--: ra the old value (ToNumeric), rb one more or less; ints inline, anything else
+	// through H_TO_NUMERIC, then H_INC_VAL or H_DEC_VAL
 	public static function postIncDec(g:JitGen, isInc:Bool, ra:Int, rb:Int) {
 		var d = Masm.scratchOp0, n = Masm.scratchOp1;
 		var kB = g.isKnownInt(rb);
@@ -257,12 +242,11 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			g.loadV(g.argReg(0), rb);
-			g.callHelper(JitA64.H_TO_NUM);
+			g.callHelper(JitA64.H_TO_NUMERIC);
 			g.checkExc();
 			g.saveAcrossCall(Masm.helperRet);
 			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.movePtrImm(g.argReg(1), Val.ofInt(1));
-			g.callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB);
+			g.callHelper(isInc ? JitA64.H_INC_VAL : JitA64.H_DEC_VAL);
 			g.storeVInCold(rb, Masm.helperRet);
 			g.restoreAfterCall(d);
 			g.jump(done);
@@ -351,7 +335,8 @@ class JitLower {
 		var num1 = g.isKnownF64(rb) || g.isKnownInt(rb);
 		var num2 = isK || g.isKnownF64(rc) || g.isKnownInt(rc);
 		var bothNum = num1 && num2;
-		var canKeepF64 = bothNum || op != FADD;
+		// (an FPR holds a number only: a BigInt result needs both operands BigInts, so neither known)
+		var canKeepF64 = bothNum || (op != FADD && (num1 || num2));
 		var slow = g.newLabel(), done = g.newLabel();
 		var da = numberOf(g, rb, f0, Masm.scratchOp0, -1, slow);
 		var db:Int;
@@ -396,10 +381,10 @@ class JitLower {
 		});
 	}
 
-	// ra = -rb: as a double where rb is known to be or has been seen to be one, else an int first (0 and
-	// INT_MIN, doubles out of line), anything else ToNumber (H_TO_NUM) with its sign flipped
+	// ra = -rb: as a double where rb is known to be a number and has been seen to be a double, else an
+	// int first (0 and INT_MIN, doubles out of line), anything else (a BigInt too) through H_NEG_VAL
 	public static function neg(g:JitGen, ra:Int, rb:Int, sawDbl:Bool) {
-		if (g.isKnownF64(rb) || sawDbl) {
+		if (g.isKnownF64(rb) || (sawDbl && g.isKnownInt(rb))) {
 			negF64(g, ra, rb);
 			return;
 		}
@@ -421,58 +406,24 @@ class JitLower {
 			// (0 - x would give +0 for a zero)
 			g.bind(slow);
 			g.loadV(g.argReg(0), rb);
-			g.callHelper(JitA64.H_TO_NUM);
+			g.callHelper(JitA64.H_NEG_VAL);
 			g.checkExc();
-			var isDbl = g.newLabel();
-			g.branchInt(false, Masm.helperRet, isDbl);
-			g.convertInt32ToF64(Masm.scratchF0, Masm.helperRet);
-			g.boxDouble(Masm.helperRet, Masm.scratchF0);
-			g.bind(isDbl);
-			g.flipSign64(d, Masm.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
 
-	// ra = -rb as a double
+	// ra = -rb as a double, rb known to be a number
 	static function negF64(g:JitGen, ra:Int, rb:Int) {
-		var f0 = Masm.scratchF0;
-		if (g.isKnownF64(rb) || g.isKnownInt(rb)) {
-			var da = numberOf(g, rb, f0, Masm.scratchOp0, -1, -1);
-			var dd = g.pickF64Dst(ra, da, -1);
-			g.negF64(dd, da);
-			g.storeF64(ra, dd);
-			return;
-		}
-		var x = g.regOf(rb, Masm.scratchOp0);
-		var notDbl = g.newLabel(), got = g.newLabel(), slow = g.newLabel();
-		g.branchDouble(false, x, notDbl);
-		g.move64ToF64(f0, x);
-		g.bind(got);
-		var dd = g.pickF64Dst(ra, f0, -1);
-		g.negF64(dd, f0);
+		var da = numberOf(g, rb, Masm.scratchF0, Masm.scratchOp0, -1, -1);
+		var dd = g.pickF64Dst(ra, da, -1);
+		g.negF64(dd, da);
 		g.storeF64(ra, dd);
-		g.addCold(() -> {
-			g.bind(notDbl);
-			g.branchInt(false, x, slow);
-			g.convertInt32ToF64(f0, x);
-			g.jump(got);
-			// ToNumber(x), then negated at got (0 - x would give +0 for a zero)
-			g.bind(slow);
-			g.loadV(g.argReg(0), rb);
-			g.callHelper(JitA64.H_TO_NUM);
-			g.checkExc();
-			var isInt = g.newLabel();
-			g.branchInt(true, Masm.helperRet, isInt);
-			g.move64ToF64(f0, Masm.helperRet);
-			g.jump(got);
-			g.bind(isInt);
-			g.convertInt32ToF64(f0, Masm.helperRet);
-			g.jump(got);
-		});
 	}
 
-	// ra = +rb (POS, TO_NUM): a number as it is, anything else through H_TO_NUM
-	public static function toNum(g:JitGen, ra:Int, rb:Int) {
+	// ra = +rb (POS) or ToNumeric(rb) (TO_NUM): a number as it is, anything else through H_TO_NUM or
+	// H_TO_NUMERIC (which keeps a BigInt one)
+	public static function toNum(g:JitGen, ra:Int, rb:Int, irOp:Int) {
 		if (g.isKnownInt(rb)) {
 			if (ra != rb) g.storeV(ra, g.regOf(rb, Masm.scratchOp0));
 			g.setKnownInt(ra, true);
@@ -489,8 +440,9 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			if (g.argReg(0) != d) g.movePtr(g.argReg(0), d);
-			g.callHelper(JitA64.H_TO_NUM);
+			g.callHelper(irOp == IrOp.POS ? JitA64.H_TO_NUM : JitA64.H_TO_NUMERIC);
 			g.checkExc();
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -769,11 +721,22 @@ class JitLower {
 		if (!k2 && (!isK || Val.isDbl(kv) || Val.isStr(kv))) g.branchDouble(true, y, num);
 		g.cmp64(x, y);
 		g.branchFlags(EQ, eqL);
-		// only two strings may be equal as different values
+		// only two strings, or two BigInts (T_SPEC pointers above 5, as symbols are), may be equal as
+		// different values
 		var mayStr = !k1 && !k2 && (!isK || Val.isStr(kv));
-		if (mayStr) {
+		var mayBig = !k1 && !k2 && (!isK || Val.isBigInt(kv));
+		// (the tags in order: ..., a string, T_SPEC, an int; specs sorts out an int)
+		var specs = g.newLabel(), t = JitGen.tmp0;
+		if (mayStr && mayBig) {
+			g.loadTag(t, x);
+			g.branchTagIn(LO, t, 3, neL);
+			g.branchTagIn(HI, t, 3, specs);
+			g.branchTag(EQ, y, 3, strs);
+		} else if (mayStr) {
 			g.branchTag(NE, x, 3, neL);
 			g.branchTag(EQ, y, 3, strs);
+		} else if (mayBig) {
+			g.branchTag(EQ, x, 2, specs);
 		}
 		g.bind(back);
 		if (!neFalls) g.jump(neL);
@@ -787,7 +750,21 @@ class JitLower {
 				g.bind(strs);
 				#if (hxmc.arch == "arm64")
 				g.emitStrPairEq(x, y, eqL, neL, slow);
+				#else
+				if (mayBig) g.jump(slow);
 				#end
+			}
+			if (mayBig) {
+				// (x a T_SPEC value or an int: H_STRICT_EQ where y is a T_SPEC pointer, a BigInt or a symbol)
+				g.bind(specs);
+				if (!isK) {
+					g.branchTag(NE, y, 2, back);
+					g.movePtrImm(JitGen.tmp1, Val.TAG_SPEC() | (5 : I64)); // (not cmp64Imm: ARM64's x1 may be y)
+					g.cmp64(y, JitGen.tmp1);
+					g.branchFlags(LS, back);
+				}
+			}
+			if (mayStr || mayBig) {
 				g.bind(slow);
 				g.loadV(g.argReg(0), ra);
 				if (isK) g.movePtrImm(g.argReg(1), kv) else g.loadV(g.argReg(1), rb);
@@ -908,13 +885,20 @@ class JitLower {
 		#else
 		g.loadTag(t, s);
 		g.branchTagIn(NE, t, 2, notSpec);
-		// true and the symbols are above false, null and undefined
-		g.branchPtrImm(HS, s, Val.TRUE(), trueL);
-		g.jump(falseL);
+		// true is above false, null and undefined; the pointers above it are a symbol (truthy) or a BigInt,
+		// whose limb count is where a string's length is
+		var len = g.newLabel();
+		g.cmp64Imm(s, Val.TRUE());
+		g.branchFlags(EQ, trueL);
+		g.branchFlags(LO, falseL);
+		g.untagKnown(p, s, 2);
+		g.branchTestBit32(NE, p, Val.STR_FLAGS, 2, trueL); // (STR_FLAG_SYMBOL: 0 in a BigInt)
+		g.jump(len);
 		g.bind(notSpec);
 		g.branchTagIn(NE, t, 3, notStr);
 		g.untagKnown(p, s, 3);
-		g.load32(p, p, Val.STR_LEN);
+		g.bind(len);
+		g.load32(p, p, Val.STR_LEN); // (Val.BIG_COUNT)
 		g.branchTest32R(EQ, p, falseL);
 		g.jump(trueL);
 		g.bind(notStr);
@@ -1078,8 +1062,7 @@ class JitLower {
 		if (!g.isKnownInt(ra)) g.emitWb(p);
 	}
 
-	// upvalue k++ (its value unused): an int inline, anything else ToNumber(x) + 1 through H_TO_NUM and
-	// H_ADD
+	// upvalue k++ (its value unused): an int inline, anything else through H_INC_VAL (ToNumeric(x) + 1)
 	public static function incUpval(g:JitGen, k:Int) {
 		var x = Masm.scratchOp0;
 		var slow = g.newLabel(), done = g.newLabel();
@@ -1093,11 +1076,7 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			g.loadPtr(g.argReg(0), upvalCell(g, k), 0);
-			g.callHelper(JitA64.H_TO_NUM);
-			g.checkExc();
-			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.movePtrImm(g.argReg(1), Val.ofInt(1));
-			g.callHelper(JitA64.H_ADD);
+			g.callHelper(JitA64.H_INC_VAL);
 			g.checkExc();
 			var c = upvalCell(g, k); // (the call kept no scratch)
 			g.storePtr(c, 0, Masm.helperRet);
@@ -1572,6 +1551,16 @@ class JitLower {
 		g.bind(isNan);
 		g.movePtrImm(d, Val.CANON_NAN());
 		g.bind(got);
+	}
+
+	// d = helperRet | 0 as a value, through H_NUM_BIN (a BigInt throws), for cold code after a helper
+	static function toInt32Val(g:JitGen, d:Int) {
+		g.movePtr(g.argReg(1), Masm.helperRet);
+		g.move32Imm(g.argReg(0), IrOp.BOR);
+		g.movePtrImm(g.argReg(2), Val.ofInt(0));
+		g.callHelper(JitA64.H_NUM_BIN);
+		g.checkExc();
+		if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 	}
 
 	// d = ToInt32 of IR register r: its int half if it is known to be an int; else an int's, or a

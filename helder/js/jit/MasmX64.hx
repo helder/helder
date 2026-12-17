@@ -127,6 +127,8 @@ class MasmX64 {
 		a.jcc(cc(c), l);
 	}
 	inline function branchPtrConst(c:Cond, r:Int, v:I64, l:Int) branchPtrImm(c, r, v, l);
+	// the flags of r compared with the 64-bit v (from the constant pool), for branchFlags
+	inline function cmp64Imm(r:Int, v:I64) aluRipConst(Asm.CMP, r, v);
 	inline function load32(d:Int, base:Int, off:Int) a.load(4, d, mem(base, off));
 	inline function loadPtr(d:Int, base:Int, off:Int) a.load(8, d, mem(base, off));
 	inline function newLabel():Int return a.newLabel();

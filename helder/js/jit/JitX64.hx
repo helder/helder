@@ -923,7 +923,7 @@ class JitX64 extends JsMasmX64 {
 				JitLower.neg(this, ra, rb, p.hasSawDbl(pc));
 
 			case IrOp.POS | IrOp.TO_NUM:
-				JitLower.toNum(this, ra, rb);
+				JitLower.toNum(this, ra, rb, op);
 
 			case IrOp.INC | IrOp.DEC:
 				JitLower.incDec(this, op == IrOp.INC, ra);

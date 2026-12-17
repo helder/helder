@@ -1,5 +1,6 @@
 package helder.js.jit;
 
+import helder.js.BigIntRt;
 import helder.js.Gc;
 import helder.js.Ir;
 import helder.js.RegExpRt;
@@ -29,6 +30,7 @@ class JitLeaf {
 		if (v == Val.FALSE() || v == Val.NULL() || v == Val.UNDEF()) return 0;
 		if (v == Val.TRUE()) return 1;
 		if (Val.isStr(v)) return Mem.getI32(Val.asPtr(v), Val.STR_LEN) > 0 ? 1 : 0;
+		if (Val.isBigInt(v)) return BigIntRt.isZero(v) ? 0 : 1;
 		return 1;
 	}
 
@@ -72,6 +74,8 @@ class JitLeaf {
 			}
 			return 1;
 		}
+		// (two BigInts are equal by value: their cells are not shared)
+		if (Val.isBigInt(a) && Val.isBigInt(b)) return BigIntRt.equals(a, b) ? 1 : 0;
 		return 0;
 	}
 
@@ -214,7 +218,13 @@ class JitA64 extends JsMasmA64 {
 	public static inline var H_STR_FLAT            = 95; // stub: rope in R11 (x64) / x16 (ARM64) -> its flat copy there (Heap.ropeFlat); keeps every other register
 	public static inline var H_GLOB_SET            = 96; // (slot, val, strict) a store to a global not in GLOB_MANY (or an accessor or read-only one): see hGlobSet
 	public static inline var H_DEF_ELEM            = 97; // (obj, key, val) a computed key of an object literal: Rt.defineElem
-	public static inline var H_TOTAL               = 98;
+	public static inline var H_NUM_BIN             = 98; // (op, a, b) a op b for any operands (Rt.numericBinary: ToNumeric, BigInts too)
+	public static inline var H_INC_VAL             = 99; // (v) ToNumeric(v) + 1 (Rt.numericUnary)
+	public static inline var H_DEC_VAL             = 100; // (v) ToNumeric(v) - 1
+	public static inline var H_NEG_VAL             = 101; // (v) -v
+	public static inline var H_BNOT_VAL            = 102; // (v) ~v
+	public static inline var H_TO_NUMERIC          = 103; // (v) ToNumeric(v): a BigInt stays one (postfix ++'s old value)
+	public static inline var H_TOTAL               = 104;
 
 	// Tier 1 enters Tier 2 at a loop header once the loop has run this many times in one call
 	public static inline var OSR_T2_ITERS = 2000;
@@ -372,6 +382,12 @@ class JitA64 extends JsMasmA64 {
 		Mem.setPtr(helpersTable, H_TO_INT32_VAL * 8, Callback.addr(hToInt32Val));
 		Mem.setPtr(helpersTable, H_GUARD_SLOT * 8, Callback.addr(hGuardSlot));
 		Mem.setPtr(helpersTable, H_NEW_CTOR_OBJ * 8, Callback.addr(hNewCtorObj));
+		Mem.setPtr(helpersTable, H_NUM_BIN * 8, Callback.addr(hNumBin));
+		Mem.setPtr(helpersTable, H_INC_VAL * 8, Callback.addr(hIncVal));
+		Mem.setPtr(helpersTable, H_DEC_VAL * 8, Callback.addr(hDecVal));
+		Mem.setPtr(helpersTable, H_NEG_VAL * 8, Callback.addr(hNegVal));
+		Mem.setPtr(helpersTable, H_BNOT_VAL * 8, Callback.addr(hBnotVal));
+		Mem.setPtr(helpersTable, H_TO_NUMERIC * 8, Callback.addr(hToNumeric));
 
 		Mem.setPtr(helpersTable, H_CONST_HEAP_CTL * 8, Heap.ctl);
 		Mem.setPtr(helpersTable, H_CONST_ROOT_SHAPE * 8, Heap.rootShape);
@@ -668,14 +684,20 @@ class JitA64 extends JsMasmA64 {
 	@:hxmc.callback static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
 	@:hxmc.callback static function hPow(a:I64, b:I64):I64 {
 		prof(5);
-		var x = Rt.toNum(a);
-		if (Rt.hasExc) return Val.EXC();
-		var y = Rt.toNum(b);
-		return Rt.hasExc ? Val.EXC() : Val.ofNum(Rt.numberPow(x, y));
+		if (Val.isNum(a) && Val.isNum(b)) return Val.ofNum(Rt.numberPow(Val.toNumFast(a), Val.toNumFast(b)));
+		return Rt.numericBinary(IrOp.POW, a, b);
 	}
+	// (Rt.numericBinary/numericUnary return EXC on a throw)
+	@:hxmc.callback static function hNumBin(op:Int, a:I64, b:I64):I64 return Rt.numericBinary(op, a, b);
+	@:hxmc.callback static function hIncVal(v:I64):I64 return Rt.numericUnary(IrOp.INC, v);
+	@:hxmc.callback static function hDecVal(v:I64):I64 return Rt.numericUnary(IrOp.DEC, v);
+	@:hxmc.callback static function hNegVal(v:I64):I64 return Rt.numericUnary(IrOp.NEG, v);
+	@:hxmc.callback static function hBnotVal(v:I64):I64 return Rt.numericUnary(IrOp.BNOT, v);
+	@:hxmc.callback static function hToNumeric(v:I64):I64 return Val.isNum(v) ? v : Rt.numericUnary(IrOp.TO_NUM, v);
 	@:hxmc.callback static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
 	@:hxmc.callback static function hStrFlat(s:Ptr):Ptr return Heap.ropeFlat(s);
 	@:hxmc.callback static function hToInt32Val(v:I64):I64 {
+		if (Val.isBigInt(v)) return Rt.numericBinary(IrOp.BOR, v, Val.ofInt(0)); // (throws, as | 0 does)
 		var r = Rt.toInt32(v);
 		return Rt.hasExc ? Val.EXC() : Val.ofInt(r);
 	}
@@ -2250,9 +2272,8 @@ class JitA64 extends JsMasmA64 {
 				if (!Val.isInt(kv) || Val.asInt(kv) < -1000000 || Val.asInt(kv) > 1000000) alwaysInt[ra] = false;
 			} else if (op == IrOp.INC) {
 				hasInc[ra] = true;
-			} else if (op == IrOp.BAND || op == IrOp.BOR || op == IrOp.BXOR || op == IrOp.SHL || op == IrOp.SAR
-				|| op == IrOp.BNOT || op == IrOp.ADD_I32 || op == IrOp.SUB_I32 || op == IrOp.DIV_I32) {
-				// always int32!
+			} else if (op == IrOp.ADD_I32 || op == IrOp.SUB_I32 || op == IrOp.DIV_I32) {
+				// always int32 ((x + y) | 0 throws on a BigInt; & | ^ << >> ~ of two BigInts give one)
 			} else {
 				alwaysInt[ra] = false;
 			}
@@ -2647,7 +2668,7 @@ class JitA64 extends JsMasmA64 {
 
 			case IrOp.POS | IrOp.TO_NUM:
 				#if (hxmc.arch == "arm64")
-				JitLower.toNum(this, ra, rb);
+				JitLower.toNum(this, ra, rb, op);
 				#end
 
 			case IrOp.LNOT:

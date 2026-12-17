@@ -144,7 +144,7 @@ class SsaOp {
 	public static inline var CALL_NEW_IC     = 82; // a = callee(VAL), b = newTarget(VAL), args = argVals, imm = cicIdx -> VAL
 	public static inline var LOAD_UPVAL      = 83; // imm = upvalIdx, a = fn(VAL) whose upval (-1: this frame's function) -> VAL
 	public static inline var STORE_UPVAL     = 84; // a = VAL, imm = upvalIdx, b = fn(VAL) whose upval (-1: this frame's function)
-	public static inline var UNARY_VAL_HELPER = 85; // a = VAL, imm = helperId (H_TYPEOF/H_TO_STR/H_TO_OBJ/H_THROW) -> VAL
+	public static inline var UNARY_VAL_HELPER = 85; // a = VAL, imm = helperId (H_TYPEOF/H_TO_STR/H_TO_OBJ/H_THROW/H_INC_VAL...) -> VAL
 	public static inline var LOOSE_EQ_H      = 86; // a = VAL, b = VAL, imm = isEq(1/0) -> BOOL
 	public static inline var ARR_PUSH_FAST   = 87; // a = arr(VAL), b = val(VAL) -> I32 (inline push, cold H_ARR_PUSH)
 	public static inline var ARR_POP_FAST    = 88; // a = arr(VAL) -> VAL (inline pop, cold H_ARR_POP)
@@ -1708,15 +1708,10 @@ class SsaBuilder {
 					case IrOp.INC | IrOp.DEC:
 						var va = readVal(ra);
 						if (p.hasDeoptedPc(pc)) {
-							// generic once the number paths deopted: ToNumber(x) +/- 1
-							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
-							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
-							var one = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
-							one.imm64 = Val.ofInt(1);
-							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
-							bh.a = tn.id; bh.b = one.id;
-							bh.imm = op == IrOp.INC ? JitA64.H_ADD : JitA64.H_SUB;
-							cur[ra] = bh.id;
+							// generic once the number paths deopted: ToNumeric(x) +/- 1 (a BigInt stays one)
+							var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							h.a = boxIfNeeded(va); h.imm = op == IrOp.INC ? JitA64.H_INC_VAL : JitA64.H_DEC_VAL;
+							cur[ra] = h.id;
 						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
 							var one = fn.addInst(b, SsaOp.CONST_F64, SsaRep.F64);
@@ -1737,13 +1732,10 @@ class SsaBuilder {
 						var va = readVal(rb);
 						if (p.hasDeoptedPc(pc)) {
 							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
-							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
-							var one = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
-							one.imm64 = Val.ofInt(1);
-							var bh = fn.addInst(b, SsaOp.BIN_VAL_HELPER, SsaRep.VAL);
-							bh.a = tn.id; bh.b = one.id;
-							bh.imm = op == IrOp.POST_INC ? JitA64.H_ADD : JitA64.H_SUB;
-							cur[rb] = bh.id;
+							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUMERIC;
+							var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							h.a = tn.id; h.imm = op == IrOp.POST_INC ? JitA64.H_INC_VAL : JitA64.H_DEC_VAL;
+							cur[rb] = h.id;
 							cur[ra] = tn.id;
 						} else if (p.hasSawDbl(pc) || p.hasDeoptedPc1(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
@@ -1830,13 +1822,10 @@ class SsaBuilder {
 					case IrOp.NEG:
 						var va = readVal(rb);
 						if (p.hasDeoptedPc(pc)) {
-							// generic once the number paths deopted: ToNumber(x), negated as a double
-							var tn = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
-							tn.a = boxIfNeeded(va); tn.imm = JitA64.H_TO_NUM;
-							var fa = ensureF64(tn.id, pc);
-							var r = fn.addInst(b, SsaOp.NEG_F64, SsaRep.F64);
-							r.a = fa;
-							cur[ra] = boxIfNeeded(r.id);
+							// generic once the number paths deopted: -ToNumeric(x) (a BigInt stays one)
+							var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							h.a = boxIfNeeded(va); h.imm = JitA64.H_NEG_VAL;
+							cur[ra] = h.id;
 						} else if (p.hasDeoptedPc1(pc) || p.hasSawDbl(pc) || isF64Hint(va)) {
 							var fa = ensureF64(va, pc);
 							var r = fn.addInst(b, SsaOp.NEG_F64, SsaRep.F64);
@@ -1854,7 +1843,7 @@ class SsaBuilder {
 						if (p.hasDeoptedPc(pc)) {
 							var h = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
 							h.a = boxIfNeeded(va);
-							h.imm = JitA64.H_TO_NUM;
+							h.imm = op == IrOp.POS ? JitA64.H_TO_NUM : JitA64.H_TO_NUMERIC;
 							cur[ra] = h.id;
 						} else if (p.hasSawDbl(pc) || p.hasDeoptedPc1(pc) || isF64Hint(va)) {
 							cur[ra] = boxIfNeeded(ensureF64(va, pc));

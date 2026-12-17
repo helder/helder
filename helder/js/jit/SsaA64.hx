@@ -176,14 +176,14 @@ class SsaA64 extends JsMasmA64 {
 		}
 	}
 
-	// A constant that `===` compares by identity: undefined, null, booleans, symbols and objects (not a
+	// A constant that `===` compares by identity: undefined, null, booleans, symbols and objects (not a BigInt,
 	// number or string): the strict equality is then one 64-bit compare.
 	function identityConstOf(id:Int):Bool {
 		if (id < 0) return false;
 		var c = fn.insts[id];
 		if (c.op != SsaOp.CONST_VAL) return false;
 		var t = Val.tagOf(c.imm64);
-		return t == Val.T_SPEC || (t >= Val.T_FN && t <= Val.T_OBJ);
+		return (t == Val.T_SPEC && !Val.isBigInt(c.imm64)) || (t >= Val.T_FN && t <= Val.T_OBJ);
 	}
 
 	// SsaLower's operations (see there): a result's register, an operand's (useRegFor: built in x0 when

@@ -182,6 +182,11 @@ class MasmA64 {
 		a.cmpR(true, r, 1);
 		a.bcond(cc(c), l);
 	}
+	// the flags of r compared with the 64-bit v (built in x1, as branchPtrImm does), for branchFlags
+	function cmp64Imm(r:Int, v:I64) {
+		movI64(1, v);
+		a.cmpR(true, r, 1);
+	}
 	function branchPtrConst(c:Cond, r:Int, v:I64, l:Int) {
 		ldrConst(1, v);
 		a.cmpR(true, r, 1);
