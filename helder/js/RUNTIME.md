@@ -9,7 +9,7 @@ This file is the inventory and the plan. It is updated as steps land.
 
 ## Decisions that are the owner's
 
-Nothing below is decided. Work that depends on an answer waits for it;
+What is not marked decided below is open. Work that depends on an answer waits for it;
 everything else proceeds.
 
 1. ~~What `helder/tools/tsc/lower` targets~~ **Decided by the owner,
@@ -41,11 +41,14 @@ everything else proceeds.
    built-ins' members for compiled TS (`Builtins.freezeBuiltins`, TSHX001
    at build time); the new one does not. Keep freezing on the new engine
    for compiled programs, or drop it?
-5. **BigInt in the value encoding.** The new engine has no BigInt at all
-   (`Val.hx:14-31`: no tag). A heap cell kind (`T_CELL` with a BigInt
-   header) keeps the tag space; a new tag is faster to test but every JIT
-   type check sees it. Not a safety decision, but it changes what both
-   JIT backends see: agreed with the JIT session, then stated in a commit.
+5. ~~BigInt in the value encoding~~ **Decided by the owner, Dec 17:** a
+   heap cell, as symbols are: a BigInt is a GC-allocated cell (`T_CELL`,
+   its own kind in the GC header) holding a sign and 30-bit limbs, the
+   least first, with `BigInts.hx`'s limb arithmetic kept as the engine's.
+   The value encoding does not change (its eight 16-bit tags are all
+   taken: seven in use, `0xFFF8` reserved for x86-64's NaN), so the JIT's
+   type checks do not either: a BigInt is a cell to them. A faster path
+   for small BigInts can come later inside the cell, without a new tag.
 
 ### Safety-relevant behaviour that moves (AGENTS.md)
 
