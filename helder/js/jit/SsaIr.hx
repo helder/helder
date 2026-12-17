@@ -435,26 +435,6 @@ class SsaDeoptFrameDesc {
 }
 
 @:hxmc.unsafe(gc)
-class SsaDeoptChain {
-	public static var table:Array<SsaDeoptChain> = [];
-	public var rootProtoId:Int;
-	public var rootPc:Int;
-	public var frames:Array<SsaDeoptFrameDesc>;
-
-	public function new(rootProtoId:Int, rootPc:Int, frames:Array<SsaDeoptFrameDesc>) {
-		this.rootProtoId = rootProtoId;
-		this.rootPc = rootPc;
-		this.frames = frames;
-	}
-
-	public static function register(rootProtoId:Int, rootPc:Int, frames:Array<SsaDeoptFrameDesc>):Int {
-		var id = table.length;
-		table.push(new SsaDeoptChain(rootProtoId, rootPc, frames));
-		return id;
-	}
-}
-
-@:hxmc.unsafe(gc)
 class SsaBlock {
 	public var id:Int;
 	public var startPc:Int;

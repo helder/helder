@@ -183,9 +183,7 @@ class JitA64 {
 	public static inline var H_CONST_ARR_PROTO     = 64;
 	public static inline var H_CONST_GLOBALS       = 65;
 	public static inline var H_CONST_NEWTARGET_PTR = 66;
-	public static inline var H_DEOPT               = 67;
-	public static inline var H_DEOPT_INLINE        = 68;
-	public static inline var H_MAT_OBJ             = 69;
+	public static inline var H_DEOPT_EXIT          = 67; // (save area, table) a Tier-2 deopt exit: see Deopt.exit
 	public static inline var H_REGEXP              = 70;
 	public static inline var H_RX_EXEC             = 71;
 	public static inline var H_STR_REPLACE         = 72;
@@ -207,7 +205,6 @@ class JitA64 {
 	public static inline var H_TIER_UP             = 88; // (pid) from a Tier-1 prologue every 1024 calls
 	public static inline var H_NEW_CLOSURE         = 89; // (childPid) -> Fn with an empty upvals array, for Tier 2 to fill
 	public static inline var H_OSR_T2              = 90; // (regs, fn, pid, loopPc) from a Tier-1 loop header: see hOsrT2
-	public static inline var H_DEOPT_CATCH         = 91; // (regs, fn, handlerPc, pid) an exception inside a try in Tier-2 code: see hDeoptCatch
 	public static inline var H_TO_INT32_VAL        = 92; // (v) ToInt32(v) as a value (H_TO_INT32 returns a raw int, for Tier 1)
 	public static inline var H_GUARD_SLOT          = 93; // (obj*, PropIC, slot | mode << 24) -> 1/0: see hGuardSlot
 	public static inline var H_NEW_CTOR_OBJ        = 94; // (newTarget fn) the object `new` makes for it, its prototype made first if need be
@@ -369,7 +366,6 @@ class JitA64 {
 		Mem.setPtr(helpersTable, H_ITER_CLOSE * 8, Callback.addr(hIterClose));
 		Mem.setPtr(helpersTable, H_NEW_CLOSURE * 8, Callback.addr(hNewClosure));
 		Mem.setPtr(helpersTable, H_OSR_T2 * 8, Callback.addr(hOsrT2));
-		Mem.setPtr(helpersTable, H_DEOPT_CATCH * 8, Callback.addr(hDeoptCatch));
 		Mem.setPtr(helpersTable, H_TO_INT32_VAL * 8, Callback.addr(hToInt32Val));
 		Mem.setPtr(helpersTable, H_GUARD_SLOT * 8, Callback.addr(hGuardSlot));
 		Mem.setPtr(helpersTable, H_NEW_CTOR_OBJ * 8, Callback.addr(hNewCtorObj));
@@ -384,9 +380,7 @@ class JitA64 {
 		Mem.setI64(helpersTable, H_CONST_ARR_PROTO * 8, Rt.arrProto);
 		Mem.setPtr(helpersTable, H_CONST_GLOBALS * 8, Ir.globals);
 		Mem.setPtr(helpersTable, H_CONST_NEWTARGET_PTR * 8, Vm.curNewTargetPtr);
-		Mem.setPtr(helpersTable, H_DEOPT * 8, Callback.addr(hDeopt));
-		Mem.setPtr(helpersTable, H_DEOPT_INLINE * 8, Callback.addr(hDeoptInline));
-		Mem.setPtr(helpersTable, H_MAT_OBJ * 8, Callback.addr(hMatObj));
+		Mem.setPtr(helpersTable, H_DEOPT_EXIT * 8, Callback.addr(Deopt.exit));
 		Mem.setPtr(helpersTable, H_WB_STUB * 8, Gc.wbStub);
 		if (strFlatStub.isNull()) strFlatStub = emitStrFlatStub();
 		Mem.setPtr(helpersTable, H_STR_FLAT * 8, strFlatStub);
@@ -1104,7 +1098,7 @@ class JitA64 {
 
 	// The interpreter's loop of a function with a try (which Tier 1 does not compile): its Tier-2 body
 	// (the interpreter enters it with no handler active). Not from code an exception resumed in
-	// (hDeoptCatch) more than a few deep: each such entry nests its native frames inside the last.
+	// (deoptCatch) more than a few deep: each such entry nests its native frames inside the last.
 	public static function osrCatchFn(p:Proto, loopPc:Int):Ptr {
 		// (the interpreter counts its jumps back in FM_HOT, and asks from Vm.JIT_OSR_THRESH on: wait
 		// for feedback on more of the function, as Tier 1 does with OSR_T2_ITERS)
@@ -1134,7 +1128,7 @@ class JitA64 {
 	// runs the function on from there. Not a deopt: the code stays. From an OSR body (pidOsr: the
 	// function's id, then from bit 20 the body's loop-header pc + 1), the interpreter stops when it
 	// jumps back to that loop header, and the body goes on there (Vm.REENTER) rather than nest.
-	@:hxmc.callback static function hDeoptCatch(regs:Ptr, fn:Ptr, handlerPc:Int, pidOsr:Int):I64 {
+	public static function deoptCatch(regs:Ptr, fn:Ptr, handlerPc:Int, pidOsr:Int):I64 {
 		var p = Ir.protos[pidOsr & 0xFFFFF];
 		var osrPc = (pidOsr >>> 20) - 1;
 		var creg = -1;
@@ -1184,7 +1178,9 @@ class JitA64 {
 		}
 	}
 
-	@:hxmc.callback static function hDeopt(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
+	// A deopt (Deopt.exit): regs holds the state at startPc, where the interpreter runs the function on;
+	// then the function is compiled again (its feedback since) or, deopted too often, left to Tier 1
+	public static function deoptResume(regs:Ptr, fn:Ptr, startPc:Int, pid:Int):I64 {
 		var p = Ir.protos[pid];
 		unlinkInvalid(p);
 		p.deoptCount++;
@@ -1247,7 +1243,9 @@ class JitA64 {
 		return res;
 	}
 
-	@:hxmc.callback static function hMatObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
+	// An object SsaSra removed, made again on deopt: new.target's prototype (isCtor) or Object.prototype's, the
+	// shape it had, its fields
+	public static function matObj(protoOrNt:I64, isCtor:Int, shapePtr:Ptr, shapeId:Int, fieldsBuf:Ptr, nFields:Int):I64 {
 		var protoVal = isCtor != 0 ? Mem.getI64(Val.asPtr(protoOrNt), Val.FN_CTOR_PROTO) : Rt.objProto;
 		var obj = (!shapePtr.isNull() && shapeId > 0) ? Heap.newObjWithShape(protoVal, shapePtr, shapeId) : Heap.newObj(protoVal);
 		var shaped = Mem.getI32(obj, Val.OBJ_SHAPE_ID) != 0;
@@ -1259,21 +1257,23 @@ class JitA64 {
 		return Val.ofObj(obj);
 	}
 
-	@:hxmc.callback static function hDeoptInline(regs:Ptr, rootFn:Ptr, valsBuf:Ptr, chainId:Int):I64 {
-		var chain = SsaIr.SsaDeoptChain.table[chainId];
-		var rootP = Ir.protos[chain.rootProtoId];
+	// A deopt inside frames inlined into this code (Deopt.exit): each frame (innermost first; its values at
+	// valsBuf) runs in the interpreter to its return, which goes to the frame around it, then the root
+	// (rootFn's, its state in regs) runs on from rootPc
+	public static function deoptInline(regs:Ptr, rootFn:Ptr, rootPid:Int, rootPc:Int, valsBuf:Ptr, frames:Array<SsaIr.SsaDeoptFrameDesc>):I64 {
+		var rootP = Ir.protos[rootPid];
 		unlinkInvalid(rootP);
 		rootP.deoptCount++;
 		rootP.ssaOsrEntries = null;
 		if (SsaBuilder.trace || SsaBuilder.traceDeopt) {
-			var l0 = chain.frames.length > 0 ? Ir.protos[chain.frames[0].protoId] : null;
-			var linfo = l0 != null ? ' leaf=${l0.name}#${l0.id}@${chain.frames[0].pc}' : '';
-			Sys.stderr().writeString('[ssa-deopt-inline] root=${rootP.name}#${rootP.id} frames=${chain.frames.length}${linfo} cnt=${rootP.deoptCount}${rootP.deoptCount >= 10 ? " [BANNED]" : ""}\n');
+			var l0 = frames.length > 0 ? Ir.protos[frames[0].protoId] : null;
+			var linfo = l0 != null ? ' leaf=${l0.name}#${l0.id}@${frames[0].pc}' : '';
+			Sys.stderr().writeString('[ssa-deopt-inline] root=${rootP.name}#${rootP.id} frames=${frames.length}${linfo} cnt=${rootP.deoptCount}${rootP.deoptCount >= 10 ? " [BANNED]" : ""}\n');
 		}
 		var prevRes:I64 = Val.UNDEF();
 		var prevRetVreg = -1;
-		for (i in 0...chain.frames.length) {
-			var fd = chain.frames[i];
+		for (i in 0...frames.length) {
+			var fd = frames[i];
 			var cp = Ir.protos[fd.protoId];
 			if (i == 0) cp.markDeoptPc(fd.pc);
 			var fRegs = LibC.malloc((cp.numRegs * 8 : I64));
@@ -1303,7 +1303,7 @@ class JitA64 {
 			finalRes = Val.EXC();
 		} else {
 			if (prevRetVreg >= 0) Mem.setI64(regs, prevRetVreg * 8, prevRes);
-			finalRes = interpAt(rootP, rootFn, regs, Ptr.nil(), 0, chain.rootPc);
+			finalRes = interpAt(rootP, rootFn, regs, Ptr.nil(), 0, rootPc);
 		}
 		if (rootP.deoptCount <= 9) {
 			var np = Ptr.nil();

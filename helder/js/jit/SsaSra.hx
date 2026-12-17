@@ -11,7 +11,7 @@ import hxmc.I64;
 //   - Replaces LOAD_SLOTs with tracked SSA field values (inserting Phis across if/else merges!)
 //   - Deletes STORE_SLOTs, GUARD_OBJ_SHAPE checks, and heap allocations on the hot path
 //   - Attaches SsaVirtObj descriptors to any reachable cold SsaDeopt so guard failures lazily
-//     materialize the exact JS object via H_MAT_OBJ before resuming in Vm.interpLoop!
+//     materialize the exact JS object (Deopt.exit, JitA64.matObj) before resuming in Vm.interpLoop!
 @:hxmc.unsafe(gc)
 class SsaSra {
 	public static function run(fn:SsaFunc):Bool {

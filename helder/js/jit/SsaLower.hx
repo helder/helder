@@ -4,6 +4,7 @@ import helder.js.Gc;
 import helder.js.Ir;
 import helder.js.Rt;
 import helder.js.Val;
+import helder.js.jit.Deopt;
 import helder.js.jit.SsaIr;
 import hxmc.I64;
 import hxmc.unsafe.Mem;
@@ -2874,6 +2875,46 @@ class SsaLower {
 		});
 		g.bind(g.epiLabel);
 		g.exitFrame();
+	}
+
+	// The deopt exits, after the cold code (Deopt). Each used deopt's label is a site: a call of the
+	// function's one exit (callLocal), whose return address tells which site it came from. The exit
+	// saves the registers the deopt table reads values in, with the frame's register file, function
+	// and frame pointer, and calls H_DEOPT_EXIT, which resumes the function in the interpreter. Its
+	// result leaves through the epilogue, or (Vm.REENTER, an OSR body's catch: the interpreter is back
+	// at this body's loop header, every live register in regs again) goes on at the body's entry.
+	// Returns the table's bytes (0: no deopt is used).
+	public static function deoptExits(g:SsaGen):Int {
+		var fn = g.fn;
+		var used = [for (d in fn.deopts) if (d.used) d];
+		if (used.length == 0) return 0;
+		var gprBase = Deopt.S_HEADER, fprBase = gprBase + SsaGen.numGprs;
+		var tb = new DeoptTable(fn, g.spillBase());
+		var table = tb.build(used, SsaGen.callLocalBytes, gprBase, fprBase, SsaGen.numFprs, fn.p.numRegs, g.fastEntry);
+		var sitesL = g.newLabel(), exitL = g.newLabel();
+		g.bind(sitesL);
+		for (d in used) {
+			g.bind(g.deoptLabels[d.id]);
+			g.callLocal(exitL);
+		}
+		g.bind(exitL);
+		g.takeReturnAddress(SsaGen.scratchTmp);
+		var base = g.pushValues(tb.slots, 2);
+		for (r in tb.gprs) g.storeStack(base + (gprBase + r) * 8, r);
+		for (l in tb.fprs) g.storeStackF64(base + (fprBase + l) * 8, g.fprOfLoc(l));
+		g.addressOf(SsaGen.scratchOp0, sitesL);
+		g.sub64(SsaGen.scratchTmp, SsaGen.scratchTmp, SsaGen.scratchOp0);
+		g.storeStack(base + Deopt.S_SITE * 8, SsaGen.scratchTmp);
+		g.storeStack(base + Deopt.S_REGS * 8, g.deoptRegsReg(SsaGen.scratchOp0));
+		g.storeStack(base + Deopt.S_FN * 8, g.frameFnReg(SsaGen.scratchOp0));
+		g.storeStack(base + Deopt.S_FP * 8, SsaGen.framePtr);
+		g.stackAddr(g.argReg(0), base);
+		g.movePtrImm(g.argReg(1), table.toI64());
+		g.callHelper(JitA64.H_DEOPT_EXIT);
+		g.popValues(tb.slots, 2);
+		if (tb.anyCatch && fn.osrPc >= 0) g.branchPtrImm(EQ, SsaGen.returnReg, helder.js.Vm.REENTER(), g.blkLabels[0]);
+		g.jump(g.epiLabel);
+		return tb.bytes;
 	}
 
 	// What block b's end fuses with its last instruction: a GUARD_OBJ_SHAPES of two shapes, one of them

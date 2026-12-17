@@ -16,7 +16,7 @@ import hxmc.unsafe.Ptr;
 
 // Tier-2 SSA -> ARM64 Machine Code Lowerer.
 // Uses SsaRegAlloc over 12 GPRs (x23..x26 callee, x8..x15 caller) + 14 FPRs (d8..d15 callee, d2..d7 caller).
-// Shared cold deopt stubs materialize live bytecode regs[] and resume via Vm.interpLoop (H_DEOPT).
+// Deopt points call the function's one deopt exit (SsaLower.deoptExits), which resumes in Vm.interpLoop (Deopt.exit).
 @:hxmc.unsafe(gc)
 @:allow(helder.js.jit.SsaLower)
 class SsaA64 {
@@ -1065,6 +1065,22 @@ class SsaA64 {
 	// d = the 64 bits at [stack pointer + off]; d = stack pointer + off (off < 4096)
 	inline function loadStack(d:Int, off:Int) ldr64(d, Asm.SP, off);
 	inline function stackAddr(d:Int, off:Int) a.addSubI(0, true, d, Asm.SP, off);
+	// the double at [stack pointer + off] = fs
+	inline function storeStackF64(off:Int, fs:Int) strD64(fs, Asm.SP, off);
+	// Deopt exits (SsaLower.deoptExits): calls the code at l, its return address in x30 (BL:
+	// callLocalBytes long); d = that return address; d = the address of label l (ADR: within 1 MB)
+	static inline var callLocalBytes = 4;
+	inline function callLocal(l:Int) a.bl(l);
+	inline function takeReturnAddress(d:Int) a.movR(true, d, 30);
+	inline function addressOf(d:Int, l:Int) a.adrLabel(d, l);
+	// the registers by number (x0-x30, d0-d31), the frame pointer; the frame-pointer offset of spill
+	// slot loc (< 0) is spillBase() + 8 * loc
+	static inline var numGprs = 32;
+	static inline var numFprs = 32;
+	static inline var framePtr = 29;
+	inline function spillBase():Int return 0;
+	// the frame's register file, or 0 where it has none (entered at the fast entry, which passes x0 = 0)
+	inline function deoptRegsReg(scratch:Int):Int return R_REGS;
 	// 16 bytes of stack hold r1 and r2; popPair reads them back into its r1 and r2
 	inline function pushPair(r1:Int, r2:Int) a.pair(false, r1, r2, Asm.SP, -16, 1);
 	inline function popPair(r1:Int, r2:Int) a.pair(true, r1, r2, Asm.SP, 16, 2);
@@ -1325,7 +1341,7 @@ class SsaA64 {
 		}
 		var deoptStartL = a.newLabel();
 		a.bind(deoptStartL);
-		emitDeoptExits(excTramps, excTrampL);
+		var tableBytes = emitDeoptExits(excTramps, excTrampL);
 		var deoptEndL = a.newLabel();
 		a.bind(deoptEndL);
 
@@ -1337,7 +1353,7 @@ class SsaA64 {
 			JitA64.totalCodeBytes += a.b.len;
 			var nd = 0;
 			for (d in fn.deopts) if (d.used) nd++;
-			JitA64.noteT2Code(a.b.len, a.b.len - a.labelPos(coldStartL), a.labelPos(deoptEndL) - a.labelPos(deoptStartL), nd, 0);
+			JitA64.noteT2Code(a.b.len, a.b.len - a.labelPos(coldStartL), a.labelPos(deoptEndL) - a.labelPos(deoptStartL), nd, tableBytes);
 			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
 			// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry); not for an OSR body
 			if (fn.osrPc < 0) {
@@ -1350,11 +1366,11 @@ class SsaA64 {
 		return ptr;
 	}
 
-	// The deopt exits after the cold code: each exception-in-try trampoline, then each used deopt's stub
-	function emitDeoptExits(excTramps:Array<SsaInst>, excTrampL:Array<Int>) {
-		var p = fn.p;
+	// The deopt exits after the cold code: each exception-in-try trampoline, then the sites and the exit
+	// (SsaLower.deoptExits): the deopt table's bytes
+	function emitDeoptExits(excTramps:Array<SsaInst>, excTrampL:Array<Int>):Int {
 		// An exception inside a try: the values the call kept in caller-saved registers are back where its
-		// snapshot reads them, then on to the handler (H_DEOPT_CATCH)
+		// snapshot reads them, then on to the handler (the deopt's site: Deopt.exit, JitA64.deoptCatch)
 		for (ti in 0...excTramps.length) {
 			var ins = excTramps[ti];
 			a.bind(excTrampL[ti]);
@@ -1368,224 +1384,11 @@ class SsaA64 {
 			a.bLabel(deoptLabels[ins.excDeopt]);
 		}
 
-		// ---- Shared cold deopt stubs (materialize live regs[] -> H_DEOPT / H_DEOPT_INLINE -> epiLabel!) ----
-		function storeDeoptVal(vid:Int, baseReg:Int, byteOff:Int) {
-			var ins = fn.insts[vid];
-			switch ins.op {
-				case SsaOp.CONST_I32:
-					movI64(0, Val.ofInt(ins.imm));
-					str64(0, baseReg, byteOff);
-					return;
-				case SsaOp.CONST_F64 | SsaOp.CONST_VAL:
-					movI64(0, ins.imm64);
-					str64(0, baseReg, byteOff);
-					return;
-				case _:
-			}
-			var rep = ins.rep;
-			if (rep == SsaRep.F64) {
-				var fd = getFpr(vid, 0);
-				var notNan = a.newLabel(), doneF = a.newLabel();
-				a.fcmp(fd, fd);
-				a.bcond(Asm.VC, notNan);
-				movI64(0, Val.CANON_NAN());
-				str64(0, baseReg, byteOff);
-				a.bLabel(doneF);
-				a.bind(notNan);
-				strD64(fd, baseReg, byteOff);
-				a.bind(doneF);
-			} else if (rep == SsaRep.I32) {
-				var gr = getGpr(vid, 0);
-				a.movR(false, 0, gr);
-				boxIntTag(0, 0);
-				str64(0, baseReg, byteOff);
-			} else if (rep == SsaRep.BOOL) {
-				var gr = getGpr(vid, 0);
-				a.cmpI(false, gr, 0);
-				movI64(1, Val.TRUE());
-				movI64(2, Val.FALSE());
-				a.csel(true, 0, 1, 2, Asm.NE);
-				str64(0, baseReg, byteOff);
-			} else {
-				var gr = getGpr(vid, 0);
-				str64(gr, baseReg, byteOff);
-			}
-		}
-
-		// Helper: materialize any virtual objects on `dList` (grouping by `matId` to preserve exact JS object identity!)
-		function emitVirtObjsMat(dList:Array<SsaDeopt>, dstBases:Array<Int>, dstBaseOffs:Array<Int>, baseStackOff:Int) {
-			// Group all occurrences by matId so each unique virtual object is allocated ONCE and stored into all its slots!
-			var groups:Array<{vo:SsaVirtObj, targets:Array<{base:Int, off:Int, vreg:Int, slot:Int}>}> = [];
-			var gIdx:Map<Int, Int> = new Map();
-			for (di in 0...dList.length) {
-				var d = dList[di];
-				if (d.virtObjs == null) continue;
-				for (vo in d.virtObjs) {
-					var gi = gIdx.exists(vo.matId) ? gIdx.get(vo.matId) : -1;
-					if (gi < 0) {
-						gi = groups.length;
-						gIdx.set(vo.matId, gi);
-						groups.push({vo: vo, targets: []});
-					}
-					if (vo.deoptSlotIdx >= 0) {
-						groups[gi].targets.push({base: dstBases[di], off: dstBaseOffs[di], vreg: d.vregs[vo.deoptSlotIdx], slot: vo.deoptSlotIdx});
-					} else if (vo.deoptSlotIdx == -2) {
-						groups[gi].targets.push({base: dstBases[di], off: dstBaseOffs[di], vreg: -1, slot: d.vals.length + 1});
-					}
-				}
-			}
-			if (groups.length == 0) return;
-			var scratchSlots = 0;
-			for (g in groups) scratchSlots += 1 + g.vo.fieldVals.length;
-			var matBytes = ((scratchSlots * 8) + 15) & ~15;
-			subSp(matBytes);
-			// Pass 1: store ALL non-nested virtObj inputs (ntVal + fieldVals) into [SP, ...] BEFORE any H_MAT_OBJ call!
-			var curSlot = 0;
-			var voOffs:Array<Int> = [];
-			for (gi in 0...groups.length) {
-				var g = groups[gi];
-				var vo = g.vo;
-				voOffs.push(curSlot);
-				if (vo.isCtor && vo.ntValId >= 0) storeDeoptVal(vo.ntValId, Asm.SP, curSlot * 8)
-				else str64(Asm.ZR, Asm.SP, curSlot * 8);
-				curSlot++;
-				for (fi in 0...vo.fieldVals.length) {
-					var fv = vo.fieldVals[fi];
-					if (fv >= 0) {
-						storeDeoptVal(fv, Asm.SP, curSlot * 8);
-					} else if (fv <= -10) {
-						var innerMatId = -fv - 10;
-						if (gIdx.exists(innerMatId)) {
-							groups[gIdx.get(innerMatId)].targets.push({base: -1, off: 0, vreg: -1, slot: curSlot});
-						}
-					}
-					curSlot++;
-				}
-			}
-			// Pass 2: call H_MAT_OBJ ONCE per unique matId (inner before outer) and write result to every aliased target slot!
-			for (gi in 0...groups.length) {
-				var g = groups[gi];
-				var vo = g.vo;
-				var off = voOffs[gi];
-				ldr64(0, Asm.SP, off * 8);
-				a.movI(false, 1, vo.isCtor ? 1 : 0, 0);
-				movI64(2, vo.shapePtr);
-				movI64(3, (vo.shapeId : I64));
-				a.addSubI(0, true, 4, Asm.SP, (off + 1) * 8);
-				a.movI(false, 5, vo.fieldVals.length, 0);
-				callHelper(JitA64.H_MAT_OBJ);
-				for (t in g.targets) {
-					if (t.base == -1) {
-						str64(0, Asm.SP, t.slot * 8);
-					} else {
-						var targetByteOff = t.base == R_REGS ? t.vreg * 8 : (matBytes + t.off + t.slot * 8);
-						str64(0, t.base, targetByteOff);
-					}
-				}
-			}
-			addSp(matBytes);
-		}
-
-		var fillLocalsLabel = -1;
-		for (d in fn.deopts) {
-			if (!d.used) continue;
-			a.bind(deoptLabels[d.id]);
-			if (fastEntry) {
-				var hasR = a.newLabel();
-				a.cbz(true, R_REGS, hasR, true); // cbnz R_REGS, hasR
-				subSp((p.numRegs * 8 + 15) & ~15);
-				a.movSp(R_REGS, Asm.SP);
-				if (p.localCount > 0) {
-					if (fillLocalsLabel < 0) fillLocalsLabel = a.newLabel();
-					a.bl(fillLocalsLabel); // shared below (x30 is restored by the epilogue)
-				}
-				a.bind(hasR);
-			}
-			if (d.parentDeoptId < 0) {
-				for (i in 0...d.vregs.length) {
-					if (d.vals[i] >= 0) storeDeoptVal(d.vals[i], R_REGS, d.vregs[i] * 8);
-				}
-				if (d.virtObjs != null) emitVirtObjsMat([d], [R_REGS], [0], 0);
-				a.movR(true, 0, R_REGS);
-				a.movR(true, 1, R_FN);
-				a.movI(false, 2, d.pc, 0);
-				a.movI(false, 3, d.catchReg >= 0 ? p.id | ((fn.osrPc + 1) << 20) : p.id, 0);
-				callHelper(d.catchReg >= 0 ? JitA64.H_DEOPT_CATCH : JitA64.H_DEOPT);
-				if (fastEntry) a.movSp(Asm.SP, 29);
-				if (d.catchReg >= 0 && fn.osrPc >= 0) {
-					// (back at this body's loop header: every live register is in regs again)
-					movI64(16, helder.js.Vm.REENTER());
-					a.cmpR(true, 0, 16);
-					a.bcond(Asm.EQ, blkLabels[0]);
-				}
-				a.bLabel(epiLabel);
-			} else {
-				// Collect chain [innermost .. outermost inlined] + root
-				var inl:Array<SsaDeopt> = [];
-				var cur = d;
-				while (cur.parentDeoptId >= 0) {
-					inl.push(cur);
-					cur = fn.deopts[cur.parentDeoptId];
-				}
-				var rootD = cur;
-				// 1. Materialize root frame non-virtual vals directly into R_REGS
-				for (i in 0...rootD.vregs.length) {
-					if (rootD.vals[i] >= 0) storeDeoptVal(rootD.vals[i], R_REGS, rootD.vregs[i] * 8);
-				}
-				// 2. Compute flat stack buffer layout for inlined frames
-				var descs:Array<SsaDeoptFrameDesc> = [];
-				var totalSlots = 0;
-				for (f in inl) {
-					var vOff = totalSlots;
-					totalSlots += f.vals.length;
-					var fOff = totalSlots++;
-					var tOff = f.isCtor ? totalSlots++ : -1;
-					descs.push(new SsaDeoptFrameDesc(f.protoId, f.pc, f.vregs.copy(), f.retVreg, f.isCtor, vOff, fOff, tOff));
-				}
-				var chainId = SsaDeoptChain.register(p.id, rootD.pc, descs);
-				var bufBytes = ((totalSlots * 8) + 15) & ~15;
-				if (bufBytes > 0) subSp(bufBytes);
-				var anyVirt = rootD.virtObjs != null;
-				for (fi in 0...inl.length) {
-					var f = inl[fi];
-					var fd = descs[fi];
-					if (f.virtObjs != null) anyVirt = true;
-					for (j in 0...f.vals.length) {
-						if (f.vals[j] >= 0) storeDeoptVal(f.vals[j], Asm.SP, (fd.valsOff + j) * 8);
-					}
-					storeDeoptVal(f.fnValId, Asm.SP, fd.fnOff * 8);
-					if (f.isCtor && f.ctorThisValId >= 0) storeDeoptVal(f.ctorThisValId, Asm.SP, fd.thisOff * 8);
-				}
-				if (anyVirt) {
-					var dList:Array<SsaDeopt> = [rootD];
-					var dBases:Array<Int> = [R_REGS];
-					var dOffs:Array<Int> = [0];
-					for (fi in 0...inl.length) {
-						dList.push(inl[fi]);
-						dBases.push(Asm.SP);
-						dOffs.push(descs[fi].valsOff * 8);
-					}
-					emitVirtObjsMat(dList, dBases, dOffs, bufBytes);
-				}
-				a.movR(true, 0, R_REGS);
-				a.movR(true, 1, R_FN);
-				a.movSp(2, Asm.SP);
-				movI64(3, (chainId : I64));
-				callHelper(JitA64.H_DEOPT_INLINE);
-				if (bufBytes > 0) addSp(bufBytes);
-				if (fastEntry) a.movSp(Asm.SP, 29);
-				a.bLabel(epiLabel);
-			}
-		}
-
-		if (fillLocalsLabel >= 0) {
-			// the locals of a register file made in a deopt stub (R_REGS) undefined
-			a.bind(fillLocalsLabel);
-			movI64(16, Val.UNDEF());
-			for (li in 0...p.localCount) str64(16, R_REGS, li * 8);
-			a.ret();
-		}
-
+		#if (hxmc.arch == "arm64")
+		return SsaLower.deoptExits(this);
+		#else
+		return 0;
+		#end
 	}
 
 	// Every instruction is lowered by SsaLower (NOP: nothing)

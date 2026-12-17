@@ -14,7 +14,7 @@ import hxmc.unsafe.Ptr;
 //   - Inlines hot monomorphic JS callees & constructors (including branches, diamonds, multiple returns, and small loops!)
 //   - Inlines hot bimorphic (2-way) JS callees as a BRANCH_FN_PID diamond (e.g. Sphere/Plane.intersect, Constraint.output/execute!)
 //   - Chains inlined SsaDeopt frames back to caller's post-call snapshot so any guard failure inside any inlined depth
-//     resumes cleanly in Vm.interpLoop (H_DEOPT_INLINE) with 100% exact JS semantics!
+//     resumes cleanly in Vm.interpLoop (Deopt.exit, JitA64.deoptInline) with 100% exact JS semantics!
 @:hxmc.unsafe(gc)
 class SsaInline {
 	static inline var MAX_INLINE_DEPTH  = 4;
