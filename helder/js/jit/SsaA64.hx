@@ -478,6 +478,9 @@ class SsaA64 {
 	// d = the helper table's entry hid (H_CONST_EPOCH_PTR, ...)
 	inline function loadHelperSlot(d:Int, hid:Int) ldr64(d, R_HELP, hid * 8);
 	inline function newLabel():Int return a.newLabel();
+	// where the code emitted next starts; where label l is (after Asm.finish: in the final code)
+	inline function codeOffset():Int return a.b.len;
+	inline function labelPos(l:Int):Int return a.labelPos(l);
 	inline function bind(l:Int) a.bind(l);
 	inline function jump(l:Int) a.bLabel(l);
 	// Scratch registers (IP0, IP1): a pointer an op untags, a value it loads. branch32, branchTest32 and
@@ -1225,16 +1228,6 @@ class SsaA64 {
 	}
 
 	function emit():Ptr {
-		var p = fn.p;
-		var nb = fn.blocks.length;
-		blkLabels = [for (_ in 0...nb) a.newLabel()];
-		deoptLabels = [for (_ in 0...fn.deopts.length) a.newLabel()];
-		epiLabel = a.newLabel();
-		excLabel = a.newLabel();
-		curExcL = excLabel;
-		trackExc = p.hasCatch;
-		var excTramps:Array<SsaInst> = [];
-		var excTrampL:Array<Int> = [];
 		var usedFprSet = new Map<Int, Bool>();
 		for (i in 0...fn.insts.length) {
 			if (!fn.insts[i].dead && fn.insts[i].rep == SsaRep.F64) {
@@ -1243,151 +1236,16 @@ class SsaA64 {
 			}
 		}
 		usedCallerFprs = [for (r in CALLER_FPRS) if (usedFprSet.exists(r)) r];
-
 		#if (hxmc.arch == "arm64")
-		SsaLower.prologue(this);
-		#end
-
-		noteColdExc();
-		var blkOffs:Array<Int> = SsaBuilder.printCode ? SsaArr.ints(fn.blocks.length, -1) : null;
-		// ---- Emit RPO blocks ----
-		var prevBid = -1;
-		var prevFallthrough = false;
-		for (ri in 0...fn.rpo.length) {
-			var bid = fn.rpo[ri];
-			var b = fn.blocks[bid];
-			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
-			a.bind(blkLabels[bid]);
-			if (blkOffs != null) blkOffs[bid] = a.b.len;
-			curInTry = b.inTry;
-			wbObj0 = -1; wbObj1 = -1;
-			if (!prevFallthrough || b.preds.length != 1 || b.preds[0] != prevBid) lastSelectCondId = -1;
-			#if (hxmc.arch == "arm64")
-			SsaLower.fuseTerm(this, b);
-			#end
-			ctorProtoGuard = null;
-			for (ins in b.insts) {
-				if (ins.id == fusedGs || ins.id == fusedBool) continue;
-				if (ins.op != SsaOp.SELECT) lastSelectCondId = -1;
-				var cpg = ctorProtoGuard;
-				switch ins.op {
-					case SsaOp.GUARD_CTOR_PROTO: ctorProtoGuard = ins;
-					case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.GUARD_FN_PID | SsaOp.GUARD_EPOCH | SsaOp.GUARD_DEPS | SsaOp.NOP:
-					case _: ctorProtoGuard = null;
-				}
-				if (ins.op == SsaOp.ALLOC_CTOR_OBJ) knownCtorProto = cpg != null && cpg.a == ins.a ? cpg.imm64 : (0 : I64);
-				if (ins.callSaves != null) {
-					for (cs in ins.callSaves) {
-						var off = spillOff(-((cs >>> 8) + 1));
-						var r = cs & 0x7F;
-						if ((cs & 0x80) != 0) strD(r, 29, off) else str64(r, 29, off);
-					}
-				}
-				var exD = SsaOp.excDeoptOf(ins);
-				if (exD >= 0 && !ins.dead && fn.deopts[exD].used) {
-					curExcL = a.newLabel();
-					excTramps.push(ins);
-					excTrampL.push(curExcL);
-				}
-				emitInst(ins);
-				noteColdExc();
-				curExcL = excLabel;
-				if (ins.callSaves != null) {
-					for (cs in ins.callSaves) {
-						var off = spillOff(-((cs >>> 8) + 1));
-						var r = cs & 0x7F;
-						if ((cs & 0x80) != 0) ldrD(r, 29, off) else ldr64(r, 29, off);
-					}
-				}
-				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H || ins.op == SsaOp.NEW_CELL_H) {
-					wbObj0 = ins.id; wbObj1 = -1;
-				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV) && (ins.a == wbObj0 || ins.a == wbObj1)) {
-					wbObj1 = wbObj0; wbObj0 = ins.id;
-				} else if (SsaOp.isCall(ins.op)) {
-					wbObj0 = -1; wbObj1 = -1;
-				}
-			}
-			var isDirectFall = b.term == SsaTerm.JUMP && b.termT0 == nextBid && (nextBid < 0 || fn.blocks[nextBid].phis.length == 0);
-			#if (hxmc.arch == "arm64")
-			SsaLower.term(this, b, nextBid, ri);
-			#end
-			noteColdExc();
-			prevBid = bid;
-			prevFallthrough = isDirectFall;
-		}
-
-		#if (hxmc.arch == "arm64")
-		SsaLower.epilogue(this);
-		#end
-		var coldStartL = a.newLabel();
-		a.bind(coldStartL);
-
-		// ---- Cold stubs ----
-		var ci = 0;
-		while (ci < cold.length) {
-			if (trackExc) {
-				noteColdExc(); // (stubs the one before asked for)
-				curExcL = coldExc[ci];
-				curInTry = coldInTry[ci];
-			}
-			cold[ci]();
-			ci++;
-		}
-		curExcL = excLabel;
-		curInTry = false;
-		if (excUnsafe) {
-			if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-fail] ${p.name}#${p.id}: an exception inside a try has no way to its handler\n');
-			return Ptr.nil();
-		}
-		var deoptStartL = a.newLabel();
-		a.bind(deoptStartL);
-		var tableBytes = emitDeoptExits(excTramps, excTrampL);
-		var deoptEndL = a.newLabel();
-		a.bind(deoptEndL);
-
+		var c = SsaLower.code(this);
+		if (c == null) return Ptr.nil();
 		emitLitPool();
-		if (!patchLitRefs(a.finish(0, p.name))) return Ptr.nil();
+		if (!patchLitRefs(a.finish(0, fn.p.name))) return Ptr.nil();
 		var ptr = JitMem.emitRawBytes(a.b.b, a.b.len);
-		if (!ptr.isNull()) {
-			p.jitCodeBytes += a.b.len;
-			JitA64.totalCodeBytes += a.b.len;
-			var nd = 0;
-			for (d in fn.deopts) if (d.used) nd++;
-			JitA64.noteT2Code(a.b.len, a.b.len - a.labelPos(coldStartL), a.labelPos(deoptEndL) - a.labelPos(deoptStartL), nd, tableBytes);
-			var fastOff = fastEntry ? a.labelPos(fastEntryLabel) : -1;
-			// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry); not for an OSR body
-			if (fn.osrPc < 0) {
-				p.t2Code = ptr;
-				p.t2Fast = fastEntry ? ptr.add(fastOff) : Ptr.nil();
-			}
-			SsaBuilder.dumpOptCode(p, "T2", "arm64", ptr, a.b.b, a.b.len, fn.spillCount, fastOff, blkOffs);
-			SsaBuilder.recordJitMap(p, "T2", ptr, a.b.len);
-		}
+		SsaLower.installed(this, c, ptr, a.b.b, a.b.len, "arm64");
 		return ptr;
-	}
-
-	// The deopt exits after the cold code: each exception-in-try trampoline, then the sites and the exit
-	// (SsaLower.deoptExits): the deopt table's bytes
-	function emitDeoptExits(excTramps:Array<SsaInst>, excTrampL:Array<Int>):Int {
-		// An exception inside a try: the values the call kept in caller-saved registers are back where its
-		// snapshot reads them, then on to the handler (the deopt's site: Deopt.exit, JitA64.deoptCatch)
-		for (ti in 0...excTramps.length) {
-			var ins = excTramps[ti];
-			a.bind(excTrampL[ti]);
-			if (ins.callSaves != null) {
-				for (cs in ins.callSaves) {
-					var off = spillOff(-((cs >>> 8) + 1));
-					var r = cs & 0x7F;
-					if ((cs & 0x80) != 0) ldrD(r, 29, off) else ldr64(r, 29, off);
-				}
-			}
-			a.bLabel(deoptLabels[ins.excDeopt]);
-		}
-
-		#if (hxmc.arch == "arm64")
-		return SsaLower.deoptExits(this);
 		#else
-		return 0;
+		return Ptr.nil();
 		#end
 	}
 

@@ -2877,6 +2877,149 @@ class SsaLower {
 		g.exitFrame();
 	}
 
+	// The function's code but for its constant pool: the prologue, the blocks in RPO, the epilogue, the
+	// out-of-line code, then the deopt exits (exceptionExits, deoptExits). null when it cannot be
+	// compiled: an exception inside a try with no way to its handler.
+	public static function code(g:SsaGen):SsaCode {
+		var fn = g.fn, p = fn.p;
+		g.blkLabels = [for (_ in 0...fn.blocks.length) g.newLabel()];
+		g.deoptLabels = [for (_ in 0...fn.deopts.length) g.newLabel()];
+		g.epiLabel = g.newLabel();
+		g.excLabel = g.newLabel();
+		g.curExcL = g.excLabel;
+		g.trackExc = p.hasCatch;
+		var c = new SsaCode();
+		prologue(g);
+		g.noteColdExc();
+		c.blkOffs = SsaBuilder.printCode ? SsaArr.ints(fn.blocks.length, -1) : null;
+		var prevBid = -1;
+		var prevFallthrough = false;
+		for (ri in 0...fn.rpo.length) {
+			var bid = fn.rpo[ri];
+			var b = fn.blocks[bid];
+			var nextBid = ri + 1 < fn.rpo.length ? fn.rpo[ri + 1] : -1;
+			g.bind(g.blkLabels[bid]);
+			if (c.blkOffs != null) c.blkOffs[bid] = g.codeOffset();
+			g.curInTry = b.inTry;
+			g.wbObj0 = -1;
+			g.wbObj1 = -1;
+			if (!prevFallthrough || b.preds.length != 1 || b.preds[0] != prevBid) g.lastSelectCondId = -1;
+			fuseTerm(g, b);
+			g.ctorProtoGuard = null;
+			for (ins in b.insts) {
+				if (ins.id == g.fusedGs || ins.id == g.fusedBool) continue;
+				if (ins.op != SsaOp.SELECT) g.lastSelectCondId = -1;
+				var cpg = g.ctorProtoGuard;
+				switch ins.op {
+					case SsaOp.GUARD_CTOR_PROTO: g.ctorProtoGuard = ins;
+					case SsaOp.CONST_VAL | SsaOp.CONST_I32 | SsaOp.GUARD_FN_PID | SsaOp.GUARD_EPOCH | SsaOp.GUARD_DEPS | SsaOp.NOP:
+					case _: g.ctorProtoGuard = null;
+				}
+				if (ins.op == SsaOp.ALLOC_CTOR_OBJ) g.knownCtorProto = cpg != null && cpg.a == ins.a ? cpg.imm64 : (0 : I64);
+				if (ins.callSaves != null) callSaves(g, ins, true);
+				// a call inside a try: an exception goes to its handler through an exit of its own
+				var exD = SsaOp.excDeoptOf(ins);
+				if (exD >= 0 && !ins.dead && fn.deopts[exD].used) {
+					g.curExcL = g.newLabel();
+					c.excCalls.push(ins);
+					c.excLabels.push(g.curExcL);
+				}
+				g.emitInst(ins);
+				g.noteColdExc();
+				g.curExcL = g.excLabel;
+				if (ins.callSaves != null) callSaves(g, ins, false);
+				if (ins.op == SsaOp.ALLOC_CTOR_OBJ || ins.op == SsaOp.NEW_OBJ_H || ins.op == SsaOp.NEW_ARR_H || ins.op == SsaOp.NEW_CELL_H) {
+					g.wbObj0 = ins.id;
+					g.wbObj1 = -1;
+				} else if ((ins.op == SsaOp.GUARD_OBJ_SHAPE || ins.op == SsaOp.GUARD_OBJ_SHAPES || ins.op == SsaOp.GUARD_ARR || ins.op == SsaOp.MOV)
+					&& (ins.a == g.wbObj0 || ins.a == g.wbObj1)) {
+					g.wbObj1 = g.wbObj0;
+					g.wbObj0 = ins.id;
+				} else if (SsaOp.isCall(ins.op)) {
+					g.wbObj0 = -1;
+					g.wbObj1 = -1;
+				}
+			}
+			var isDirectFall = b.term == SsaTerm.JUMP && b.termT0 == nextBid && (nextBid < 0 || fn.blocks[nextBid].phis.length == 0);
+			term(g, b, nextBid, ri);
+			g.noteColdExc();
+			prevBid = bid;
+			prevFallthrough = isDirectFall;
+		}
+		epilogue(g);
+		c.coldStart = g.newLabel();
+		g.bind(c.coldStart);
+		// the out-of-line code, each piece where an exception goes as it was when it was asked for
+		var ci = 0;
+		while (ci < g.cold.length) {
+			if (g.trackExc) {
+				g.noteColdExc(); // (pieces the one before asked for)
+				g.curExcL = g.coldExc[ci];
+				g.curInTry = g.coldInTry[ci];
+			}
+			g.cold[ci]();
+			ci++;
+		}
+		g.curExcL = g.excLabel;
+		g.curInTry = false;
+		if (g.excUnsafe) {
+			if (SsaBuilder.trace) Sys.stderr().writeString('[ssa-fail] ${p.name}#${p.id}: an exception inside a try has no way to its handler\n');
+			return null;
+		}
+		c.deoptStart = g.newLabel();
+		g.bind(c.deoptStart);
+		exceptionExits(g, c);
+		c.tableBytes = deoptExits(g);
+		c.deoptEnd = g.newLabel();
+		g.bind(c.deoptEnd);
+		return c;
+	}
+
+	// The values a call keeps in caller-saved registers (SsaInst.callSaves), to their spill slots before
+	// it (save) or back after it
+	static function callSaves(g:SsaGen, ins:SsaInst, save:Bool) {
+		for (cs in ins.callSaves) {
+			var slot = -((cs >>> 8) + 1), r = cs & 0x7F;
+			if ((cs & 0x80) != 0) {
+				if (save) g.storeSpillF64(slot, g.fprOfLoc(r)) else g.loadSpillF64(g.fprOfLoc(r), slot);
+			} else {
+				if (save) g.storeSpill(slot, r) else g.loadSpill(r, slot);
+			}
+		}
+	}
+
+	// An exception inside a try, out of a call: the values the call kept in caller-saved registers back
+	// where its deopt's frame state reads them, then that deopt's site (Deopt.exit resumes at the
+	// handler: JitA64.deoptCatch)
+	static function exceptionExits(g:SsaGen, c:SsaCode) {
+		for (i in 0...c.excCalls.length) {
+			var ins = c.excCalls[i];
+			g.bind(c.excLabels[i]);
+			if (ins.callSaves != null) callSaves(g, ins, false);
+			g.jump(g.deoptLabels[ins.excDeopt]);
+		}
+	}
+
+	// The code SsaLower.code made is installed at ptr (nil: it was not; its bytes and len as emitted
+	// for arch): the function's Tier-2 entries (not an OSR body's), the counts and dumps
+	public static function installed(g:SsaGen, c:SsaCode, ptr:Ptr, bytes:haxe.io.Bytes, len:Int, arch:String) {
+		if (ptr.isNull()) return;
+		var fn = g.fn, p = fn.p;
+		p.jitCodeBytes += len;
+		JitA64.totalCodeBytes += len;
+		var nd = 0;
+		for (d in fn.deopts) if (d.used) nd++;
+		JitA64.noteT2Code(len, len - g.labelPos(c.coldStart), g.labelPos(c.deoptEnd) - g.labelPos(c.deoptStart), nd, c.tableBytes);
+		var fastOff = g.fastEntry ? g.labelPos(g.fastEntryLabel) : -1;
+		// FM_FAST_ENTRY follows once this code is installed (JitA64.syncFastEntry); not for an OSR body
+		if (fn.osrPc < 0) {
+			p.t2Code = ptr;
+			p.t2Fast = g.fastEntry ? ptr.add(fastOff) : Ptr.nil();
+		}
+		SsaBuilder.dumpOptCode(p, "T2", arch, ptr, bytes, len, fn.spillCount, fastOff, c.blkOffs);
+		SsaBuilder.recordJitMap(p, "T2", ptr, len);
+	}
+
 	// The deopt exits, after the cold code (Deopt). Each used deopt's label is a site: a call of the
 	// function's one exit (callLocal), whose return address tells which site it came from. The exit
 	// saves the registers the deopt table reads values in, with the frame's register file, function
@@ -3198,4 +3341,20 @@ class SsaLower {
 			else { g.loadSpill(SsaGen.scratchOp0, s); g.storeSpill(d, SsaGen.scratchOp0); }
 		}
 	}
+}
+
+// What SsaLower.code made, for SsaLower.installed: where the cold tail and the deopt exits start and
+// end, the deopt table's bytes, each block's offset (SsaBuilder.printCode), the calls inside a try
+// and their exception exits' labels
+@:hxmc.unsafe(gc)
+class SsaCode {
+	public var coldStart:Int = -1;
+	public var deoptStart:Int = -1;
+	public var deoptEnd:Int = -1;
+	public var tableBytes:Int = 0;
+	public var blkOffs:Array<Int> = null;
+	public var excCalls:Array<SsaInst> = [];
+	public var excLabels:Array<Int> = [];
+
+	public function new() {}
 }
