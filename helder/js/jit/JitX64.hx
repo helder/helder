@@ -411,6 +411,12 @@ class JitX64 extends JsMasmX64 {
 		}
 	}
 
+	// The globals object's slots, this frame's function (both in frame slots), loaded into scratch
+	inline function globalsReg(scratch:Int):Int { a.load(8, scratch, mem(Asm.RBP, slotGlob())); return scratch; }
+	inline function frameFnReg(scratch:Int):Int { a.load(8, scratch, mem(Asm.RBP, slotFn())); return scratch; }
+	// (the helper table is in R_HELP here)
+	override function loadHelperSlot(d:Int, hid:Int) a.load(8, d, mem(R_HELP, hid * 8));
+
 	// The register holding vreg: the pinned one, else scratch loaded
 	function regOf(vreg:Int, scratch:Int):Int {
 		if (vreg == pinVreg) return R_PIN0;
@@ -886,15 +892,7 @@ class JitX64 extends JsMasmX64 {
 				storeV(ra, Asm.RAX);
 
 			case IrOp.MOV:
-				if (isKnownF64(rb)) {
-					if (ra != rb) {
-						var da = getKnownF64Reg(rb, Asm.XMM0, -1);
-						storeF64(ra, da);
-					}
-				} else if (ra != rb) {
-					loadV(Asm.RAX, rb);
-					storeV(ra, Asm.RAX);
-				}
+				JitLower.mov(this, ra, rb);
 
 			case IrOp.ADD | IrOp.SUB | IrOp.MUL | IrOp.DIV:
 				JitLower.arithOp(this, op, ra, rb, c, p.hasSawDbl(pc));
@@ -980,42 +978,10 @@ class JitX64 extends JsMasmX64 {
 				emitSwitchInt(ra, c);
 
 			case IrOp.GET_GLOB | IrOp.GET_GLOB_UNDEF:
-				var slow = a.newLabel(), done = a.newLabel();
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotGlob()));
-				a.load(8, Asm.RAX, mem(Asm.RCX, c * 8));
-				movI64(Asm.RDX, Val.HOLE());
-				a.aluRR(Asm.CMP, 8, Asm.RAX, Asm.RDX);
-				a.jcc(CC.E, slow);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				var forTypeof = op == IrOp.GET_GLOB_UNDEF ? 1 : 0;
-				addCold(() -> {
-					// (an accessor of the global object: its getter; else a ReferenceError, or undefined for typeof)
-					a.bind(slow);
-					a.movRI(4, argReg(0), c);
-					a.movRI(4, argReg(1), forTypeof);
-					callHelper(JitA64.H_GLOB_GET); checkExc();
-					a.jmp(done);
-				});
+				JitLower.getGlob(this, ra, c, op == IrOp.GET_GLOB_UNDEF);
 
 			case IrOp.SET_GLOB:
-				// inline only where the write state is GLOB_MANY (no attribute bits): else hGlobSet
-				var slow = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, ra);
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotGlob()));
-				a.aluMI(Asm.CMP, 1, mem(Asm.RCX, Ir.GLOB_STATE_OFF - c), Ir.GLOB_MANY);
-				a.jcc(CC.NE, slow);
-				a.store(8, mem(Asm.RCX, c * 8), Asm.RAX);
-				a.bind(done);
-				var strict = p.strict ? 1 : 0;
-				addCold(() -> {
-					a.bind(slow);
-					a.movRR(8, argReg(1), Asm.RAX);
-					a.movRI(4, argReg(0), c);
-					a.movRI(4, argReg(2), strict);
-					callHelper(JitA64.H_GLOB_SET); checkExc();
-					a.jmp(done);
-				});
+				JitLower.setGlob(this, ra, c, p.strict);
 
 			case IrOp.GLOBAL_DECL:
 				flushPin();
@@ -1212,95 +1178,28 @@ class JitX64 extends JsMasmX64 {
 				}
 
 			case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT:
-				var slow = a.newLabel(), done = a.newLabel();
-				if (op == IrOp.NEW_CELL) loadV(Asm.RDX, ra) else movI64(Asm.RDX, Val.UNDEF());
-				a.load(8, Asm.R8, mem(R_HELP, JitA64.H_CONST_HEAP_CTL * 8));
-				a.load(8, Asm.RAX, mem(Asm.R8, Val.HCTL_BUMP));
-				a.lea(8, Asm.RCX, mem(Asm.RAX, Val.GC_CELL_ALLOC));
-				a.aluRM(Asm.CMP, 8, Asm.RCX, mem(Asm.R8, Val.HCTL_LIMIT));
-				a.jcc(CC.A, slow);
-				a.store(8, mem(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
-				a.movRI64(Asm.R10, Val.GC_CELL_ALLOC, Val.GC_CELL);
-				a.store(8, mem(Asm.RAX, 0), Asm.R10);
-				a.store(8, mem(Asm.RAX, Val.GC_HDR), Asm.RDX);
-				a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR);
-				movI64(Asm.RCX, Val.TAG_CELL());
-				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
-					a.bind(slow);
-					a.movRR(8, argReg(0), Asm.RDX);
-					callHelper(JitA64.H_NEW_CELL);
-					a.jmp(done);
-				});
+				JitLower.newCell(this, ra, op == IrOp.NEW_CELL);
 
 			case IrOp.CLOSE_LOC:
-				loadV(argReg(0), ra);
-				callHelper(JitA64.H_CLOSE_LOC);
-				storeV(ra, Asm.RAX);
+				JitLower.closeLoc(this, ra);
 
 			case IrOp.GET_CELL:
-				loadV(Asm.RAX, rb);
-				untagPtr(Asm.RCX, Asm.RAX);
-				a.load(8, Asm.RAX, mem(Asm.RCX, 0));
-				storeV(ra, Asm.RAX);
+				JitLower.getCell(this, ra, rb);
 
 			case IrOp.SET_CELL:
-				loadV(Asm.RAX, ra);
-				untagPtr(Asm.RCX, Asm.RAX);
-				loadV(Asm.RDX, rb);
-				a.store(8, mem(Asm.RCX, 0), Asm.RDX);
-				emitWb(Asm.RCX);
+				JitLower.setCell(this, ra, rb);
 
 			case IrOp.GET_UPVAL:
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotFn()));
-				a.load(8, Asm.RCX, mem(Asm.RCX, Val.FN_UPVALS));
-				a.load(8, Asm.RCX, mem(Asm.RCX, c * 8));
-				a.load(8, Asm.RAX, mem(Asm.RCX, 0));
-				storeV(ra, Asm.RAX);
+				JitLower.getUpval(this, ra, c);
 
 			case IrOp.SET_UPVAL:
-				loadV(Asm.RDX, ra);
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotFn()));
-				a.load(8, Asm.RCX, mem(Asm.RCX, Val.FN_UPVALS));
-				a.load(8, Asm.RCX, mem(Asm.RCX, c * 8));
-				a.store(8, mem(Asm.RCX, 0), Asm.RDX);
-				emitWb(Asm.RCX);
+				JitLower.setUpval(this, ra, c);
 
 			case IrOp.INC_UPVAL:
-				var slow = a.newLabel(), done = a.newLabel();
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotFn()));
-				a.load(8, Asm.RCX, mem(Asm.RCX, Val.FN_UPVALS));
-				a.load(8, Asm.R8, mem(Asm.RCX, c * 8));
-				a.load(8, Asm.RAX, mem(Asm.R8, 0));
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-				a.aluRI(Asm.ADD, 4, Asm.RAX, 1); a.jcc(CC.O, slow);
-				boxInt32(Asm.RAX);
-				a.store(8, mem(Asm.R8, 0), Asm.RAX);
-				a.bind(done);
-				addCold(() -> {
-					a.bind(slow);
-					a.load(8, Asm.RCX, mem(Asm.RBP, slotFn()));
-					a.load(8, Asm.RCX, mem(Asm.RCX, Val.FN_UPVALS));
-					a.load(8, Asm.R8, mem(Asm.RCX, c * 8));
-					a.store(8, mem(Asm.RBP, slotTmp0()), Asm.R8);
-					a.load(8, argReg(0), mem(Asm.R8, 0));
-					callHelper(JitA64.H_TO_NUM); checkExc(); // x++ is ToNumber(x) + 1, never a string concat
-					a.movRR(8, argReg(0), Asm.RAX);
-					movI64(argReg(1), Val.ofInt(1));
-					callHelper(JitA64.H_ADD); checkExc();
-					a.load(8, Asm.R8, mem(Asm.RBP, slotTmp0()));
-					a.store(8, mem(Asm.R8, 0), Asm.RAX);
-					emitWb(Asm.R8);
-					a.jmp(done);
-				});
+				JitLower.incUpval(this, c);
 
 			case IrOp.THIS_FUNC:
-				a.load(8, Asm.RAX, mem(Asm.RBP, slotFn()));
-				movI64(Asm.RCX, Val.TAG_FN());
-				a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
-				storeV(ra, Asm.RAX);
+				JitLower.thisFunc(this, ra);
 
 			case IrOp.TO_STR:
 				loadV(argReg(0), rb);
@@ -1400,9 +1299,7 @@ class JitX64 extends JsMasmX64 {
 				});
 
 			case IrOp.NEW_TARGET:
-				a.load(8, Asm.R10, mem(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
-				a.load(8, Asm.RAX, mem(Asm.R10, 0));
-				storeV(ra, Asm.RAX);
+				JitLower.newTarget(this, ra);
 
 			case IrOp.CHECK_CTOR_RET:
 				var isObjL = a.newLabel(), badL = a.newLabel(), done = a.newLabel();
@@ -1428,9 +1325,7 @@ class JitX64 extends JsMasmX64 {
 				});
 
 			case IrOp.HOME_OBJECT:
-				a.load(8, Asm.RCX, mem(Asm.RBP, slotFn()));
-				a.load(8, Asm.RAX, mem(Asm.RCX, Val.FN_HOME));
-				storeV(ra, Asm.RAX);
+				JitLower.homeObject(this, ra);
 
 			case IrOp.SET_HOME_OBJ:
 				var skipL = a.newLabel();

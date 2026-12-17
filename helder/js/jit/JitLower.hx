@@ -950,6 +950,183 @@ class JitLower {
 		g.setKnownInt(ra, false);
 	}
 
+	// ra = rb (a double the block keeps unboxed stays so)
+	public static function mov(g:JitGen, ra:Int, rb:Int) {
+		if (g.isKnownF64(rb)) {
+			if (ra != rb) g.storeF64(ra, g.getKnownF64Reg(rb, Masm.scratchF0, -1));
+			return;
+		}
+		var k = g.isKnownInt(rb);
+		if (ra != rb) g.storeV(ra, g.regOf(rb, Masm.scratchOp0));
+		g.setKnownInt(ra, k);
+	}
+
+	// ra = global `slot` (a slot of the globals object); its hole (an accessor, or not declared) through
+	// H_GLOB_GET: the getter, else a ReferenceError, or undefined for typeof
+	public static function getGlob(g:JitGen, ra:Int, slot:Int, forTypeof:Bool) {
+		var d = Masm.scratchOp0;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadPtr(d, g.globalsReg(Masm.scratchPtr), slot * 8);
+		g.branchPtrImm(EQ, d, Val.HOLE(), slow);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.move32Imm(g.argReg(0), slot);
+			g.move32Imm(g.argReg(1), forTypeof ? 1 : 0);
+			g.callHelper(JitA64.H_GLOB_GET);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// Global `slot` = ra, inline only where its whole write state byte (at GLOB_STATE_OFF - slot) is
+	// GLOB_MANY, else through H_GLOB_SET. No write barrier: the globals are a root of every collection.
+	public static function setGlob(g:JitGen, ra:Int, slot:Int, strict:Bool) {
+		var v = g.regOf(ra, Masm.scratchOp0);
+		var gl = g.globalsReg(Masm.scratchPtr);
+		var slow = g.newLabel(), done = g.newLabel();
+		g.branch8(NE, gl, Ir.GLOB_STATE_OFF - slot, Ir.GLOB_MANY, slow);
+		g.storePtr(gl, slot * 8, v);
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.movePtr(g.argReg(1), v); // (first: v may be argReg(0))
+			g.move32Imm(g.argReg(0), slot);
+			g.move32Imm(g.argReg(2), strict ? 1 : 0);
+			g.callHelper(JitA64.H_GLOB_SET);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// ra = a new variable cell holding ra (init) or undefined: bump-allocated from the young generation
+	// (H_CONST_HEAP_CTL), else by H_NEW_CELL
+	public static function newCell(g:JitGen, ra:Int, init:Bool) {
+		var ctl = Masm.scratchPtr, p = Masm.scratchOp0, t = Masm.scratchOp1;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadHelperSlot(ctl, JitA64.H_CONST_HEAP_CTL);
+		g.bumpAlloc(p, ctl, Val.GC_CELL_ALLOC, t, slow);
+		g.movePtrImm(t, ((Val.GC_CELL : I64) << 32) | (Val.GC_CELL_ALLOC : I64));
+		g.storePtr(p, 0, t);
+		if (init) g.storePtr(p, Val.GC_HDR, g.regOf(ra, t));
+		else g.store64Imm(p, Val.GC_HDR, Val.UNDEF());
+		g.add64Imm(p, p, Val.GC_HDR);
+		g.tagPtr(p, p, 7);
+		g.bind(done);
+		g.storeV(ra, p);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (init) g.loadV(g.argReg(0), ra) else g.movePtrImm(g.argReg(0), Val.UNDEF());
+			g.callHelper(JitA64.H_NEW_CELL);
+			g.jump(done);
+		});
+	}
+
+	// ra = its own cell's value in a new cell (a loop's fresh binding), a value not in a cell as it is
+	public static function closeLoc(g:JitGen, ra:Int) {
+		g.loadV(g.argReg(0), ra);
+		g.callHelper(JitA64.H_CLOSE_LOC);
+		g.storeV(ra, Masm.helperRet);
+		g.setKnownInt(ra, false);
+	}
+
+	// ra = the value in the cell rb
+	public static function getCell(g:JitGen, ra:Int, rb:Int) {
+		var p = Masm.scratchPtr, d = Masm.scratchOp0;
+		g.untagKnown(p, g.regOf(rb, d), 7);
+		g.loadPtr(d, p, 0);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// the cell ra = rb, with the write barrier unless rb is known to be an int
+	public static function setCell(g:JitGen, ra:Int, rb:Int) {
+		var p = Masm.scratchPtr;
+		g.untagKnown(p, g.regOf(ra, Masm.scratchOp0), 7);
+		g.storePtr(p, 0, g.regOf(rb, Masm.scratchOp1));
+		if (!g.isKnownInt(rb)) g.emitWb(p);
+	}
+
+	// The cell of this frame's upvalue k, in scratchPtr
+	static function upvalCell(g:JitGen, k:Int):Int {
+		var p = Masm.scratchPtr;
+		g.loadPtr(p, g.frameFnReg(p), Val.FN_UPVALS);
+		g.loadPtr(p, p, k * 8);
+		return p;
+	}
+
+	// ra = upvalue k
+	public static function getUpval(g:JitGen, ra:Int, k:Int) {
+		var d = Masm.scratchOp0;
+		g.loadPtr(d, upvalCell(g, k), 0);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// upvalue k = ra, with the write barrier on its cell unless ra is known to be an int
+	public static function setUpval(g:JitGen, ra:Int, k:Int) {
+		var v = g.regOf(ra, Masm.scratchOp0);
+		var p = upvalCell(g, k);
+		g.storePtr(p, 0, v);
+		if (!g.isKnownInt(ra)) g.emitWb(p);
+	}
+
+	// upvalue k++ (its value unused): an int inline, anything else ToNumber(x) + 1 through H_TO_NUM and
+	// H_ADD
+	public static function incUpval(g:JitGen, k:Int) {
+		var x = Masm.scratchOp0;
+		var slow = g.newLabel(), done = g.newLabel();
+		var p = upvalCell(g, k);
+		g.loadPtr(x, p, 0);
+		g.branchInt(false, x, slow);
+		g.int32OpOvfImm(ADD, x, x, 1, slow); // (the slow path loads it again)
+		g.boxInt32Zx(x, x);
+		g.storePtr(p, 0, x);
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadPtr(g.argReg(0), upvalCell(g, k), 0);
+			g.callHelper(JitA64.H_TO_NUM);
+			g.checkExc();
+			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
+			g.movePtrImm(g.argReg(1), Val.ofInt(1));
+			g.callHelper(JitA64.H_ADD);
+			g.checkExc();
+			var c = upvalCell(g, k); // (the call kept no scratch)
+			g.storePtr(c, 0, Masm.helperRet);
+			g.emitWb(c);
+			g.jump(done);
+		});
+	}
+
+	// ra = this frame's function
+	public static function thisFunc(g:JitGen, ra:Int) {
+		var d = Masm.scratchOp0;
+		g.tagPtr(d, g.frameFnReg(Masm.scratchPtr), 6);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// ra = new.target (the runtime keeps it where H_CONST_NEWTARGET_PTR points)
+	public static function newTarget(g:JitGen, ra:Int) {
+		var p = Masm.scratchPtr, d = Masm.scratchOp0;
+		g.loadHelperSlot(p, JitA64.H_CONST_NEWTARGET_PTR);
+		g.loadPtr(d, p, 0);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// ra = this frame's function's home object
+	public static function homeObject(g:JitGen, ra:Int) {
+		var d = Masm.scratchOp0;
+		g.loadPtr(d, g.frameFnReg(Masm.scratchPtr), Val.FN_HOME);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
 	// all inline, for code already out of line
 	static function boxNumber(g:JitGen, d:Int, fd:Int) {

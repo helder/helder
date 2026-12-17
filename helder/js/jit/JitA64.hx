@@ -1684,13 +1684,6 @@ class JitA64 extends JsMasmA64 {
 		a.cmnI(true, tmp, negTag);
 	}
 
-	// x17 = &write-state byte of global c (Ir.globalState) from the globals base in `base`
-	public static function globStateAddr(a:Asm, base:Int, c:Int) {
-		var k = c - Ir.GLOB_STATE_OFF;
-		if (k < 4096) a.addSubI(2, true, 17, base, k);
-		else { a.movI(true, 17, k, 0); a.addSubR(2, true, 17, base, 17); }
-	}
-
 	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
 
 	function loadF64NoShadow(dt:Int, vreg:Int) {
@@ -1818,6 +1811,15 @@ class JitA64 extends JsMasmA64 {
 			loadVNoShadow(rt, vreg);
 		}
 	}
+
+	// The globals object's slots (R_GLOB where the function keeps it there, else loaded into scratch);
+	// this frame's function
+	function globalsReg(scratch:Int):Int {
+		if (usesGlob) return R_GLOB;
+		ldr64(scratch, R_HELP, H_CONST_GLOBALS * 8);
+		return scratch;
+	}
+	inline function frameFnReg(scratch:Int):Int return R_FN;
 
 	function regOf(vreg:Int, scratch:Int):Int {
 		var sr = findShadow(vreg);
@@ -2511,19 +2513,9 @@ class JitA64 extends JsMasmA64 {
 			case IrOp.NOP:
 
 			case IrOp.MOV:
-				if (isKnownF64(rb)) {
-					if (ra != rb) {
-						var da = getKnownF64Reg(rb, Asm.D0, -1);
-						storeF64(ra, da);
-					}
-				} else {
-					var kb = isKnownInt(rb);
-					if (ra != rb) {
-						var r1 = regOf(rb, 0);
-						storeV(ra, r1);
-					}
-					setKnownInt(ra, kb);
-				}
+				#if (hxmc.arch == "arm64")
+				JitLower.mov(this, ra, rb);
+				#end
 
 			case IrOp.LOAD_K:
 				var v = Mem.getI64(p.consts, c * 8);
@@ -2819,46 +2811,14 @@ class JitA64 extends JsMasmA64 {
 
 			// ---- Globals, Cells, Upvalues ----
 			case IrOp.GET_GLOB | IrOp.GET_GLOB_UNDEF:
-				if (usesGlob) ldr64(0, R_GLOB, c * 8)
-				else { ldr64(16, R_HELP, H_CONST_GLOBALS * 8); ldr64(0, 16, c * 8); }
-				movI64(16, Val.HOLE());
-				var slow = a.newLabel(), done = a.newLabel();
-				a.cmpR(true, 0, 16);
-				a.bcond(Asm.EQ, slow);
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-				var forTypeof = op == IrOp.GET_GLOB_UNDEF ? 1 : 0;
-				addCold(() -> {
-					// (an accessor of the global object: its getter; else a ReferenceError, or undefined for typeof)
-					a.bind(slow);
-					a.movI(false, 0, c, 0);
-					a.movI(false, 1, forTypeof, 0);
-					callHelper(H_GLOB_GET); checkExc();
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.getGlob(this, ra, c, op == IrOp.GET_GLOB_UNDEF);
+				#end
 
 			case IrOp.SET_GLOB:
-				// inline only where the write state is GLOB_MANY (no attribute bits): else hGlobSet
-				var r1 = regOf(ra, 0);
-				var base = usesGlob ? R_GLOB : 16;
-				if (!usesGlob) ldr64(16, R_HELP, H_CONST_GLOBALS * 8);
-				var slow = a.newLabel(), done = a.newLabel();
-				globStateAddr(a, base, c);
-				a.ldst(true, 1, false, false, 17, 17, 0);
-				a.cmpI(false, 17, Ir.GLOB_MANY);
-				a.bcond(Asm.NE, slow);
-				str64(r1, base, c * 8);
-				a.bind(done);
-				var strict = p.strict ? 1 : 0;
-				addCold(() -> {
-					a.bind(slow);
-					if (r1 != 1) a.movR(true, 1, r1);
-					a.movI(false, 0, c, 0);
-					a.movI(false, 2, strict, 0);
-					callHelper(H_GLOB_SET); checkExc();
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.setGlob(this, ra, c, p.strict);
+				#end
 
 			case IrOp.GLOBAL_DECL:
 				flushPins();
@@ -2869,77 +2829,33 @@ class JitA64 extends JsMasmA64 {
 				callHelper(H_GLOB_DECL); checkExc();
 
 			case IrOp.NEW_CELL | IrOp.NEW_CELL_UNINIT:
-				var slow = a.newLabel(), done = a.newLabel();
-				if (op == IrOp.NEW_CELL) loadV(0, ra) else movI64(0, Val.UNDEF());
-				ldr64(16, R_HELP, H_CONST_HEAP_CTL * 8);
-				a.pair(true, 1, 17, 16, 0, 0); // x1 = bump, x17 = limit
-				a.addSubI(0, true, 2, 1, Val.GC_CELL_ALLOC);
-				a.cmpR(true, 2, 17);
-				a.bcond(Asm.HI, slow);
-				str64(2, 16, Val.HCTL_BUMP);
-				a.movI(true, 17, Val.GC_CELL_ALLOC, Val.GC_CELL);
-				str64(17, 1, 0);
-				str64(0, 1, Val.GC_HDR);
-				a.addSubI(0, true, 0, 1, Val.GC_HDR);
-				movI64(16, Val.TAG_CELL());
-				a.logicR(1, true, 0, 0, 16);
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-				addCold(() -> {
-					a.bind(slow);
-					callHelper(H_NEW_CELL);
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.newCell(this, ra, op == IrOp.NEW_CELL);
+				#end
 			case IrOp.CLOSE_LOC:
-				loadV(0, ra); callHelper(H_CLOSE_LOC); storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.closeLoc(this, ra);
+				#end
 			case IrOp.GET_CELL:
-				loadV(0, rb);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				ldr64(0, 16, 0);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.getCell(this, ra, rb);
+				#end
 			case IrOp.SET_CELL:
-				loadV(0, ra); loadV(1, rb);
-				a.logicI(0, true, 16, 0, -1, 0xFFFF);
-				str64(1, 16, 0);
-				if (!isKnownInt(rb)) emitWb(16);
+				#if (hxmc.arch == "arm64")
+				JitLower.setCell(this, ra, rb);
+				#end
 			case IrOp.GET_UPVAL:
-				ldr64(16, R_FN, Val.FN_UPVALS);
-				ldr64(16, 16, c * 8);
-				ldr64(0, 16, 0);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.getUpval(this, ra, c);
+				#end
 			case IrOp.SET_UPVAL:
-				var r1 = regOf(ra, 0);
-				ldr64(16, R_FN, Val.FN_UPVALS);
-				ldr64(16, 16, c * 8);
-				str64(r1, 16, 0);
-				if (!isKnownInt(ra)) emitWb(16);
+				#if (hxmc.arch == "arm64")
+				JitLower.setUpval(this, ra, c);
+				#end
 			case IrOp.INC_UPVAL:
-				ldr64(16, R_FN, Val.FN_UPVALS);
-				ldr64(16, 16, c * 8);
-				ldr64(0, 16, 0);
-				var slow = a.newLabel(), done = a.newLabel();
-				a.cmpR(true, 0, R_TINT);
-				a.bcond(Asm.LO, slow);
-				a.addSubI(1, false, 2, 0, 1);
-				a.bcond(Asm.VS, slow);
-				a.logicR(1, true, 0, 2, R_TINT);
-				str64(0, 16, 0);
-				a.bind(done);
-				addCold(() -> {
-					a.bind(slow);
-					callHelper(H_TO_NUM); checkExc(); // x++ is ToNumber(x) + 1, never a string concat
-					movI64(1, Val.ofInt(1));
-					callHelper(H_ADD); checkExc();
-					ldr64(16, R_FN, Val.FN_UPVALS);
-					ldr64(16, 16, c * 8);
-					str64(0, 16, 0);
-					emitWb(16);
-					a.bLabel(done);
-				});
+				#if (hxmc.arch == "arm64")
+				JitLower.incUpval(this, c);
+				#end
 			case IrOp.CLOSURE:
 				var childP = Ir.protos[c];
 				var nup = childP.closureVars.length;
@@ -3086,16 +3002,14 @@ class JitA64 extends JsMasmA64 {
 				});
 
 			case IrOp.THIS_FUNC:
-				movI64(16, Val.TAG_FN());
-				a.logicR(1, true, 0, R_FN, 16);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.thisFunc(this, ra);
+				#end
 
 			case IrOp.NEW_TARGET:
-				ldr64(16, R_HELP, H_CONST_NEWTARGET_PTR * 8);
-				ldr64(0, 16, 0);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.newTarget(this, ra);
+				#end
 
 			case IrOp.CHECK_CTOR:
 				var badL = a.newLabel(), okL = a.newLabel();
@@ -3113,9 +3027,9 @@ class JitA64 extends JsMasmA64 {
 				});
 
 			case IrOp.HOME_OBJECT:
-				ldr64(0, R_FN, Val.FN_HOME);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.homeObject(this, ra);
+				#end
 
 			case IrOp.SET_HOME_OBJ:
 				var rFn = regOf(rb, 1);
