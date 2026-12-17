@@ -3739,9 +3739,11 @@ class JitA64 extends JsMasmA64 {
 				a.bind(r1Dbl);
 				a.cmpR(true, r1, R_TMIN);
 				a.bcond(Asm.HS, slow);
+				a.tbz(r1, 63, slow, true); // negative or -0 (whose result is -0) -> slow
 				a.fmovFromGpr(Asm.D0, r1);
 				a.fcvtzs(true, 2, Asm.D0); // x2 = int64(f)
-				a.tbz(2, 63, slow, true);  // negative -> slow
+				a.cmnI(true, 2, 1);
+				a.bcond(Asm.VS, slow);     // saturated (2^63 or more) -> slow
 				a.scvtf(true, Asm.D0 + 1, 2);
 				a.fcmp(Asm.D0, Asm.D0 + 1);
 				a.bcond(Asm.NE, slow);     // not exact integer -> slow
