@@ -191,6 +191,7 @@ class JitA64 extends JsMasmA64 {
 	public static inline var H_CONST_GLOBALS       = 65;
 	public static inline var H_CONST_NEWTARGET_PTR = 66;
 	public static inline var H_DEOPT_EXIT          = 67; // (save area, table) a Tier-2 deopt exit: see Deopt.exit
+	public static inline var H_CONST_FN_PROTO      = 68; // Function.prototype (Rt.fnProto)
 	public static inline var H_REGEXP              = 70;
 	public static inline var H_RX_EXEC             = 71;
 	public static inline var H_STR_REPLACE         = 72;
@@ -397,6 +398,7 @@ class JitA64 extends JsMasmA64 {
 		Mem.setPtr(helpersTable, H_CONST_REG_LIMIT * 8, Mem.stack(8).add(-(4 * 1024 * 1024)));
 		Mem.setPtr(helpersTable, H_CONST_EPOCH_PTR * 8, Heap.protoEpochPtr);
 		Mem.setI64(helpersTable, H_CONST_ARR_PROTO * 8, Rt.arrProto);
+		Mem.setI64(helpersTable, H_CONST_FN_PROTO * 8, Rt.fnProto);
 		Mem.setPtr(helpersTable, H_CONST_GLOBALS * 8, Ir.globals);
 		Mem.setPtr(helpersTable, H_CONST_NEWTARGET_PTR * 8, Vm.curNewTargetPtr);
 		Mem.setPtr(helpersTable, H_DEOPT_EXIT * 8, Callback.addr(Deopt.exit));
@@ -1183,9 +1185,8 @@ class JitA64 extends JsMasmA64 {
 	@:hxmc.callback static function hThrowCtorRet():I64 {
 		return Rt.throwError("TypeError", "Derived constructors may only return object or undefined");
 	}
-	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64):I64 {
-		return (pr == Val.NULL() || pr == Val.UNDEF()) ? Val.UNDEF() : Rt.getElemIC(pr, kv, Ptr.nil());
-	}
+	// super[kv] with the home object's prototype pr, read with recv (this) as the receiver
+	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64, recv:I64):I64 return Rt.getSuperVal(pr, kv, recv);
 	@:hxmc.callback static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
 	@:hxmc.callback static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
 	@:hxmc.callback static function hRegExp(pat:I64, flags:I64):I64 return RegExpRt.makeFromVals(pat, flags);
@@ -2973,9 +2974,13 @@ class JitA64 extends JsMasmA64 {
 
 			// ---- Calls, Constructors, Builtins & Returns ----
 			case IrOp.CALL:
-				emitCall(pc, ra, rb, c & 0xFF, c >>> 8, false);
+				#if (hxmc.arch == "arm64")
+				JitLower.call(this, pc, ra, rb, c & 0xFF, c >>> 8, false);
+				#end
 			case IrOp.CALL_METHOD:
-				emitCall(pc, ra, rb, c & 0xFF, c >>> 8, true);
+				#if (hxmc.arch == "arm64")
+				JitLower.call(this, pc, ra, rb, c & 0xFF, c >>> 8, true);
+				#end
 			case IrOp.CALL_NEW:
 				emitCallNew(ra, rb, c & 0xFF, c >>> 8);
 			case IrOp.RET:
@@ -3390,157 +3395,35 @@ class JitA64 extends JsMasmA64 {
 		a.bLabel(done);
 	}
 
-	// ---- Direct Native JS-to-JS Calls & Inlined Builtins ----
-	function emitCall(pc:Int, ra:Int, rb:Int, nargs:Int, cicIdx:Int, isMethod:Bool) {
-		var cic = p.callIcs.add(cicIdx * Val.CIC_SIZE);
-		var targetPid = Mem.getI32(cic, Val.CIC_PID);
-		var fnReg = isMethod ? (rb + 1) : rb;
-		var argBase = isMethod ? (rb + 2) : (rb + 1);
-
-		// 0) Fused GET_PROP + CALL_METHOD builtin (zero fnReg store/reload, zero guardBuiltin!)
-		if (isMethod && fusedCallBid.exists(pc)) {
-			var bid = fusedCallBid.get(pc);
-			var picIdx = fusedCallPic.get(pc);
-			if (tryEmitFusedMethodBuiltin(pc, bid, picIdx, ra, rb, argBase, nargs, cic)) return;
-		}
-		epochChecked = false;
-		// 1) Inline hot builtins when CallIC is monomorphic!
-		if (targetPid < -2) {
-			var bid = -(targetPid + 1);
-			if (tryEmitInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
-		}
-		// 1b) Speculatively inline hot builtins on cold OSR/early-compiled arms (guarded by exact builtin ID!)
-		if (targetPid == -1 && isMethod) {
-			// Scan back up to 8 instructions for `GET_PROP fnReg, ...`
-			var scan = pc - 1;
-			var lim = pc > 8 ? pc - 8 : 0;
-			while (scan >= lim) {
-				var sw0 = Mem.getI32(p.ins, scan * 8);
-				if ((sw0 & 0xFF) == IrOp.GET_PROP && ((sw0 >>> 8) & 0xFFF) == fnReg) {
-					var picIdx = Mem.getI32(p.ins, scan * 8 + 4);
-					var pname = Mem.getPtr(p.propIcs, picIdx * Val.PIC_SIZE + Val.PIC_NAME);
-					var pstr = Heap.toHx(pname);
-					var specBid = if (pname == Rt.sPush && nargs == 1) Rt.B_ARR_PUSH
-						else if (pname == Rt.sPop && nargs == 0) Rt.B_ARR_POP
-						else if (pname == Rt.sCharCodeAt && nargs == 1) Rt.B_STR_CHARCODEAT
-						else if (pname == Rt.sCharAt && nargs == 1) Rt.B_STR_CHARAT
-						else if (pname == Rt.sImul && nargs == 2) Rt.B_MATH_IMUL
-						else if (pstr == "floor" && nargs == 1) Rt.B_MATH_FLOOR
-						else if (pstr == "ceil" && nargs == 1) Rt.B_MATH_CEIL
-						else if (pstr == "round" && nargs == 1) Rt.B_MATH_ROUND
-						else if (pstr == "trunc" && nargs == 1) Rt.B_MATH_TRUNC
-						else if (pstr == "sqrt" && nargs == 1) Rt.B_MATH_SQRT
-						else if (pstr == "abs" && nargs == 1) Rt.B_MATH_ABS
-						else if (pstr == "sin" && nargs == 1) Rt.B_MATH_SIN
-						else if (pstr == "cos" && nargs == 1) Rt.B_MATH_COS
-						else if (pstr == "min" && nargs == 2) Rt.B_MATH_MIN
-						else if (pstr == "max" && nargs == 2) Rt.B_MATH_MAX
-						else if (pstr == "pow" && nargs == 2) Rt.B_MATH_POW
-						else 0;
-					if (specBid > 0 && tryEmitInlineBuiltin(specBid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
-					break;
-				}
-				scan--;
-			}
-		}
-
-		// 2) Direct Inlining or Native JS-to-JS call when CallIC is monomorphic JS function!
-		if (targetPid >= 0) {
-			var cp = Ir.protos[targetPid];
-			if ((isEligible(cp) || (cp.virtualArgs && nargs <= 8)) && !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor) {
-				// Trigger eager compile of callee if not yet compiled (recursive safe: check state!)
-				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
-				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
-					calleeEntry = compileFn(cp);
-				}
-				// Even self-recursion (`cp.id == p.id`) works via `cp.meta->jitEntry` loaded dynamically!
-				var slow = a.newLabel(), done = a.newLabel();
-				loadV(1, fnReg);
-				checkTag(1, 6); // T_FN (-6)
-				a.bcond(Asm.NE, slow);
-				a.logicI(0, true, 1, 1, -1, 0xFFFF); // x1 = Fn*
-				a.ldst(true, 4, false, false, 16, 1, Val.FN_PROTO_ID);
-				if (targetPid < 4096) a.cmpI(false, 16, targetPid);
-				else { a.movI(false, 17, targetPid, 0); a.cmpR(false, 16, 17); }
-				a.bcond(Asm.NE, slow);
-
-				// Load callee native entry dynamically from FnMeta so tier-2 recompiles take effect immediately!
-				ldr64(16, 1, Val.FN_META);
-				ldr64(17, 16, Val.FM_ENTRY);
-				if (calleeEntry.isNull()) a.cbz(true, 17, slow);
-
-				// Allocate callee register frame right on native ARM64 stack (zero overlap with Vm.regStack!)
-				var fbytes = (cp.numRegs * 8 + 15) & ~15;
-				subSp(fbytes);
-				a.movSp(0, Asm.SP);
-
-				// Copy args into callee frame [x0, #0..]
-				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-				for (i in 0...copyN) {
-					loadV(2, argBase + i);
-					str64(2, 0, i * 8);
-				}
-				if (copyN < cp.localCount) {
-					movI64(2, Val.UNDEF());
-					for (i in copyN...cp.localCount) str64(2, 0, i * 8);
-				}
-				if (cp.virtualArgs) {
-					for (i in 0...nargs) {
-						loadV(2, argBase + i);
-						str64(2, 0, (cp.vaBaseReg + i) * 8);
-					}
-					movI64(2, Val.ofInt(nargs));
-					str64(2, 0, cp.vaLenReg * 8);
-				}
-				// Set callee `this`
-				if (isMethod) { loadV(2, rb); str64(2, 0, cp.thisReg * 8); }
-				else { movI64(2, Val.UNDEF()); str64(2, 0, cp.thisReg * 8); }
-
-				// Direct ARM64 call! (x0=calleeRegs, x1=calleeFn, x2=globals, x3=helpers)
-				loadGlobalsReg(2);
-				a.movR(true, 3, R_HELP);
-				a.blr(17);
-				addSp(fbytes);
-				checkExc();
-				clearShadow();
-				a.bind(done);
-				storeV(ra, 0);
-				setKnownInt(ra, false);
-
-				addCold(() -> {
-					a.bind(slow);
-					if (nargs <= 6) {
-						var realSlow = a.newLabel();
-						emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, realSlow, done);
-						a.bind(realSlow);
-					}
-					emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic);
-					a.bLabel(done);
-				});
-				return;
-			}
-		}
-
-		// 3) Direct Polymorphic JS-to-JS call (ANY already-JIT'd JS function, zero C-callback!)
-		if (nargs <= 6) {
-			var slow = a.newLabel(), done = a.newLabel();
-			emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
-			a.bind(done);
-			storeV(ra, 0);
-			setKnownInt(ra, false);
-			addCold(() -> {
-				a.bind(slow);
-				emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic);
-				a.bLabel(done);
-			});
-			return;
-		}
-
-		// Generic call via helper
-		emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic);
-		storeV(ra, 0);
-		setKnownInt(ra, false);
+	// JitLower.call's: the register keeping the callee's Fn* while its frame is filled (its argument
+	// register), the one values go through into the frame, the most registers a direct call's frame has
+	static inline var callFnReg = 1;
+	static inline var callTmp = 2;
+	static inline var maxCallRegs = 0x7FFFFFFF;
+	// A callee's register frame of bytes on the native stack, its slot i
+	inline function callFrameEnter(bytes:Int) subSp(bytes);
+	inline function callFrameLeave(bytes:Int) addSp(bytes);
+	inline function storeCallFrame(i:Int, r:Int) str64(r, Asm.SP, i * 8);
+	// Calls the JS function whose Fn* is in f at its FM_ENTRY with (the frame, Fn*, globals, helpers)
+	function callJs(f:Int) {
+		ldr64(16, f, Val.FN_META);
+		ldr64(17, 16, Val.FM_ENTRY);
+		a.movSp(0, Asm.SP);
+		if (f != 1) a.movR(true, 1, f);
+		loadGlobalsReg(2);
+		a.movR(true, 3, R_HELP);
+		a.blr(17);
 	}
+	// (after a call: the values cached in registers are gone)
+	inline function afterJsCall() clearShadow();
+	// (a call may change prototypes: their epoch is checked again)
+	inline function forgetProtoEpoch() epochChecked = false;
+	inline function callSlow(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr)
+		emitCallSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+	inline function tryFusedBuiltin(pc:Int, bid:Int, picIdx:Int, ra:Int, rb:Int, argBase:Int, nargs:Int, cic:Ptr):Bool
+		return tryEmitFusedMethodBuiltin(pc, bid, picIdx, ra, rb, argBase, nargs, cic);
+	inline function tryInlineBuiltin(bid:Int, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr):Bool
+		return tryEmitInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic);
 
 	function emitCallSlow(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr) {
 		if (inlineFpOff == 0) flushPins();

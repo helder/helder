@@ -1611,8 +1611,10 @@ class JitLower {
 	}
 
 	// The kinds a GET tries, in order: the one kind seen (an int array's next kind, a packed array of
-	// values' holey one, too), else holey arrays' first where only those were seen, else ints' first
+	// values' holey one, too), else holey arrays' first where only those were seen, else ints' first;
+	// where none were seen (a cold site, which Tier 2 takes over when hot) ints, doubles and values only
 	static function getKinds(kinds:Int):Array<Int> {
+		if (kinds == 0) return [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL];
 		if (kinds == 1 << Val.ELEM_INT) return [Val.ELEM_INT, Val.ELEM_DBL];
 		if (kinds == 1 << Val.ELEM_VAL) return [Val.ELEM_VAL, Val.ELEM_HOLEY];
 		for (k in [Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY_INT, Val.ELEM_F64, Val.ELEM_I32, Val.ELEM_U8])
@@ -1653,14 +1655,14 @@ class JitLower {
 	}
 
 	// ra = rb[rk] through its element IC eicIdx: a string's Latin-1 char where only strings were seen; an
-	// array's element by the kinds seen (where none were, recording the kind met, and an object's keyed
-	// property out of line); a dictionary object's integer-keyed slot; an object's keyed property
+	// array's element by the kinds seen (where none were, recording the kind met); a dictionary object's
+	// integer-keyed slot; an object's keyed property
 	public static function getElem(g:JitGen, ra:Int, rb:Int, rk:Int, eicIdx:Int) {
 		var eic = g.p.elemIcs.add(eicIdx * Val.EIC_SIZE);
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
 		var d = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
 		var slow = g.newLabel(), done = g.newLabel();
-		var ix:Null<ElemIndex> = null, keyed = false;
+		var ix:Null<ElemIndex> = null;
 		if (kinds == Val.EIC_BIT_STR) {
 			var rope = g.newLabel(), back = g.newLabel();
 			var x = g.regOf(rb, d);
@@ -1707,7 +1709,6 @@ class JitLower {
 			if (kinds == 0) {
 				// a cold site: the kind met, for Tier 2
 				recordKind(g, eic, t, d, Masm.scratchOp2);
-				keyed = true;
 			}
 			for (n in 0...order.length) {
 				var last = n == order.length - 1;
@@ -1746,11 +1747,6 @@ class JitLower {
 		g.addCold(() -> {
 			if (ix != null) elemIndexCold(g, ix, slow);
 			g.bind(slow);
-			if (keyed) {
-				var call = g.newLabel();
-				g.emitDynKeyedGetElem(rb, rk, eic, call, done);
-				g.bind(call);
-			}
 			getElemCall(g, rb, rk, eic);
 			if (Masm.helperRet != d) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
@@ -1794,15 +1790,15 @@ class JitLower {
 	}
 
 	// ra[rb] = rv through its element IC eicIdx: into an array by the kinds seen (where none were,
-	// recording the kind met, and an object's keyed property out of line); a dictionary object's
-	// integer-keyed slot; an object's keyed property
+	// recording the kind met, and ints, doubles and values only); a dictionary object's integer-keyed
+	// slot; an object's keyed property
 	public static function setElem(g:JitGen, ra:Int, rb:Int, rv:Int, eicIdx:Int) {
 		var eic = g.p.elemIcs.add(eicIdx * Val.EIC_SIZE);
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
 		var x0 = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
 		var kVal = g.isKnownInt(rv);
 		var slow = g.newLabel(), done = g.newLabel();
-		var ix:Null<ElemIndex> = null, keyed = false;
+		var ix:Null<ElemIndex> = null;
 		if ((kinds & Val.EIC_BIT_OBJ) == 0) {
 			var x = g.regOf(ra, x0);
 			g.branchTag(NE, x, 5, slow);
@@ -1824,11 +1820,11 @@ class JitLower {
 				if (kinds == 0) {
 					// a cold site: the kind met, for Tier 2 (x0 is the array's again for the barrier)
 					recordKind(g, eic, t, x0, Masm.scratchOp2);
-					keyed = true;
 					if (x == x0) x = g.regOf(ra, x0);
 				}
 				var v = g.regOf(rv, Masm.scratchOp2);
-				var order = kinds == 1 << Val.ELEM_DBL ? [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL]
+				var order = kinds == 0 ? [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL]
+					: kinds == 1 << Val.ELEM_DBL ? [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL]
 					: kinds == 1 << Val.ELEM_VAL || kinds == 1 << Val.ELEM_HOLEY ? [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL]
 					: [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL];
 				for (n in 0...order.length) {
@@ -1883,11 +1879,6 @@ class JitLower {
 		g.addCold(() -> {
 			if (ix != null) elemIndexCold(g, ix, slow);
 			g.bind(slow);
-			if (keyed) {
-				var call = g.newLabel();
-				g.emitDynKeyedSetElem(ra, rb, rv, eic, call, done);
-				g.bind(call);
-			}
 			setElemCall(g, ra, rb, rv, eic);
 			g.jump(done);
 		});
@@ -1921,7 +1912,9 @@ class JitLower {
 			case IrOp.DEL_ELEM: helperCall(g, JitA64.H_DEL_ELEM, ra, rb, c, -1, -1, true);
 			case IrOp.INSTANCEOF: helperCall(g, JitA64.H_INSTOF, ra, rb, c, -1, -1, true);
 			case IrOp.IN_OP: helperCall(g, JitA64.H_IN_OP, ra, rb, c, -1, -1, true);
-			case IrOp.GET_SUPER_VAL: helperCall(g, JitA64.H_GET_SUPER_VAL, ra, rb, c, -1, -1, true);
+			case IrOp.GET_SUPER_VAL:
+				// (the receiver: ra before the op, this)
+				helperCall(g, JitA64.H_GET_SUPER_VAL, ra, rb, c, ra, -1, true);
 			case IrOp.REGEXP: helperCall(g, JitA64.H_REGEXP, ra, rb, c, -1, -1, true);
 			case IrOp.APPEND_ARR: helperCall(g, JitA64.H_APPEND_ARR, c, ra, rb, -1, -1, true);
 			case IrOp.DEF_ARR_EL: helperCall(g, JitA64.H_DEF_ELEM, -1, ra, rb, c, -1, true);
@@ -2003,19 +1996,30 @@ class JitLower {
 					g.jump(done);
 				});
 			case IrOp.GET_SUPER:
-				// ra = the prototype of rb (a function, an object or an array), else (or none) null
-				var d = Masm.scratchOp0, o = JitGen.tmp0, none = g.newLabel(), got = g.newLabel(), done = g.newLabel();
+				// ra = the prototype of rb, else null: an object's or an array's (none: null); a function's as
+				// Rt.fnProtoOf has it (an object or a function; the hole: null; else Function.prototype)
+				var d = Masm.scratchOp0, o = JitGen.tmp0, t = JitGen.tmp1;
+				var notFn = g.newLabel(), notObj = g.newLabel(), got = g.newLabel(), none = g.newLabel(), done = g.newLabel();
 				var v = g.regOf(rb, Masm.scratchOp1);
-				for (k in [{tag: 6, off: Val.FN_PROTO}, {tag: 4, off: Val.OBJ_PROTO}, {tag: 5, off: Val.ARR_PROTO}]) {
-					var next = k.tag == 5 ? none : g.newLabel();
-					g.branchTag(NE, v, k.tag, next);
-					g.untagKnown(o, v, k.tag);
-					g.loadPtr(d, o, k.off);
-					if (k.tag != 5) {
-						g.jump(got);
-						g.bind(next);
-					}
-				}
+				g.branchTag(NE, v, 6, notFn);
+				g.untagKnown(o, v, 6);
+				g.loadPtr(d, o, Val.FN_PROTO);
+				g.branchTag(EQ, d, 4, done);
+				g.branchTag(EQ, d, 6, done);
+				g.movePtrImm(t, Val.HOLE());
+				g.cmp64(d, t);
+				g.branchFlags(EQ, none);
+				g.loadHelperSlot(d, JitA64.H_CONST_FN_PROTO);
+				g.jump(done);
+				g.bind(notFn);
+				g.branchTag(NE, v, 4, notObj);
+				g.untagKnown(o, v, 4);
+				g.loadPtr(d, o, Val.OBJ_PROTO);
+				g.jump(got);
+				g.bind(notObj);
+				g.branchTag(NE, v, 5, none);
+				g.untagKnown(o, v, 5);
+				g.loadPtr(d, o, Val.ARR_PROTO);
 				g.bind(got);
 				g.branchTestPtr(NE, d, done);
 				g.bind(none);
@@ -2024,16 +2028,141 @@ class JitLower {
 				g.storeV(ra, d);
 				g.setKnownInt(ra, false);
 			case IrOp.SET_HOME_OBJ:
-				// a method's home object (rb: the method) = ra
+				// a method's home object (rb: the method) = ra, and the barrier for the method
 				var skip = g.newLabel(), f = JitGen.tmp0, v = Masm.scratchOp0;
 				var fv = g.regOf(rb, Masm.scratchOp1);
 				g.branchTag(NE, fv, 6, skip);
 				g.untagKnown(f, fv, 6);
 				g.storePtr(f, Val.FN_HOME, g.regOf(ra, v));
+				g.emitWb(f);
 				g.bind(skip);
 			default:
 				throw 'JitLower.helperOp: op $op';
 		}
+	}
+
+	// The builtin a cold method call (its IC saw no callee) speculates on, from the GET_PROP of fnReg
+	// within the 8 ops before pc (0: none); each processor inlines those it can, else calls
+	static function speculatedBuiltin(g:JitGen, pc:Int, fnReg:Int, nargs:Int):Int {
+		var scan = pc - 1, lim = pc > 8 ? pc - 8 : 0;
+		while (scan >= lim) {
+			var w = Mem.getI32(g.p.ins, scan * 8);
+			if ((w & 0xFF) == IrOp.GET_PROP && ((w >>> 8) & 0xFFF) == fnReg) {
+				var picIdx = Mem.getI32(g.p.ins, scan * 8 + 4);
+				var name = Mem.getPtr(g.p.propIcs, picIdx * Val.PIC_SIZE + Val.PIC_NAME);
+				if (name == Rt.sPush && nargs == 1) return Rt.B_ARR_PUSH;
+				if (name == Rt.sPop && nargs == 0) return Rt.B_ARR_POP;
+				if (name == Rt.sCharCodeAt && nargs == 1) return Rt.B_STR_CHARCODEAT;
+				if (name == Rt.sCharAt && nargs == 1) return Rt.B_STR_CHARAT;
+				if (name == Rt.sIsArray && nargs == 1) return Rt.B_ARR_ISARRAY;
+				if (name == Rt.sSubstring && nargs == 1) return Rt.B_STR_SUBSTRING;
+				if (name == Rt.sImul && nargs == 2) return Rt.B_MATH_IMUL;
+				return switch Heap.toHx(name) {
+					case "floor" if (nargs == 1): Rt.B_MATH_FLOOR;
+					case "ceil" if (nargs == 1): Rt.B_MATH_CEIL;
+					case "round" if (nargs == 1): Rt.B_MATH_ROUND;
+					case "trunc" if (nargs == 1): Rt.B_MATH_TRUNC;
+					case "sqrt" if (nargs == 1): Rt.B_MATH_SQRT;
+					case "abs" if (nargs == 1): Rt.B_MATH_ABS;
+					case "sin" if (nargs == 1): Rt.B_MATH_SIN;
+					case "cos" if (nargs == 1): Rt.B_MATH_COS;
+					case "min" if (nargs == 2): Rt.B_MATH_MIN;
+					case "max" if (nargs == 2): Rt.B_MATH_MAX;
+					case "pow" if (nargs == 2): Rt.B_MATH_POW;
+					case _: 0;
+				}
+			}
+			scan--;
+		}
+		return 0;
+	}
+
+	// ra = a call of rb (CALL_METHOD: of rb + 1 with rb as this) with nargs arguments after it, through
+	// its call IC cicIdx: a builtin inlined (fused with the GET_PROP before it, seen by the IC, or
+	// speculated on at a cold method call); a direct call of the one JS function the IC saw, into a
+	// frame on the native stack; any compiled JS function's (up to 6 arguments); else H_CALL / H_CALL_METH
+	public static function call(g:JitGen, pc:Int, ra:Int, rb:Int, nargs:Int, cicIdx:Int, isMethod:Bool) {
+		var cic = g.p.callIcs.add(cicIdx * Val.CIC_SIZE);
+		var targetPid = Mem.getI32(cic, Val.CIC_PID);
+		var fnReg = isMethod ? rb + 1 : rb;
+		var argBase = fnReg + 1;
+		if (isMethod && g.fusedCallBid.exists(pc)) {
+			if (g.tryFusedBuiltin(pc, g.fusedCallBid.get(pc), g.fusedCallPic.get(pc), ra, rb, argBase, nargs, cic)) return;
+		}
+		g.forgetProtoEpoch();
+		if (targetPid <= -3 && g.tryInlineBuiltin(-(targetPid + 1), ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
+		if (targetPid == -1 && isMethod) {
+			var bid = speculatedBuiltin(g, pc, fnReg, nargs);
+			if (bid > 0 && g.tryInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
+		}
+		var slow = g.newLabel(), done = g.newLabel();
+		var direct = false;
+		var cp = targetPid >= 0 && targetPid < Ir.protos.length ? Ir.protos[targetPid] : null;
+		if (cp != null && (JitA64.isEligible(cp) || (cp.virtualArgs && nargs <= 8)) && cp.numRegs <= JitGen.maxCallRegs
+			&& !cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor) {
+			// (compiled now if it is not yet: a recursive call finds its entry when it runs)
+			direct = true;
+			var entry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
+			if (entry.isNull() && cp.id != g.p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) entry = JitGen.compileFn(cp);
+			var f = JitGen.callFnReg, t = JitGen.callTmp;
+			var fv = g.regOf(fnReg, f);
+			g.branchTag(NE, fv, 6, slow);
+			g.untagKnown(f, fv, 6);
+			g.branch32(NE, f, Val.FN_PROTO_ID, targetPid, slow);
+			if (entry.isNull()) {
+				var e = Masm.scratchTmp;
+				g.loadPtr(e, f, Val.FN_META);
+				g.loadPtr(e, e, Val.FM_ENTRY);
+				g.branchTestPtr(EQ, e, slow);
+			}
+			// the callee's registers: its arguments, undefined up to its locals, its virtual arguments, this
+			var bytes = (cp.numRegs * 8 + 15) & ~15;
+			g.callFrameEnter(bytes);
+			var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+			for (i in 0...copyN) {
+				g.loadV(t, argBase + i);
+				g.storeCallFrame(i, t);
+			}
+			if (copyN < cp.localCount) {
+				g.movePtrImm(t, Val.UNDEF());
+				for (i in copyN...cp.localCount) g.storeCallFrame(i, t);
+			}
+			if (cp.virtualArgs) {
+				for (i in 0...nargs) {
+					g.loadV(t, argBase + i);
+					g.storeCallFrame(cp.vaBaseReg + i, t);
+				}
+				g.movePtrImm(t, Val.ofInt(nargs));
+				g.storeCallFrame(cp.vaLenReg, t);
+			}
+			if (isMethod) g.loadV(t, rb) else g.movePtrImm(t, Val.UNDEF());
+			g.storeCallFrame(cp.thisReg, t);
+			// (the entry FM_ENTRY has when the call runs: Tier 2's, once it replaces this one)
+			g.callJs(f);
+			g.callFrameLeave(bytes);
+			g.checkExc();
+			g.afterJsCall();
+		} else if (nargs <= 6) {
+			g.emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
+		} else {
+			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+			g.storeV(ra, Masm.helperRet);
+			g.setKnownInt(ra, false);
+			return;
+		}
+		g.bind(done);
+		g.storeV(ra, Masm.helperRet);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (direct && nargs <= 6) {
+				var call = g.newLabel();
+				g.emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, call, done);
+				g.bind(call);
+			}
+			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+			g.jump(done);
+		});
 	}
 
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
