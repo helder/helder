@@ -958,10 +958,8 @@ class JitA64 extends JsMasmA64 {
 		return Val.UNDEF();
 	}
 	@:hxmc.callback static function hDefElem(obj:I64, key:I64, val:I64):I64 return Rt.defineElem(obj, key, val);
-	@:hxmc.callback static function hArrPush(arrVal:I64, val:I64):I64 {
-		if (!Val.isArr(arrVal)) return Val.ofInt(0);
-		return Val.ofInt(Heap.arrPush(Val.asPtr(arrVal), val));
-	}
+	// Array.prototype.push of one value (both tiers reach it only for an array without slow elements)
+	@:hxmc.callback static function hArrPush(arrVal:I64, val:I64):I64 return Rt.pushOne(arrVal, val);
 	@:hxmc.callback static function hArrPop(arrVal:I64):I64 {
 		if (!Val.isArr(arrVal)) return Val.UNDEF();
 		return Heap.arrPop(Val.asPtr(arrVal));
