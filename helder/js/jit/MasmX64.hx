@@ -390,6 +390,8 @@ class MasmX64 {
 	}
 	inline function sqrtF64(fd:Int, fs:Int) a.sdRR(0x51, fd, fs);
 	inline function floorF64(fd:Int, fs:Int) a.roundsd(fd, fs, 9);
+	inline function ceilF64(fd:Int, fs:Int) a.roundsd(fd, fs, 10);
+	inline function truncF64(fd:Int, fs:Int) a.roundsd(fd, fs, 11);
 	// fd = the lesser (isMax: greater) of x and y, NaN if either is, -0 below +0 (built in XMM0, through
 	// RAX and RCX; y is not XMM0)
 	function minMaxF64(isMax:Bool, fd:Int, x:Int, y:Int) {

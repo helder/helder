@@ -407,6 +407,8 @@ class MasmA64 {
 	inline function absF64(fd:Int, fs:Int) a.fop1(1, fd, fs);
 	inline function sqrtF64(fd:Int, fs:Int) a.fop1(3, fd, fs);
 	inline function floorF64(fd:Int, fs:Int) a.fop1(4, fd, fs);
+	inline function ceilF64(fd:Int, fs:Int) a.fop1(5, fd, fs);
+	inline function truncF64(fd:Int, fs:Int) a.b.u32(0x1E65C000 | ((fs & 31) << 5) | (fd & 31)); // FRINTZ
 	// fd = the lesser (isMax: greater) of x and y, NaN if either is, -0 below +0 (FMIN, FMAX)
 	function minMaxF64(isMax:Bool, fd:Int, x:Int, y:Int) {
 		a.b.u32((isMax ? 0x1E604800 : 0x1E605800) | ((y & 31) << 16) | ((x & 31) << 5) | (fd & 31));

@@ -2077,6 +2077,165 @@ class JitLower {
 		return 0;
 	}
 
+	// to slow unless IR register fnReg is still the builtin bid (through scratchOp2)
+	static function guardBuiltin(g:JitGen, bid:Int, fnReg:Int, slow:Int) {
+		var p = Masm.scratchOp2;
+		var f = g.regOf(fnReg, p);
+		g.branchTag(NE, f, 6, slow);
+		g.untagKnown(p, f, 6);
+		g.branch32(NE, p, Val.FN_PROTO_ID, -(bid + 1), slow);
+	}
+
+	// ra = the builtin bid called (see call) on its arguments at argBase: inlined where it is one this
+	// file knows (Math's), else as the processor's Jit does it; false if neither does
+	static function builtin(g:JitGen, bid:Int, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr):Bool {
+		if (mathBuiltin(g, bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return true;
+		return g.tryInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic);
+	}
+
+	// Math's imul, floor, ceil, trunc, round, sqrt, abs, min, max (ints as ints where the result is
+	// one), sin, cos, pow (libm's, by helpers); the callee guarded, anything else through the call
+	static function mathBuiltin(g:JitGen, bid:Int, ra:Int, rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr):Bool {
+		var arity = switch bid {
+			case Rt.B_MATH_IMUL | Rt.B_MATH_MIN | Rt.B_MATH_MAX | Rt.B_MATH_POW: 2;
+			case Rt.B_MATH_FLOOR | Rt.B_MATH_CEIL | Rt.B_MATH_TRUNC | Rt.B_MATH_ROUND | Rt.B_MATH_SQRT | Rt.B_MATH_ABS
+				| Rt.B_MATH_SIN | Rt.B_MATH_COS: 1;
+			default: -1;
+		}
+		if (nargs != arity) return false;
+		var d = Masm.scratchOp0, f0 = Masm.scratchF0, f1 = Masm.scratchF1;
+		var slow = g.newLabel(), done = g.newLabel();
+		guardBuiltin(g, bid, fnReg, slow);
+		switch bid {
+			case Rt.B_MATH_IMUL:
+				// (ToInt32 of a double below 2^52 inline)
+				int32Of(g, d, argBase, g.isKnownInt(argBase), slow);
+				int32Of(g, Masm.scratchOp2, argBase + 1, g.isKnownInt(argBase + 1), slow);
+				g.int32OpReg(MUL, d, d, Masm.scratchOp2);
+				g.boxInt32Zx(d, d);
+
+			case Rt.B_MATH_FLOOR | Rt.B_MATH_CEIL | Rt.B_MATH_TRUNC:
+				// an int as it is; a double rounded, an int if it is one (-0 is not: to slow)
+				g.loadV(d, argBase);
+				if (!g.isKnownInt(argBase)) {
+					var fx = f0;
+					if (g.isKnownF64(argBase)) {
+						fx = g.getKnownF64Reg(argBase, f0, -1);
+					} else {
+						g.branchInt(true, d, done);
+						g.branchDouble(false, d, slow);
+						g.move64ToF64(f0, d);
+					}
+					if (bid == Rt.B_MATH_FLOOR) g.floorF64(f0, fx) else if (bid == Rt.B_MATH_CEIL) g.ceilF64(f0, fx) else g.truncF64(f0, fx);
+					toInt32Result(g, d, f0, -1, slow);
+				}
+
+			case Rt.B_MATH_ROUND:
+				// t = floor(x), + 1 if x - t >= 0.5 (x + 0.5 would round); -0 when x < 0 rounds to 0
+				g.loadV(d, argBase);
+				if (!g.isKnownInt(argBase)) {
+					if (!g.isKnownF64(argBase)) {
+						g.branchInt(true, d, done);
+						g.branchDouble(false, d, slow);
+					}
+					var noInc = g.newLabel(), t = Masm.scratchOp2;
+					g.move64ToF64(f1, d);
+					g.floorF64(f0, f1);
+					g.f64OpReg(FSUB, f1, f1, f0);
+					// (x - t is +0 to below 1, or NaN: as bits, ordered as the numbers)
+					g.boxDouble(t, f1);
+					g.branchPtrImm(LO, t, Val.ofDbl(0.5), noInc);
+					g.moveF64Imm(f1, Val.ofDbl(1.0));
+					g.f64OpReg(FADD, f0, f0, f1);
+					g.bind(noInc);
+					toInt32Result(g, d, f0, d, slow);
+				}
+
+			case Rt.B_MATH_SQRT:
+				var fx = numberOf(g, argBase, f0, d, -1, slow);
+				g.sqrtF64(f0, fx);
+				g.boxDouble(d, f0);
+
+			case Rt.B_MATH_ABS:
+				if (g.isKnownF64(argBase)) {
+					g.absF64(f0, g.getKnownF64Reg(argBase, f0, -1));
+					g.boxDouble(d, f0);
+				} else {
+					// (INT_MIN's is a double)
+					var dbl = g.newLabel(), neg = g.newLabel();
+					g.loadV(d, argBase);
+					g.branchInt(false, d, dbl);
+					g.branchNeg32(d, neg);
+					g.jump(done);
+					g.bind(neg);
+					g.neg32Ovf(d, d, slow);
+					g.boxInt32Zx(d, d);
+					g.jump(done);
+					g.bind(dbl);
+					g.branchDouble(false, d, slow);
+					g.move64ToF64(f0, d);
+					g.absF64(f0, f0);
+					g.boxDouble(d, f0);
+				}
+
+			case Rt.B_MATH_MIN | Rt.B_MATH_MAX:
+				// two ints compared as ints; else as doubles (a NaN wins, -0 is below +0)
+				var isMax = bid == Rt.B_MATH_MAX, dbl = g.newLabel(), y = Masm.scratchOp1;
+				g.loadV(d, argBase);
+				g.loadV(y, argBase + 1);
+				if (!g.isKnownInt(argBase)) g.branchInt(false, d, dbl);
+				if (!g.isKnownInt(argBase + 1)) g.branchInt(false, y, dbl);
+				g.minMax32(isMax, d, d, y);
+				g.boxInt32Zx(d, d);
+				g.jump(done);
+				g.bind(dbl);
+				g.unboxNumber(f0, d, slow);
+				g.unboxNumber(f1, y, slow);
+				g.minMaxF64(isMax, f0, f0, f1);
+				g.boxDouble(d, f0);
+
+			case Rt.B_MATH_SIN | Rt.B_MATH_COS:
+				var x = g.argReg(0), isNum = g.newLabel();
+				g.loadV(x, argBase);
+				g.branchInt(true, x, isNum);
+				g.branchDouble(false, x, slow);
+				g.bind(isNum);
+				g.callHelper(bid == Rt.B_MATH_SIN ? JitA64.H_MATH_SIN : JitA64.H_MATH_COS);
+				if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+
+			case Rt.B_MATH_POW:
+				var fx = numberOf(g, argBase, f0, d, -1, slow);
+				var fy = numberOf(g, argBase + 1, f1, Masm.scratchOp1, fx, slow);
+				g.callHelperF64(JitA64.H_POW_F64, fx, fy);
+				boxNumber(g, d, f0);
+		}
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.callSlow(rb, fnReg, argBase, nargs, isMethod, cic);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+			g.jump(done);
+		});
+		return true;
+	}
+
+	// d = the double fd (rounded already) as an int, where it is an int32 and not -0 (zero with the
+	// sign bit of fd, or of the value neg if it is not -1), else to slow (through scratchOp1, scratchOp2)
+	static function toInt32Result(g:JitGen, d:Int, fd:Int, neg:Int, slow:Int) {
+		var i = Masm.scratchOp1, ok = g.newLabel();
+		g.convertF64ToInt32Exact(i, fd, slow);
+		g.branchTest32R(NE, i, ok);
+		if (neg < 0) {
+			neg = Masm.scratchOp2;
+			g.boxDouble(neg, fd);
+		}
+		g.branchNeg64(neg, slow);
+		g.bind(ok);
+		g.boxInt32Zx(d, i);
+	}
+
 	// ra = a call of rb (CALL_METHOD: of rb + 1 with rb as this) with nargs arguments after it, through
 	// its call IC cicIdx: a builtin inlined (fused with the GET_PROP before it, seen by the IC, or
 	// speculated on at a cold method call); a direct call of the one JS function the IC saw, into a
@@ -2090,10 +2249,10 @@ class JitLower {
 			if (g.tryFusedBuiltin(pc, g.fusedCallBid.get(pc), g.fusedCallPic.get(pc), ra, rb, argBase, nargs, cic)) return;
 		}
 		g.forgetProtoEpoch();
-		if (targetPid <= -3 && g.tryInlineBuiltin(-(targetPid + 1), ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
+		if (targetPid <= -3 && builtin(g, -(targetPid + 1), ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
 		if (targetPid == -1 && isMethod) {
 			var bid = speculatedBuiltin(g, pc, fnReg, nargs);
-			if (bid > 0 && g.tryInlineBuiltin(bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
+			if (bid > 0 && builtin(g, bid, ra, rb, fnReg, argBase, nargs, isMethod, cic)) return;
 		}
 		var slow = g.newLabel(), done = g.newLabel();
 		var direct = false;
