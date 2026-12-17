@@ -2599,6 +2599,252 @@ class JitLower {
 		});
 	}
 
+	// ra = a new object of inlineN (2, 8, else 4) inline slots of their root shape, its prototype
+	// Object.prototype: bump-allocated from the young generation, else by H_NEW_OBJ_N
+	public static function newObj(g:JitGen, ra:Int, inlineN:Int) {
+		var inlN = inlineN == 2 || inlineN == 8 ? inlineN : 4;
+		var size = Val.objAllocSize(inlN), o = Val.GC_HDR;
+		var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
+		var d = Masm.scratchOp0, t = Masm.scratchOp1, p = JitGen.tmp1, ctl = JitGen.tmp2;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadHelperSlot(ctl, JitA64.H_CONST_HEAP_CTL);
+		g.bumpAlloc(p, ctl, size, t, slow);
+		g.movePtrImm(t, (size : I64) | ((Val.GC_OBJ : I64) << 32));
+		g.storePtr(p, 0, t);
+		g.store64Imm(p, o + Val.OBJ_SHAPE_ID, Mem.getI32(rsh, Val.SH_ID)); // and OBJ_CAP 0
+		g.movePtrImm(t, rsh.toI64());
+		g.storePtrPair(p, o + Val.OBJ_SHAPE, t, -1); // and OBJ_OVERFLOW null
+		g.loadHelperSlot(t, JitA64.H_CONST_OBJ_PROTO);
+		g.storePtr(p, o + Val.OBJ_PROTO, t);
+		g.add64Imm(d, p, o);
+		g.tagPtr(d, d, 4);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadHelperSlot(g.argReg(0), JitA64.H_CONST_OBJ_PROTO);
+			g.move32Imm(g.argReg(1), inlN);
+			g.callHelper(JitA64.H_NEW_OBJ_N);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// d (scratchOp0) = a new object of the prototype proto (scratchOp2) and its root shape (OBJ_OVERFLOW
+	// of a prototype object, shape id 0), bump-allocated from the young generation; else (no such
+	// prototype object, or no room) by H_NEW_OBJ (through tmp0-2)
+	static function objFromProto(g:JitGen, proto:Int) {
+		var d = Masm.scratchOp0, sh = JitGen.tmp0, p = JitGen.tmp1, ctl = JitGen.tmp2, o = Val.GC_HDR;
+		var full = g.newLabel(), done = g.newLabel();
+		g.untagChecked(sh, proto, 4, full);
+		g.branchTest32(NE, sh, Val.OBJ_SHAPE_ID, full);
+		g.loadPtr(sh, sh, Val.OBJ_OVERFLOW);
+		g.branchTestPtr(EQ, sh, full);
+		g.loadHelperSlot(ctl, JitA64.H_CONST_HEAP_CTL);
+		g.bumpAllocLoad(p, ctl, sh, Val.SH_ALLOC_SZ, full);
+		g.addPtrConst(ctl, ctl, (Val.GC_OBJ : I64) << 32);
+		g.storePtr(p, 0, ctl);
+		g.load32(ctl, sh, Val.SH_ID);
+		g.storePtr(p, o + Val.OBJ_SHAPE_ID, ctl); // and OBJ_CAP 0
+		g.storePtrPair(p, o + Val.OBJ_SHAPE, sh, -1);
+		g.storePtr(p, o + Val.OBJ_PROTO, proto);
+		g.add64Imm(d, p, o);
+		g.tagPtr(d, d, 4);
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(full);
+			g.movePtr(g.argReg(0), proto);
+			g.callHelper(JitA64.H_NEW_OBJ);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// scratchOp2 = the prototype `new` with the new target nt (IR register) gives its object: the
+	// function's FN_CTOR_PROTO; not a function, or no such object made yet, to slow (through tmp0)
+	static function ctorProtoOf(g:JitGen, nt:Int, slow:Int) {
+		var proto = Masm.scratchOp2;
+		var v = g.regOf(nt, Masm.scratchOp1);
+		g.branchTag(NE, v, 6, slow);
+		g.untagKnown(JitGen.tmp0, v, 6);
+		g.loadPtr(proto, JitGen.tmp0, Val.FN_CTOR_PROTO);
+		g.branchTestPtr(EQ, proto, slow);
+		g.branchPtrImm(EQ, proto, Val.NULL(), slow);
+	}
+
+	// The new target of the call about to be made: nt (IR register), the one before kept by keep(the
+	// register it is in) (through scratchTmp, callTmp)
+	static function pushNewTarget(g:JitGen, nt:Int, keep:Int -> Void) {
+		var p = Masm.scratchTmp, t = JitGen.callTmp;
+		g.loadHelperSlot(p, JitA64.H_CONST_NEWTARGET_PTR);
+		g.loadPtr(t, p, 0);
+		keep(t);
+		g.loadV(t, nt);
+		g.storePtr(p, 0, t);
+	}
+
+	// After the call: the new target back, and helperRet what `new` gives: the value the constructor
+	// returned if it is an object (a function, an array, an object), else the object made; then to done
+	// (load(d, k): d = the object made (k 0) or the new target before (1); the frame left by leave;
+	// through scratchTmp, callTmp)
+	static function newResult(g:JitGen, load:(Int, Int) -> Void, leave:Void -> Void, done:Int) {
+		var p = Masm.scratchTmp, t = JitGen.callTmp, r = Masm.helperRet;
+		g.loadHelperSlot(p, JitA64.H_CONST_NEWTARGET_PTR);
+		load(t, 1);
+		g.storePtr(p, 0, t);
+		load(t, 0);
+		leave();
+		g.checkExc();
+		g.afterJsCall();
+		g.cmpTagOffset(r, 0x10000 - Val.T_FN, Val.T_OBJ - Val.T_FN);
+		g.branchFlags(LS, done);
+		g.movePtr(r, t);
+		g.jump(done);
+	}
+
+	// ra = new rb(nargs arguments after the new target rb + 1), through its call IC cicIdx: the one
+	// constructor the IC saw called directly, its object allocated inline (a derived class's: none, it
+	// comes from super()); any compiled constructor but a derived class's (up to 6 arguments); else
+	// H_CALL_NEW. The object made and the new target the call replaced are kept across it where the
+	// arch keeps them (storeNewKeep).
+	public static function callNew(g:JitGen, ra:Int, rb:Int, nargs:Int, cicIdx:Int) {
+		var cic = g.p.callIcs.add(cicIdx * Val.CIC_SIZE);
+		var targetPid = Mem.getI32(cic, Val.CIC_PID);
+		var argBase = rb + 2;
+		var d = Masm.scratchOp0;
+		g.forgetProtoEpoch();
+		var cp = targetPid >= 0 && targetPid < Ir.protos.length ? Ir.protos[targetPid] : null;
+		var slow = g.newLabel(), done = g.newLabel();
+		if (cp != null && JitA64.isEligible(cp) && cp.numRegs <= JitGen.maxCallRegs) {
+			var entry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
+			if (entry.isNull() && cp.id != g.p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) entry = JitGen.compileFn(cp);
+			var f = JitGen.callFnReg, t = JitGen.callTmp;
+			var fv = g.regOf(rb, f);
+			g.branchTag(NE, fv, 6, slow);
+			g.untagKnown(f, fv, 6);
+			g.branch32(NE, f, Val.FN_PROTO_ID, targetPid, slow);
+			if (entry.isNull()) {
+				var e = Masm.scratchTmp;
+				g.loadPtr(e, f, Val.FN_META);
+				g.loadPtr(e, e, Val.FM_ENTRY);
+				g.branchTestPtr(EQ, e, slow);
+			}
+			if (cp.isDerivedCtor) {
+				g.branchTag(NE, g.regOf(rb + 1, Masm.scratchOp1), 6, slow);
+				g.movePtrImm(d, Val.UNDEF());
+			} else {
+				ctorProtoOf(g, rb + 1, slow);
+				objFromProto(g, Masm.scratchOp2);
+			}
+			// the callee's registers (the object and the new target before kept where the arch keeps them)
+			var bytes = ((cp.numRegs * 8 + 15) & ~15) + JitGen.newKeepBytes, r0 = 0;
+			g.callFrameEnter(bytes);
+			g.storeNewKeep(0, d, bytes);
+			pushNewTarget(g, rb + 1, t -> g.storeNewKeep(1, t, bytes));
+			var copyN = nargs < cp.argCount ? nargs : cp.argCount;
+			for (i in 0...copyN) {
+				g.loadV(t, argBase + i);
+				g.storeCallFrame(r0 + i, t);
+			}
+			if (copyN < cp.localCount) {
+				g.movePtrImm(t, Val.UNDEF());
+				for (i in copyN...cp.localCount) g.storeCallFrame(r0 + i, t);
+			}
+			if (cp.virtualArgs) {
+				for (i in 0...nargs) {
+					g.loadV(t, argBase + i);
+					g.storeCallFrame(r0 + cp.vaBaseReg + i, t);
+				}
+				g.movePtrImm(t, Val.ofInt(nargs));
+				g.storeCallFrame(r0 + cp.vaLenReg, t);
+			}
+			g.storeCallFrame(r0 + cp.thisReg, d);
+			// (the Fn* again: the allocation may have used its register)
+			g.loadV(f, rb);
+			g.untagKnown(f, f, 6);
+			g.callJs(f, r0);
+			newResult(g, (d, k) -> g.loadNewKeep(d, k, bytes), () -> g.callFrameLeave(bytes), done);
+			g.addCold(() -> {
+				g.bind(slow);
+				if (nargs <= 6) {
+					var call = g.newLabel();
+					polyNew(g, rb, argBase, nargs, call, done);
+					g.bind(call);
+				}
+				g.callNewSlow(rb, nargs, cic);
+				g.jump(done);
+			});
+		} else if (nargs <= 6) {
+			polyNew(g, rb, argBase, nargs, slow, done);
+			g.addCold(() -> {
+				g.bind(slow);
+				g.callNewSlow(rb, nargs, cic);
+				g.jump(done);
+			});
+		} else {
+			g.callNewSlow(rb, nargs, cic);
+		}
+		g.bind(done);
+		g.storeV(ra, Masm.helperRet);
+		g.setKnownInt(ra, false);
+	}
+
+	// helperRet = new rb(nargs arguments at argBase) of any compiled constructor but a derived class's,
+	// called directly into a frame of its FM_FRAME_BYTES (slots 0 to 3: the stack pointer before it, the
+	// object made, the new target before, unused; then its registers), then to done; else to slow
+	static function polyNew(g:JitGen, rb:Int, argBase:Int, nargs:Int, slow:Int, done:Int) {
+		var f = JitGen.callFnReg, m = JitGen.tmp0, r = JitGen.tmp1, n = JitGen.tmp2, i = Masm.scratchOp2;
+		var d = Masm.scratchOp0, r0 = 4;
+		var fv = g.regOf(rb, f);
+		g.branchTag(NE, fv, 6, slow);
+		g.untagKnown(f, fv, 6);
+		g.branch32(LT, f, Val.FN_PROTO_ID, 0, slow); // a builtin
+		g.loadPtr(m, f, Val.FN_META);
+		g.branchTestBit32(NE, m, Val.FM_FLAGS, 1, slow); // a derived class's
+		g.loadPtr(r, m, Val.FM_ENTRY);
+		g.branchTestPtr(EQ, r, slow);
+		ctorProtoOf(g, rb + 1, slow);
+		objFromProto(g, Masm.scratchOp2);
+		// (FnMeta* again: the allocation used its register)
+		g.loadV(f, rb);
+		g.untagKnown(f, f, 6);
+		g.loadPtr(m, f, Val.FN_META);
+		g.load32(r, m, Val.FM_FRAME_BYTES);
+		g.callFrameDynEnter(r, n);
+		g.storeCallFrame(1, d);
+		pushNewTarget(g, rb + 1, t -> g.storeCallFrame(2, t));
+		// its locals undefined, this the object, its arguments (as many as it has)
+		var fill = g.newLabel(), filled = g.newLabel(), u = Masm.scratchTmp;
+		g.callFrameAddr(r, r0);
+		g.load32(n, m, Val.FM_LOCAL_CNT);
+		g.branchTest32R(EQ, n, filled);
+		g.movePtrImm(u, Val.UNDEF());
+		g.move32Imm(i, 0);
+		g.bind(fill);
+		g.storePtrIndex(r, i, u);
+		g.add32Imm(i, i, 1);
+		g.cmp32(i, n);
+		g.branchFlags(LO, fill);
+		g.bind(filled);
+		g.load32(i, m, Val.FM_THIS_REG);
+		g.storePtrIndex(r, i, d);
+		if (nargs > 0) {
+			g.load32(n, m, Val.FM_ARG_COUNT);
+			for (k in 0...nargs) {
+				var skip = g.newLabel();
+				g.branch32RI(LS, n, k, skip);
+				g.loadV(d, argBase + k);
+				g.storePtr(r, k * 8, d);
+				g.bind(skip);
+			}
+		}
+		g.loadV(f, rb);
+		g.untagKnown(f, f, 6);
+		g.callJs(f, r0);
+		newResult(g, (d, k) -> g.loadCallFrame(d, 1 + k), () -> g.callFrameDynLeave(), done);
+	}
+
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
 	// all inline, for code already out of line
 	static function boxNumber(g:JitGen, d:Int, fd:Int) {

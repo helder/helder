@@ -1035,7 +1035,7 @@ class JitX64 extends JsMasmX64 {
 				JitLower.setElem(this, ra, rb, c & 0xFFF, c >>> 12);
 
 			case IrOp.NEW_OBJ:
-				emitInlineNewObj(ra, true, c);
+				JitLower.newObj(this, ra, c);
 
 			case IrOp.NEW_ARR:
 				if (c == 0 || c == 1) {
@@ -1188,7 +1188,7 @@ class JitX64 extends JsMasmX64 {
 				JitLower.call(this, pc, ra, rb, c & 0xFF, c >>> 8, true);
 
 			case IrOp.CALL_NEW:
-				emitCall(pc, ra, rb, c, false, true);
+				JitLower.callNew(this, ra, rb, c & 0xFF, c >>> 8);
 
 			case IrOp.RET:
 				loadV(Asm.RAX, ra);
@@ -1227,75 +1227,6 @@ class JitX64 extends JsMasmX64 {
 			var tblPos = a.b.len;
 			for (_ in 0...span) a.b.u32(0);
 			switchPatches.push({tblPos: tblPos, tbl: tbl});
-		});
-	}
-
-	// ---- Inline GC-Headered Bump-Alloc Obj (72 bytes) ----
-	function emitInlineNewObj(ra:Int, useDefaultProto:Bool, inlineN:Int = 4) {
-		var inlN = inlineN == 2 || inlineN == 8 ? inlineN : 4;
-		var slow = a.newLabel(), doneTagged = a.newLabel();
-		if (!useDefaultProto) {
-			// ctorProto is in RDX; ensure marked proto with root Shape* in OBJ_OVERFLOW -> R9
-			checkTag(Asm.RDX, 4); a.jcc(CC.NE, slow);
-			untagPtr(Asm.R8, Asm.RDX);
-			a.load(4, Asm.R9, mem(Asm.R8, Val.OBJ_SHAPE_ID));
-			a.testRR(4, Asm.R9, Asm.R9); a.jcc(CC.NE, slow);
-			a.load(8, Asm.R9, mem(Asm.R8, Val.OBJ_OVERFLOW));
-			a.testRR(8, Asm.R9, Asm.R9); a.jcc(CC.E, slow);
-		}
-		a.load(8, Asm.R8, mem(R_HELP, JitA64.H_CONST_HEAP_CTL * 8));
-		a.load(8, Asm.RAX, mem(Asm.R8, Val.HCTL_BUMP));
-		if (useDefaultProto) {
-			var allocSz = Val.objAllocSize(inlN);
-			var rsh = inlN == 2 ? Heap.rootShape2 : (inlN == 8 ? Heap.rootShape8 : Heap.rootShape);
-			var rsid = Mem.getI32(rsh, Val.SH_ID);
-			a.lea(8, Asm.RCX, mem(Asm.RAX, allocSz));
-			a.aluRM(Asm.CMP, 8, Asm.RCX, mem(Asm.R8, Val.HCTL_LIMIT));
-			a.jcc(CC.A, slow);
-			a.store(8, mem(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
-			a.movRI64(Asm.R10, allocSz, Val.GC_OBJ);
-			a.store(8, mem(Asm.RAX, 0), Asm.R10);
-			a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = payload Obj*
-			a.storeI(4, mem(Asm.RAX, Val.OBJ_SHAPE_ID), rsid);
-			a.storeI(4, mem(Asm.RAX, Val.OBJ_CAP), 0);
-			movPtr(Asm.RCX, rsh);
-			a.store(8, mem(Asm.RAX, Val.OBJ_SHAPE), Asm.RCX);
-			a.storeI(8, mem(Asm.RAX, Val.OBJ_OVERFLOW), 0);
-			a.load(8, Asm.RCX, mem(R_HELP, JitA64.H_CONST_OBJ_PROTO * 8));
-			a.store(8, mem(Asm.RAX, Val.OBJ_PROTO), Asm.RCX);
-		} else {
-			a.load(4, Asm.RCX, mem(Asm.R9, Val.SH_ALLOC_SZ));
-			a.aluRR(Asm.ADD, 8, Asm.RCX, Asm.RAX);
-			a.aluRM(Asm.CMP, 8, Asm.RCX, mem(Asm.R8, Val.HCTL_LIMIT));
-			a.jcc(CC.A, slow);
-			a.store(8, mem(Asm.R8, Val.HCTL_BUMP), Asm.RCX);
-			a.load(4, Asm.R10, mem(Asm.R9, Val.SH_ALLOC_SZ));
-			a.store(4, mem(Asm.RAX, 0), Asm.R10);
-			a.storeI(4, mem(Asm.RAX, 4), Val.GC_OBJ);
-			a.aluRI(Asm.ADD, 8, Asm.RAX, Val.GC_HDR); // RAX = payload Obj*
-			a.load(4, Asm.RCX, mem(Asm.R9, Val.SH_ID));
-			a.store(4, mem(Asm.RAX, Val.OBJ_SHAPE_ID), Asm.RCX);
-			a.storeI(4, mem(Asm.RAX, Val.OBJ_CAP), 0);
-			a.store(8, mem(Asm.RAX, Val.OBJ_SHAPE), Asm.R9);
-			a.storeI(8, mem(Asm.RAX, Val.OBJ_OVERFLOW), 0);
-			a.store(8, mem(Asm.RAX, Val.OBJ_PROTO), Asm.RDX);
-		}
-		movI64(Asm.RCX, Val.TAG_OBJ());
-		a.aluRR(Asm.OR, 8, Asm.RAX, Asm.RCX);
-		a.bind(doneTagged);
-		if (ra >= 0) storeV(ra, Asm.RAX);
-
-		addCold(() -> {
-			a.bind(slow);
-			if (useDefaultProto) {
-				a.load(8, argReg(0), mem(R_HELP, JitA64.H_CONST_OBJ_PROTO * 8));
-				a.movRI(4, argReg(1), inlN);
-				callHelper(JitA64.H_NEW_OBJ_N);
-			} else {
-				a.movRR(8, argReg(0), Asm.RDX);
-				callHelper(JitA64.H_NEW_OBJ);
-			}
-			a.jmp(doneTagged);
 		});
 	}
 
@@ -1601,256 +1532,6 @@ class JitX64 extends JsMasmX64 {
 
 	// ---- Calls (Direct JIT-to-JIT + Polymorphic CallIC + Inline Builtins + Fallback) ----
 
-	// (CALL_NEW: CALL and CALL_METHOD are JitLower.call's)
-	function emitCall(pc:Int, ra:Int, rb:Int, c:Int, isMethod:Bool, isNew:Bool) {
-		var nargs = c & 0xFF;
-		var icIdx = c >>> 8;
-		var cic = p.callIcs.add(icIdx * Val.CIC_SIZE);
-		var fnReg = isMethod ? (rb + 1) : rb;
-		var argBase = isMethod ? (rb + 2) : (isNew ? (rb + 2) : (rb + 1));
-		var targetPid = Mem.getI32(cic, Val.CIC_PID);
-
-		// Monomorphic direct native JS-to-JS call fast path (including base & derived ES6 class ctors for CALL_NEW!)
-		if (targetPid >= 0 && targetPid < Ir.protos.length) {
-			var cp = Ir.protos[targetPid];
-			var okMono = (JitA64.isEligible(cp) || (!isNew && cp.virtualArgs && nargs <= 8)) && cp.numRegs <= 64
-				&& (isNew ? true : (!cp.needsNewTarget && !cp.hasCheckCtor && !cp.isClassCtor));
-			if (okMono) {
-				var calleeEntry = Mem.getPtr(cp.meta, Val.FM_ENTRY);
-				if (calleeEntry.isNull() && cp.id != p.id && Mem.getI32(cp.meta, Val.FM_JIT_STATE) == 0) {
-					calleeEntry = compileFn(cp);
-				}
-				var slow = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, fnReg);
-				checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN
-				untagPtr(Asm.RSI, Asm.RAX); // RSI = Fn*
-				a.load(4, Asm.RCX, mem(Asm.RSI, Val.FN_PROTO_ID));
-				a.aluRI(Asm.CMP, 4, Asm.RCX, targetPid); a.jcc(CC.NE, slow);
-				if (calleeEntry.isNull()) {
-					a.load(8, Asm.R10, mem(Asm.RSI, Val.FN_META));
-					a.load(8, Asm.R10, mem(Asm.R10, Val.FM_ENTRY));
-					a.testRR(8, Asm.R10, Asm.R10); a.jcc(CC.E, slow);
-				}
-
-				if (isNew) {
-					// Guard newTarget (regs[rb + 1]) is T_FN -> save ntVal in slotTmp3
-					loadV(Asm.RAX, rb + 1);
-					checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
-					a.store(8, mem(Asm.RBP, slotTmp0()), Asm.RSI);
-					if (calleeEntry.isNull()) a.store(8, mem(Asm.RBP, slotTmp2()), Asm.R10);
-					a.store(8, mem(Asm.RBP, slotTmp3()), Asm.RAX);
-					if (!cp.isDerivedCtor) {
-						untagPtr(Asm.R8, Asm.RAX); // R8 = ntFn*
-						a.load(8, Asm.RDX, mem(Asm.R8, Val.FN_CTOR_PROTO));
-						movI64(Asm.RCX, Val.NULL());
-						a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.RCX); a.jcc(CC.E, slow);
-						a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
-						emitInlineNewObj(-1, false); // RAX = Val.ofObj(inst)
-						a.store(8, mem(Asm.RBP, slotTmp1()), Asm.RAX);
-					} else {
-						movI64(Asm.RAX, Val.UNDEF());
-						a.store(8, mem(Asm.RBP, slotTmp1()), Asm.RAX);
-					}
-					// Save prevNt = *curNewTargetPtr into slotTmp4 and write *curNewTargetPtr = ntVal
-					a.load(8, Asm.R8, mem(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
-					a.load(8, Asm.RCX, mem(Asm.R8, 0));
-					a.store(8, mem(Asm.RBP, slotTmp4()), Asm.RCX);
-					a.load(8, Asm.RCX, mem(Asm.RBP, slotTmp3()));
-					a.store(8, mem(Asm.R8, 0), Asm.RCX);
-					a.load(8, Asm.RSI, mem(Asm.RBP, slotTmp0()));
-					if (calleeEntry.isNull()) a.load(8, Asm.R10, mem(Asm.RBP, slotTmp2()));
-				}
-
-				// Allocate callee register frame on native stack (16-byte aligned + Win64 shadow!)
-				var fbytes = (cp.numRegs * 8 + 15) & ~15;
-				var extraShadow = win ? 32 : 0;
-				a.aluRI(Asm.SUB, 8, Asm.RSP, fbytes + extraShadow);
-				var regOff = extraShadow;
-				var copyN = nargs < cp.argCount ? nargs : cp.argCount;
-				for (i in 0...copyN) {
-					loadV(Asm.RCX, argBase + i);
-					a.store(8, mem(Asm.RSP, regOff + i * 8), Asm.RCX);
-				}
-				if (copyN < cp.localCount) {
-					movI64(Asm.RCX, Val.UNDEF());
-					for (i in copyN...cp.localCount) a.store(8, mem(Asm.RSP, regOff + i * 8), Asm.RCX);
-				}
-				if (cp.virtualArgs) {
-					for (i in 0...nargs) {
-						loadV(Asm.RCX, argBase + i);
-						a.store(8, mem(Asm.RSP, regOff + (cp.vaBaseReg + i) * 8), Asm.RCX);
-					}
-					movI64(Asm.RCX, Val.ofInt(nargs));
-					a.store(8, mem(Asm.RSP, regOff + cp.vaLenReg * 8), Asm.RCX);
-				}
-				if (isNew) {
-					a.load(8, Asm.RCX, mem(Asm.RBP, slotTmp1()));
-					a.store(8, mem(Asm.RSP, regOff + cp.thisReg * 8), Asm.RCX);
-				} else if (isMethod) {
-					loadV(Asm.RCX, rb);
-					a.store(8, mem(Asm.RSP, regOff + cp.thisReg * 8), Asm.RCX);
-				} else {
-					movI64(Asm.RCX, Val.UNDEF());
-					a.store(8, mem(Asm.RSP, regOff + cp.thisReg * 8), Asm.RCX);
-				}
-
-				// Set up C ABI args: (calleeRegs, Fn*, globals, helpers) & load live FM_ENTRY so tier-2 recompiles apply!
-				a.movRR(8, Asm.R11, Asm.RSI);
-				a.load(8, Asm.R10, mem(Asm.R11, Val.FN_META));
-				a.load(8, Asm.R10, mem(Asm.R10, Val.FM_ENTRY));
-				a.lea(8, argReg(0), mem(Asm.RSP, regOff));
-				a.movRR(8, argReg(1), Asm.R11);
-				a.load(8, argReg(2), mem(Asm.RBP, slotGlob()));
-				a.movRR(8, argReg(3), R_HELP);
-				a.callR(Asm.R10);
-				if (inCold) restoreColdFpr() else clearFprShadow();
-				a.aluRI(Asm.ADD, 8, Asm.RSP, fbytes + extraShadow);
-				if (isNew) {
-					// ALWAYS restore prevNt BEFORE checkExc()!
-					a.load(8, Asm.R8, mem(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
-					a.load(8, Asm.RCX, mem(Asm.RBP, slotTmp4()));
-					a.store(8, mem(Asm.R8, 0), Asm.RCX);
-				}
-				checkExc();
-				if (isNew) {
-					checkTag(Asm.RAX, 4); a.jcc(CC.E, done);
-					checkTag(Asm.RAX, 5); a.jcc(CC.E, done);
-					checkTag(Asm.RAX, 6); a.jcc(CC.E, done);
-					a.load(8, Asm.RAX, mem(Asm.RBP, slotTmp1()));
-				}
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-
-				addCold(() -> {
-					a.bind(slow);
-					if (nargs <= 6) {
-						var realSlow = a.newLabel();
-						if (isNew) emitPolyCallNewChecked(rb, argBase, nargs, realSlow, done)
-						else emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, realSlow, done);
-						a.bind(realSlow);
-					}
-					emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, isNew, cic);
-					a.jmp(done);
-				});
-				return;
-			}
-		}
-
-		// Direct Polymorphic JS-to-JS call / `new Ctor(...)` (zero C-callback!)
-		if (nargs <= 6) {
-			var slow = a.newLabel(), done = a.newLabel();
-			if (isNew) emitPolyCallNewChecked(rb, argBase, nargs, slow, done)
-			else emitPolyCallChecked(rb, fnReg, argBase, nargs, isMethod, slow, done);
-			a.bind(done);
-			storeV(ra, Asm.RAX);
-			addCold(() -> {
-				a.bind(slow);
-				emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, isNew, cic);
-				a.jmp(done);
-			});
-			return;
-		}
-
-		emitCallSlow(ra, rb, fnReg, argBase, nargs, isMethod, isNew, cic);
-		storeV(ra, Asm.RAX);
-	}
-
-	function emitPolyCallNewChecked(rb:Int, argBase:Int, nargs:Int, slow:Int, done:Int) {
-		loadV(Asm.RAX, rb);
-		checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow); // T_FN
-		untagPtr(Asm.RCX, Asm.RAX); // RCX = Fn*
-		a.load(4, Asm.RDX, mem(Asm.RCX, Val.FN_PROTO_ID));
-		a.testRR(4, Asm.RDX, Asm.RDX); a.jcc(CC.S, slow); // builtin -> slow
-		a.load(8, Asm.R8, mem(Asm.RCX, Val.FN_META)); // R8 = FnMeta*
-		a.load(4, Asm.RDX, mem(Asm.R8, Val.FM_FLAGS));
-		a.testRI(4, Asm.RDX, 2); a.jcc(CC.NE, slow); // bit 1 = isDerivedCtor -> slow
-		a.load(8, Asm.R10, mem(Asm.R8, Val.FM_ENTRY));
-		a.testRR(8, Asm.R10, Asm.R10); a.jcc(CC.E, slow);
-
-		loadV(Asm.RAX, rb + 1); // ntVal
-		checkTag(Asm.RAX, 6); a.jcc(CC.NE, slow);
-		untagPtr(Asm.R9, Asm.RAX); // ntFn*
-		a.load(8, Asm.RDX, mem(Asm.R9, Val.FN_CTOR_PROTO));
-		movI64(Asm.R11, Val.NULL());
-		a.aluRR(Asm.CMP, 8, Asm.RDX, Asm.R11); a.jcc(CC.E, slow);
-		a.testRR(8, Asm.RDX, Asm.RDX); a.jcc(CC.E, slow);
-
-		a.store(8, mem(Asm.RBP, slotTmp0()), Asm.RCX); // Fn*
-		a.store(8, mem(Asm.RBP, slotTmp1()), Asm.R8);  // FnMeta*
-		a.store(8, mem(Asm.RBP, slotTmp2()), Asm.R10); // jitEntry
-		a.store(8, mem(Asm.RBP, slotTmp3()), Asm.RAX); // ntVal
-		emitInlineNewObj(-1, false); // RAX = Val.ofObj(inst)
-
-		// Save prevNt -> R11, set *curNewTargetPtr = ntVal
-		a.load(8, Asm.R8, mem(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
-		a.load(8, Asm.R11, mem(Asm.R8, 0));
-		a.load(8, Asm.RCX, mem(Asm.RBP, slotTmp3()));
-		a.store(8, mem(Asm.R8, 0), Asm.RCX);
-
-		// Allocate [oldRsp, inst, prevNt, pad] (32B) + FM_FRAME_BYTES + extraShadow on native stack
-		var extraShadow = win ? 32 : 0;
-		a.load(8, Asm.R8, mem(Asm.RBP, slotTmp1())); // R8 = FnMeta*
-		a.load(4, Asm.RDX, mem(Asm.R8, Val.FM_FRAME_BYTES));
-		a.aluRI(Asm.ADD, 8, Asm.RDX, 32 + extraShadow);
-		a.movRR(8, Asm.RCX, Asm.RSP); // oldRsp
-		a.aluRR(Asm.SUB, 8, Asm.RSP, Asm.RDX);
-		a.store(8, mem(Asm.RSP, extraShadow + 0), Asm.RCX);  // oldRsp
-		a.store(8, mem(Asm.RSP, extraShadow + 8), Asm.RAX);  // inst
-		a.store(8, mem(Asm.RSP, extraShadow + 16), Asm.R11); // prevNt
-		a.lea(8, Asm.R9, mem(Asm.RSP, extraShadow + 32));    // R9 = calleeRegs
-
-		// Fill 0..localCount-1 with UNDEF
-		a.load(4, Asm.RCX, mem(Asm.R8, Val.FM_LOCAL_CNT));
-		var fillEnd = a.newLabel(), fillLoop = a.newLabel();
-		a.testRR(4, Asm.RCX, Asm.RCX); a.jcc(CC.E, fillEnd);
-		movI64(Asm.R10, Val.UNDEF());
-		a.aluRR(Asm.XOR, 4, Asm.RDX, Asm.RDX);
-		a.bind(fillLoop);
-		a.store(8, mem(Asm.R9, 0, Asm.RDX, 8), Asm.R10);
-		a.aluRI(Asm.ADD, 4, Asm.RDX, 1);
-		a.aluRR(Asm.CMP, 4, Asm.RDX, Asm.RCX);
-		a.jcc(CC.B, fillLoop);
-		a.bind(fillEnd);
-
-		// Store `this = inst` (still in RAX!)
-		a.load(4, Asm.RCX, mem(Asm.R8, Val.FM_THIS_REG));
-		a.store(8, mem(Asm.R9, 0, Asm.RCX, 8), Asm.RAX);
-
-		if (nargs > 0) {
-			a.load(4, Asm.RCX, mem(Asm.R8, Val.FM_ARG_COUNT));
-			for (i in 0...nargs) {
-				var skipA = a.newLabel();
-				a.aluRI(Asm.CMP, 4, Asm.RCX, i);
-				a.jcc(CC.BE, skipA);
-				loadV(Asm.RAX, argBase + i);
-				a.store(8, mem(Asm.R9, i * 8), Asm.RAX);
-				a.bind(skipA);
-			}
-		}
-
-		// C ABI args: (calleeRegs, Fn*, globals, helpers)
-		a.lea(8, argReg(0), mem(Asm.RSP, extraShadow + 32));
-		a.load(8, argReg(1), mem(Asm.RBP, slotTmp0()));
-		a.load(8, argReg(2), mem(Asm.RBP, slotGlob()));
-		a.movRR(8, argReg(3), R_HELP);
-		a.load(8, Asm.R10, mem(Asm.RBP, slotTmp2()));
-		a.callR(Asm.R10);
-		if (inCold) restoreColdFpr() else clearFprShadow();
-
-		// Restore prevNt, inst, RSP BEFORE checkExc()!
-		a.load(8, Asm.RCX, mem(Asm.RSP, extraShadow + 8));  // inst
-		a.load(8, Asm.RDX, mem(Asm.RSP, extraShadow + 16)); // prevNt
-		a.load(8, Asm.RSP, mem(Asm.RSP, extraShadow + 0));  // oldRsp
-		a.load(8, Asm.R8, mem(R_HELP, JitA64.H_CONST_NEWTARGET_PTR * 8));
-		a.store(8, mem(Asm.R8, 0), Asm.RDX);
-		checkExc();
-		checkTag(Asm.RAX, 4); a.jcc(CC.E, done);
-		checkTag(Asm.RAX, 5); a.jcc(CC.E, done);
-		checkTag(Asm.RAX, 6); a.jcc(CC.E, done);
-		a.movRR(8, Asm.RAX, Asm.RCX);
-		a.jmp(done);
-	}
-
 	// JitLower.call's: the register keeping the callee's Fn* while its frame is filled, the one values go
 	// through into the frame, the most registers a direct call's frame has
 	static inline var callFnReg = Asm.RSI;
@@ -1860,12 +1541,30 @@ class JitX64 extends JsMasmX64 {
 	inline function callFrameEnter(bytes:Int) a.aluRI(Asm.SUB, 8, Asm.RSP, bytes + (win ? 32 : 0));
 	inline function callFrameLeave(bytes:Int) a.aluRI(Asm.ADD, 8, Asm.RSP, bytes + (win ? 32 : 0));
 	inline function storeCallFrame(i:Int, r:Int) a.store(8, mem(Asm.RSP, (win ? 32 : 0) + i * 8), r);
-	// Calls the JS function whose Fn* is in f at its FM_ENTRY with (the frame, Fn*, globals, helpers)
-	function callJs(f:Int) {
+	// `new`'s object (k 0) and the new target it replaced (1), kept across the constructor's call in this
+	// frame's slots: no bytes added to the callee's frame (where they were, the conservative stack scan
+	// kept more of earley-boyer's garbage: +0.4% Ir)
+	static inline var newKeepBytes = 0;
+	inline function storeNewKeep(k:Int, r:Int, bytes:Int) a.store(8, mem(Asm.RBP, k == 0 ? slotTmp1() : slotTmp2()), r);
+	inline function loadNewKeep(d:Int, k:Int, bytes:Int) a.load(8, d, mem(Asm.RBP, k == 0 ? slotTmp1() : slotTmp2()));
+	inline function loadCallFrame(d:Int, i:Int) a.load(8, d, mem(Asm.RSP, (win ? 32 : 0) + i * 8));
+	inline function callFrameAddr(d:Int, i:Int) a.lea(8, d, mem(Asm.RSP, (win ? 32 : 0) + i * 8));
+	// A frame of size (a register, clobbered) bytes and 4 slots more, the stack pointer before it kept
+	// in its slot 0 for callFrameDynLeave (through t)
+	function callFrameDynEnter(size:Int, t:Int) {
+		a.aluRI(Asm.ADD, 8, size, 32 + (win ? 32 : 0));
+		a.movRR(8, t, Asm.RSP);
+		a.aluRR(Asm.SUB, 8, Asm.RSP, size);
+		storeCallFrame(0, t);
+	}
+	inline function callFrameDynLeave() loadCallFrame(Asm.RSP, 0);
+	// Calls the JS function whose Fn* is in f at its FM_ENTRY with (the frame from its slot first, Fn*,
+	// globals, helpers)
+	function callJs(f:Int, first:Int = 0) {
 		a.movRR(8, Asm.R11, f);
 		a.load(8, Asm.R10, mem(Asm.R11, Val.FN_META));
 		a.load(8, Asm.R10, mem(Asm.R10, Val.FM_ENTRY));
-		a.lea(8, argReg(0), mem(Asm.RSP, win ? 32 : 0));
+		a.lea(8, argReg(0), mem(Asm.RSP, (win ? 32 : 0) + first * 8));
 		a.movRR(8, argReg(1), Asm.R11);
 		a.load(8, argReg(2), mem(Asm.RBP, slotGlob()));
 		a.movRR(8, argReg(3), R_HELP);
@@ -1877,6 +1576,7 @@ class JitX64 extends JsMasmX64 {
 	inline function forgetProtoEpoch() {}
 	inline function callSlow(rb:Int, fnReg:Int, argBase:Int, nargs:Int, isMethod:Bool, cic:Ptr)
 		emitCallSlow(-1, rb, fnReg, argBase, nargs, isMethod, false, cic);
+	inline function callNewSlow(rb:Int, nargs:Int, cic:Ptr) emitCallSlow(-1, rb, rb, rb + 2, nargs, false, true, cic);
 	// (no call's result is known to be unread here)
 	inline function isDeadDst(pc:Int):Bool return false;
 
