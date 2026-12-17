@@ -14,15 +14,20 @@ import hxmc.x64.Asm.CC;
 @:hxmc.unsafe(gc)
 @:allow(helder.js.jit)
 class JsMasmX64 extends MasmX64 {
+	// Registers a tier keeps TAG_INT and TAG_MIN in (Tier 1: R13, R14), else -1: from the constant pool
+	var tagIntReg = -1;
+	var tagMinReg = -1;
 	// r |= an int's tag (its low half an int32, upper half zero)
 	function boxIntTag(r:Int) {
-		aluRipConst(Asm.OR, r, Val.TAG_INT());
+		if (tagIntReg >= 0) a.aluRR(Asm.OR, 8, r, tagIntReg) else aluRipConst(Asm.OR, r, Val.TAG_INT());
 	}
 	// Flags of r - TAG_MIN (unsigned: AE = not a double)
-	inline function cmpTmin(r:Int) aluRipConst(Asm.CMP, r, Val.TAG_MIN());
+	function cmpTmin(r:Int) {
+		if (tagMinReg >= 0) a.aluRR(Asm.CMP, 8, r, tagMinReg) else aluRipConst(Asm.CMP, r, Val.TAG_MIN());
+	}
 	// Flags of r - TAG_INT (unsigned: AE = an int)
 	function cmpTint(r:Int) {
-		aluRipConst(Asm.CMP, r, Val.TAG_INT());
+		if (tagIntReg >= 0) a.aluRR(Asm.CMP, 8, r, tagIntReg) else aluRipConst(Asm.CMP, r, Val.TAG_INT());
 	}
 	// Boxed value in d -> its i32 in d, as UNBOX_I32 does: ints inline, integral doubles (not -0) in
 	// cold code that jumps back to `got`, anything else to `deopt`. Falls through on the int path.
@@ -37,7 +42,7 @@ class JsMasmX64 extends MasmX64 {
 		outOfLine(() -> {
 			a.bind(tryDbl);
 			if (src != d) a.movRR(8, d, src);
-			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
+			cmpTmin(d);
 			a.jcc(CC.AE, deopt);
 			a.movqXR(Asm.XMM0, d);
 			a.cvttsd2si(4, Asm.RCX, Asm.XMM0);
@@ -63,7 +68,7 @@ class JsMasmX64 extends MasmX64 {
 		a.jcc(CC.B, notInt);
 		outOfLine(() -> {
 			a.bind(notInt);
-			aluRipConst(Asm.CMP, d, Val.TAG_MIN());
+			cmpTmin(d);
 			a.jcc(CC.AE, deopt);
 			a.movRR(8, Asm.RCX, d);
 			a.shiftI(Asm.SHR, 8, Asm.RCX, 52);
@@ -130,7 +135,7 @@ class JsMasmX64 extends MasmX64 {
 		callHelper(hid);
 	}
 	// d = ToInt32 of the boxed value s: an int inline, a double below 2^52 out of line (continuing at
-	// then, else after); else to fail
+	// then, else after; through RCX, XMM0: d is not RCX); else to fail
 	function truncValueToInt32(d:Int, s:Int, fail:Int, then:Int = -1) {
 		if (d != s) a.movRR(8, d, s);
 		var got = then >= 0 ? then : a.newLabel();

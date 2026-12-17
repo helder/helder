@@ -23,14 +23,19 @@ class JsMasmA64 extends MasmA64 {
 		a.bcond(Asm.NE, deopt);
 		if (dst != d) a.movR(true, d, dst);
 	}
+	// Registers a tier keeps TAG_INT and TAG_MIN in (Tier 1: x27, x28), else -1: built in x16 or x17
+	var tagIntReg = -1;
+	var tagMinReg = -1;
 	// Flags of r - TAG_INT (unsigned: HS = an int; through x17, or x16 when r is x17)
 	function cmpTint(r:Int) {
+		if (tagIntReg >= 0) { a.cmpR(true, r, tagIntReg); return; }
 		var sc = r == 17 ? 16 : 17;
 		a.movI(true, sc, 0, 0xFFFF0000);
 		a.cmpR(true, r, sc);
 	}
 	// Flags of r - TAG_MIN (unsigned: HS = not a double; through x17, or x16 when r is x17)
 	function cmpTmin(r:Int) {
+		if (tagMinReg >= 0) { a.cmpR(true, r, tagMinReg); return; }
 		var sc = r == 17 ? 16 : 17;
 		a.movI(true, sc, 0, 0xFFF90000);
 		a.cmpR(true, r, sc);

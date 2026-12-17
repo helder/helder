@@ -103,6 +103,7 @@ class JitLeaf {
 // - OSR entry at hot loop headers
 // - Cold slow-path stubs emitted out-of-line after epilogue
 @:hxmc.unsafe(gc)
+@:allow(helder.js.jit.JitLower)
 class JitA64 extends JsMasmA64 {
 	// Pinned ABI registers
 	static inline var R_REGS = 19; // x19: Val* regs
@@ -1460,6 +1461,8 @@ class JitA64 extends JsMasmA64 {
 	function new(p:Proto, osrPc:Int, ?origP:Proto) {
 		super();
 		this.addrTmp = 15; // (x16 may hold a value being stored)
+		this.tagIntReg = R_TINT;
+		this.tagMinReg = R_TMIN;
 		this.p = p;
 		this.origP = origP != null ? origP : p;
 		this.osrPc = osrPc;
@@ -1638,6 +1641,9 @@ class JitA64 extends JsMasmA64 {
 	function clearKnownInt() {
 		for (i in 0...knownInt.length) knownInt[i] = false;
 	}
+	// r kept across a helper call (16 bytes of stack)
+	inline function saveAcrossCall(r:Int) pushPair(r, Masm.scratchTmp);
+	inline function restoreAfterCall(r:Int) popPair(r, Masm.scratchTmp);
 	function isKnownInt(vreg:Int):Bool {
 		return vreg >= 0 && vreg < knownInt.length && knownInt[vreg];
 	}
@@ -2594,33 +2600,9 @@ class JitA64 extends JsMasmA64 {
 				setKnownInt(ra, false);
 
 			case IrOp.ADD_I32 | IrOp.SUB_I32:
-				var k1 = isKnownInt(rb), k2 = isKnownInt(c);
-				var r1 = regOf(rb, 0), r2 = regOf(c, 1);
-				var isAdd = op == IrOp.ADD_I32;
-				if (k1 && k2) {
-					a.addSubR(isAdd ? 0 : 2, false, 2, r1, r2);
-					a.logicR(1, true, 0, 2, R_TINT);
-					storeV(ra, 0);
-				} else {
-					var slow = a.newLabel(), done = a.newLabel();
-					if (!k1) { a.cmpR(true, r1, R_TINT); a.bcond(Asm.LO, slow); }
-					if (!k2) { a.cmpR(true, r2, R_TINT); a.bcond(Asm.LO, slow); }
-					a.addSubR(isAdd ? 0 : 2, false, 2, r1, r2); // wrapping 32-bit add/sub!
-					a.logicR(1, true, 0, 2, R_TINT);
-					a.bind(done);
-					storeV(ra, 0);
-					addCold(() -> {
-						a.bind(slow);
-						loadV(0, rb); loadV(1, c);
-						callHelper(isAdd ? H_ADD : H_SUB);
-						if (isAdd) checkExc();
-						callHelper(H_TO_INT32);
-						a.movR(false, 2, 0);
-						a.logicR(1, true, 0, 2, R_TINT);
-						a.bLabel(done);
-					});
-				}
-				setKnownInt(ra, true);
+				#if (hxmc.arch == "arm64")
+				JitLower.addSubInt32(this, op, ra, rb, c);
+				#end
 
 			case IrOp.DIV_I32:
 				var k1 = isKnownInt(rb), k2 = isKnownInt(c);
@@ -2754,33 +2736,14 @@ class JitA64 extends JsMasmA64 {
 				}
 
 			case IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR:
-				emitBitwise(op, ra, rb, c);
+				#if (hxmc.arch == "arm64")
+				JitLower.bitwise(this, op, ra, rb, c);
+				#end
 
 			case IrOp.BNOT:
-				var kB = isKnownInt(rb);
-				var r1 = regOf(rb, 0);
-				if (kB) {
-					a.mvn(false, 2, r1);
-					a.logicR(1, true, 0, 2, R_TINT);
-					storeV(ra, 0);
-				} else {
-					var slow = a.newLabel(), done = a.newLabel();
-					a.cmpR(true, r1, R_TINT);
-					a.bcond(Asm.LO, slow);
-					a.mvn(false, 2, r1);
-					a.logicR(1, true, 0, 2, R_TINT);
-					a.bind(done);
-					storeV(ra, 0);
-					addCold(() -> {
-						a.bind(slow);
-						if (r1 != 0) a.movR(true, 0, r1);
-						callHelper(H_TO_INT32);
-						a.mvn(false, 2, 0);
-						a.logicR(1, true, 0, 2, R_TINT);
-						a.bLabel(done);
-					});
-				}
-				setKnownInt(ra, true);
+				#if (hxmc.arch == "arm64")
+				JitLower.bnot(this, ra, rb);
+				#end
 
 			case IrOp.NEG:
 				if (isKnownF64(rb) || p.hasSawDbl(pc)) {
@@ -3885,95 +3848,6 @@ class JitA64 extends JsMasmA64 {
 			callHelper(H_MOD);
 			a.bLabel(done);
 		});
-	}
-
-	function emitBitwise(op:Int, ra:Int, rb:Int, rc:Int) {
-		var k1 = isKnownInt(rb), k2 = isKnownInt(rc);
-		var r1 = regOf(rb, 0), r2 = regOf(rc, 1);
-		var bothInt = k1 && k2;
-		var slow = a.newLabel(), doOp = a.newLabel(), done = a.newLabel();
-		var r1Dbl = a.newLabel(), got1 = a.newLabel(), r2Dbl = a.newLabel();
-		var lhsReg = 2, rhsReg = 3;
-		if (k1) {
-			if (bothInt) lhsReg = r1 else a.movR(false, 2, r1);
-		} else {
-			a.cmpR(true, r1, R_TINT);
-			a.bcond(Asm.LO, r1Dbl);
-			a.movR(false, 2, r1);
-			a.bind(got1);
-		}
-		if (k2) {
-			if (bothInt) rhsReg = r2 else a.movR(false, 3, r2);
-		} else {
-			a.cmpR(true, r2, R_TINT);
-			a.bcond(Asm.LO, r2Dbl);
-			a.movR(false, 3, r2);
-		}
-
-		if (!bothInt) a.bind(doOp);
-		switch op {
-			case IrOp.BAND: a.logicR(0, false, 2, lhsReg, rhsReg);
-			case IrOp.BOR:  a.logicR(1, false, 2, lhsReg, rhsReg);
-			case IrOp.BXOR: a.logicR(2, false, 2, lhsReg, rhsReg);
-			case IrOp.SHL:  a.dp2(2, false, 2, lhsReg, rhsReg);
-			case IrOp.SAR:  a.dp2(4, false, 2, lhsReg, rhsReg);
-			case IrOp.SHR:
-				a.dp2(3, false, 2, lhsReg, rhsReg);
-				var big = a.newLabel();
-				a.tbz(2, 31, big, true); // bit 31 set -> unsigned double!
-				a.logicR(1, true, 0, 2, R_TINT);
-				a.bLabel(done);
-				a.bind(big);
-				a.movR(false, 2, 2); // zero-extend u32 -> x2
-				a.scvtf(true, Asm.D0, 2);
-				a.fmovToGpr(0, Asm.D0);
-				a.bLabel(done);
-			case _:
-		}
-		if (op != IrOp.SHR) {
-			a.logicR(1, true, 0, 2, R_TINT);
-		}
-		a.bind(done);
-		storeV(ra, 0);
-		setKnownInt(ra, op != IrOp.SHR);
-
-		if (!bothInt) {
-			addCold(() -> {
-				if (!k1) {
-					a.bind(r1Dbl);
-					a.cmpR(true, r1, R_TMIN);
-					a.bcond(Asm.HS, slow);
-					a.fmovFromGpr(Asm.D0, r1);
-					a.fcvtzs(true, 2, Asm.D0);
-					a.asrI(true, 16, 2, 52);
-					a.cmnI(true, 16, 1);
-					a.bcond(Asm.EQ, got1);
-					a.cbz(true, 16, got1);
-					a.bLabel(slow);
-				}
-				if (!k2) {
-					a.bind(r2Dbl);
-					a.cmpR(true, r2, R_TMIN);
-					a.bcond(Asm.HS, slow);
-					a.fmovFromGpr(Asm.D0, r2);
-					a.fcvtzs(true, 3, Asm.D0);
-					a.asrI(true, 16, 3, 52);
-					a.cmnI(true, 16, 1);
-					a.bcond(Asm.EQ, doOp);
-					a.cbz(true, 16, doOp);
-					a.bLabel(slow);
-				}
-				a.bind(slow);
-				loadV(0, rb);
-				callHelper(H_TO_INT32);
-				a.pair(false, 0, 1, Asm.SP, -16, 1);
-				loadV(0, rc);
-				callHelper(H_TO_INT32);
-				a.movR(false, 3, 0);
-				a.pair(true, 2, 1, Asm.SP, 16, 2);
-				a.bLabel(doOp);
-			});
-		}
 	}
 
 	function emitRelCmpValF64(op:Int, ra:Int, rb:Int, rc:Int) {

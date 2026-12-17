@@ -29,6 +29,7 @@ import hxmc.unsafe.Ptr;
 // - Direct native JS-to-JS calls + inline builtins (Math.*, Array.push/pop, String.charCodeAt/charAt)
 // - O(1) x86-64 jump table for SWITCH_INT + OSR + tier-2 IC recompilation
 @:hxmc.unsafe(gc)
+@:allow(helder.js.jit.JitLower)
 class JitX64 extends JsMasmX64 {
 	// Pinned callee-saved GPRs
 	static inline var R_REGS = Asm.RBX; // Val* regs
@@ -289,6 +290,8 @@ class JitX64 extends JsMasmX64 {
 
 	function new(p:Proto, osrPc:Int, ?origP:Proto) {
 		super(isWindows());
+		this.tagIntReg = R_TINT;
+		this.tagMinReg = R_TMIN;
 		this.p = p;
 		this.origP = origP != null ? origP : p;
 		this.osrPc = osrPc;
@@ -407,6 +410,19 @@ class JitX64 extends JsMasmX64 {
 			a.load(8, dst, mem(R_REGS, vreg * 8));
 		}
 	}
+
+	// The register holding vreg: the pinned one, else scratch loaded
+	function regOf(vreg:Int, scratch:Int):Int {
+		if (vreg == pinVreg) return R_PIN0;
+		a.load(8, scratch, mem(R_REGS, vreg * 8));
+		return scratch;
+	}
+	// r kept across a helper call (in a frame slot: on Win64 the stack's top is the callee's)
+	inline function saveAcrossCall(r:Int) a.store(8, mem(Asm.RBP, slotTmp0()), r);
+	inline function restoreAfterCall(r:Int) a.load(8, r, mem(Asm.RBP, slotTmp0()));
+	// (no register is known to hold an int here: JitLower checks)
+	inline function isKnownInt(vreg:Int):Bool return false;
+	inline function setKnownInt(vreg:Int, v:Bool) {}
 
 	function storeV(vreg:Int, src:Int) {
 		if (!inCold) {
@@ -909,25 +925,7 @@ class JitX64 extends JsMasmX64 {
 				}
 
 			case IrOp.ADD_I32 | IrOp.SUB_I32:
-				var isAdd = op == IrOp.ADD_I32;
-				var slow = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, rb);
-				loadV(Asm.RCX, c);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-				a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
-				a.aluRR(isAdd ? Asm.ADD : Asm.SUB, 4, Asm.RAX, Asm.RCX);
-				a.aluRR(Asm.OR, 8, Asm.RAX, R_TINT);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
-					a.bind(slow);
-					loadV(argReg(0), rb); loadV(argReg(1), c);
-					callHelper(isAdd ? JitA64.H_ADD : JitA64.H_SUB); checkExc();
-					a.movRR(8, argReg(0), Asm.RAX);
-					callHelper(JitA64.H_TO_INT32);
-					boxInt32(Asm.RAX);
-					a.jmp(done);
-				});
+				JitLower.addSubInt32(this, op, ra, rb, c);
 
 			case IrOp.DIV_I32:
 				var slow = a.newLabel(), done = a.newLabel();
@@ -1052,24 +1050,10 @@ class JitX64 extends JsMasmX64 {
 				});
 
 			case IrOp.BAND | IrOp.BOR | IrOp.BXOR | IrOp.SHL | IrOp.SAR | IrOp.SHR:
-				emitBitwise(op, ra, rb, c);
+				JitLower.bitwise(this, op, ra, rb, c);
 
 			case IrOp.BNOT:
-				var slow = a.newLabel(), done = a.newLabel();
-				loadV(Asm.RAX, rb);
-				a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-				a.not(4, Asm.RAX);
-				boxInt32(Asm.RAX);
-				a.bind(done);
-				storeV(ra, Asm.RAX);
-				addCold(() -> {
-					a.bind(slow);
-					loadV(argReg(0), rb);
-					callHelper(JitA64.H_TO_INT32);
-					a.not(4, Asm.RAX);
-					boxInt32(Asm.RAX);
-					a.jmp(done);
-				});
+				JitLower.bnot(this, ra, rb);
 
 			case IrOp.LNOT:
 				emitTruthyJump(rb, -1, false, ra);
@@ -2031,69 +2015,6 @@ class JitX64 extends JsMasmX64 {
 			a.bind(slow);
 			loadV(argReg(0), rb); loadV(argReg(1), rc);
 			callHelper(JitA64.H_MOD); checkExc();
-			a.jmp(done);
-		});
-	}
-
-	function emitBitwise(op:Int, ra:Int, rb:Int, rc:Int) {
-		var slow = a.newLabel(), done = a.newLabel();
-		loadV(Asm.RAX, rb);
-		loadV(Asm.RCX, rc);
-		a.aluRR(Asm.CMP, 8, Asm.RAX, R_TINT); a.jcc(CC.B, slow);
-		a.aluRR(Asm.CMP, 8, Asm.RCX, R_TINT); a.jcc(CC.B, slow);
-		var isShr = op == IrOp.SHR;
-		switch op {
-			case IrOp.BAND: a.aluRR(Asm.AND, 4, Asm.RAX, Asm.RCX);
-			case IrOp.BOR:  a.aluRR(Asm.OR, 4, Asm.RAX, Asm.RCX);
-			case IrOp.BXOR: a.aluRR(Asm.XOR, 4, Asm.RAX, Asm.RCX);
-			case IrOp.SHL:  a.shiftCl(Asm.SHL, 4, Asm.RAX);
-			case IrOp.SAR:  a.shiftCl(Asm.SAR, 4, Asm.RAX);
-			case IrOp.SHR:
-				a.shiftCl(Asm.SHR, 4, Asm.RAX);
-				a.testRR(4, Asm.RAX, Asm.RAX);
-				var shrBig = a.newLabel();
-				a.jcc(CC.S, shrBig);
-				addCold(() -> {
-					a.bind(shrBig);
-					a.movRR(4, Asm.RAX, Asm.RAX); // zero-extend u32 -> i64
-					a.cvtsi2sd(8, Asm.XMM0, Asm.RAX);
-					a.movqRX(Asm.RAX, Asm.XMM0);
-					a.jmp(done);
-				});
-			case _:
-		}
-		boxInt32(Asm.RAX);
-		a.bind(done);
-		storeV(ra, Asm.RAX);
-
-		addCold(() -> {
-			a.bind(slow);
-			loadV(argReg(0), rb);
-			callHelper(JitA64.H_TO_INT32);
-			a.store(4, mem(Asm.RBP, slotTmp0()), Asm.RAX);
-			loadV(argReg(0), rc);
-			callHelper(JitA64.H_TO_INT32);
-			a.movRR(4, Asm.RCX, Asm.RAX);
-			a.load(4, Asm.RAX, mem(Asm.RBP, slotTmp0()));
-			switch op {
-				case IrOp.BAND: a.aluRR(Asm.AND, 4, Asm.RAX, Asm.RCX);
-				case IrOp.BOR:  a.aluRR(Asm.OR, 4, Asm.RAX, Asm.RCX);
-				case IrOp.BXOR: a.aluRR(Asm.XOR, 4, Asm.RAX, Asm.RCX);
-				case IrOp.SHL:  a.shiftCl(Asm.SHL, 4, Asm.RAX);
-				case IrOp.SAR:  a.shiftCl(Asm.SAR, 4, Asm.RAX);
-				case IrOp.SHR:
-					a.shiftCl(Asm.SHR, 4, Asm.RAX);
-					a.testRR(4, Asm.RAX, Asm.RAX);
-					var okS = a.newLabel();
-					a.jcc(CC.NS, okS);
-					a.movRR(4, Asm.RAX, Asm.RAX);
-					a.cvtsi2sd(8, Asm.XMM0, Asm.RAX);
-					a.movqRX(Asm.RAX, Asm.XMM0);
-					a.jmp(done);
-					a.bind(okS);
-				case _:
-			}
-			boxInt32(Asm.RAX);
 			a.jmp(done);
 		});
 	}
