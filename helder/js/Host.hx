@@ -90,7 +90,10 @@ class Host {
 	}
 
 	public static function eval(source:String, ?url:String):I64 {
-		var c = Resolve.create(Parser.program(source, Parser.SCRIPT), source);
+		var fd = Parser.program(source, Parser.SCRIPT);
+		// (its URL: the referrer of an import() in it)
+		if (url != null) fd.url = url;
+		var c = Resolve.create(fd, source);
 		var proto = Ir.compile(c, true);
 		var fn = Heap.newFn(proto.id, 0, proto.meta, Ptr.nil(), Val.NULL());
 		var r = Vm.execJs(fn, proto.id, Rt.globalThisVal, Ptr.nil(), 0, false);
@@ -221,6 +224,7 @@ class Host {
 			var spec = argc > 0 ? Mem.getI64(args, 0) : Val.UNDEF();
 			var ref = argc > 1 && Val.isStr(Mem.getI64(args, 8)) ? Heap.toHx(Val.asPtr(Mem.getI64(args, 8))) : "";
 			if (onDynamicImport != null) return onDynamicImport(spec, ref);
+			if (ModuleRt.host != null) return ModuleRt.dynamicImport(spec, ref);
 			var p = PromiseRt.makePromise();
 			var err = Heap.newObj(Rt.errProto);
 			Rt.objSetOwn(err, Rt.sName, Val.ofStr(Heap.internHx("TypeError")));

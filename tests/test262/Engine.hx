@@ -1,5 +1,7 @@
 import helder.js.Val.Heap;
 import helder.js.Host;
+import helder.js.ModuleFiles;
+import helder.js.ModuleRt;
 import helder.js.PromiseRt;
 import helder.js.Rt;
 import helder.js.Val;
@@ -52,13 +54,26 @@ class Engine {
 		return colon > 0 ? s.substr(0, colon) : s;
 	}
 
-	static function run(source:String):{threw:Bool, error:I64, early:Dynamic} {
-		var r = try Host.eval(source) catch (e:Dynamic) return {threw: true, error: (0 : I64), early: e};
+	static function run(source:String, url:String):{threw:Bool, error:I64, early:Dynamic} {
+		var r = try Host.eval(source, url) catch (e:Dynamic) return {threw: true, error: (0 : I64), early: e};
 		if (r == Val.EXC() || Rt.hasExc) {
 			var err = Rt.excVal;
 			Rt.hasExc = false;
 			return {threw: true, error: err, early: null};
 		}
+		return {threw: false, error: (0 : I64), early: null};
+	}
+
+	static function runModule(path:String, source:String):{threw:Bool, error:I64, early:Dynamic} {
+		var m = ModuleRt.compile(path, source);
+		if (m == null || !ModuleRt.link(m)) {
+			var err = Rt.excVal;
+			Rt.hasExc = false;
+			return {threw: true, error: err, early: null};
+		}
+		var p = ModuleRt.evaluate(m);
+		PromiseRt.drainMicrotasks();
+		if (PromiseRt.getState(p) == PromiseRt.STATE_REJECTED) return {threw: true, error: PromiseRt.getResult(p), early: null};
 		return {threw: false, error: (0 : I64), early: null};
 	}
 
@@ -87,16 +102,15 @@ class Engine {
 		Sys.println("# " + i);
 		Sys.stdout().flush();
 		var negative = t.negative;
-		if (t.flags.indexOf("module") >= 0) {
-			Sys.println("F " + i + " modules: no loader on the engine");
-			return;
-		}
+		// (modules from the files beside the test: its fixtures)
+		ModuleRt.host = ModuleFiles.host();
+		var isModule = t.flags.indexOf("module") >= 0;
 		var prefix = t.flags.indexOf("onlyStrict") >= 0 ? "\"use strict\";\n" : "";
-		if (negative != null && negative.phase != "runtime") {
+		if (negative != null && negative.phase == "parse") {
 			// (an early error: the source alone does not compile)
-			var src = prefix + t.source;
+			var src = isModule ? t.source : prefix + t.source;
 			var threw:Dynamic = null, ok = false;
-			try Resolve.create(Parser.program(src, Parser.SCRIPT), src) catch (e:Dynamic) {
+			try Resolve.create(Parser.program(src, isModule ? Parser.MODULE : Parser.SCRIPT), src) catch (e:Dynamic) {
 				threw = e;
 				ok = true;
 			}
@@ -106,13 +120,20 @@ class Engine {
 			return;
 		}
 		var b = new StringBuf();
-		b.add(prefix);
+		if (!isModule) b.add(prefix);
 		if (t.flags.indexOf("raw") < 0) for (inc in ["assert.js", "sta.js"].concat(t.includes)) {
 			b.add(batch.harness.get(inc));
 			b.add("\n");
 		}
-		b.add(t.source);
-		var r = run(b.toString());
+		var r:{threw:Bool, error:I64, early:Dynamic};
+		if (isModule) {
+			// (the harness a script, the test a module: its URL its path, a resolution error its link's)
+			r = run(b.toString(), t.path);
+			if (!r.threw) r = runModule(t.path, t.source);
+		} else {
+			b.add(t.source);
+			r = run(b.toString(), t.path);
+		}
 		if (!r.threw && t.async) {
 			PromiseRt.drainAll();
 			if (Rt.hasExc) {

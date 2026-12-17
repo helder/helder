@@ -390,6 +390,7 @@ class Rt {
 	public static inline var B_BOOL_TOSTR     = 289;
 	public static inline var B_BOOL_VALUEOF   = 290;
 	public static inline var B_SPECIES_GET    = 300;
+	public static inline var B_THROW_ERROR    = 329; // (the front end's throw_error: its kind, the name)
 	public static inline var B_TA_I64         = 330;
 	public static inline var B_TA_U64         = 331;
 	public static inline var B_DV_GET_BI64    = 332;
@@ -1124,6 +1125,7 @@ class Rt {
 		markVal(strProto);
 		markVal(numProto); markVal(boolProto);
 		BigIntRt.traceRoots(markVal);
+		ModuleRt.traceRoots(markVal);
 		markVal(errProto);
 		markVal(typeErrProto);
 		markVal(rangeErrProto);
@@ -4225,7 +4227,20 @@ class Rt {
 		return arr;
 	}
 
+	// a proxy's ownKeys, its strings or its symbols (GetOwnPropertyKeys)
+	static function proxyKeysOf(proxy:I64, symbols:Bool):Ptr {
+		var all = ProxyRt.trapOwnKeys(proxy);
+		var out = Heap.newArr(0, 4, Val.ELEM_VAL, arrProto);
+		if (hasExc || all.isNull()) return out;
+		for (i in 0...Mem.getI32(all, Val.ARR_LEN)) {
+			var k = Heap.arrGet(all, i);
+			if (Val.isSym(k) == symbols) Heap.arrPush(out, k);
+		}
+		return out;
+	}
+
 	public static function getOwnSymsArr(v:I64):Ptr {
+		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(v)) return proxyKeysOf(v, true);
 		var syms:Array<Ptr> = [];
 		var o = Ptr.nil();
 		if (Val.isObj(v)) o = Val.asPtr(v);
@@ -4260,6 +4275,25 @@ class Rt {
 		var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
 		var dd = Mem.getPtr(out, Val.ARR_DATA);
 		for (i in 0...n) Mem.setI64(dd, i * 8, Val.ofSym(syms[i]));
+		return out;
+	}
+
+	// a proxy's EnumerableOwnProperties keys (7.3.23): its ownKeys' strings whose getOwnPropertyDescriptor is
+	// enumerable, each asked in turn
+	static function enumerableOwnKeys(proxy:I64):Ptr {
+		var all = ProxyRt.trapOwnKeys(proxy);
+		var out = Heap.newArr(0, 4, Val.ELEM_VAL, arrProto);
+		if (hasExc || all.isNull()) return out;
+		for (i in 0...Mem.getI32(all, Val.ARR_LEN)) {
+			var k = Heap.arrGet(all, i);
+			if (!Val.isStr(k)) continue;
+			var d = ProxyRt.trapGetOwnPropDesc(proxy, Val.asPtr(k));
+			if (hasExc) return out;
+			if (d == Val.UNDEF()) continue;
+			var e = getProp(d, Heap.internHx("enumerable"));
+			if (hasExc) return out;
+			if (truthy(e)) Heap.arrPush(out, k);
+		}
 		return out;
 	}
 
@@ -5179,6 +5213,7 @@ class Rt {
 		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
 		if (bid >= PromiseRt.B_ASYNC_ITER_SELF && bid <= PromiseRt.B_AFS_CLOSE) return PromiseRt.callAsyncIterBuiltin(bid, self, args, argc);
 		if (bid >= BigIntRt.B_BIGINT_CTOR && bid <= BigIntRt.B_BIGINT_TOLOCALE) return BigIntRt.callBuiltin(bid, self, args, argc);
+		if (bid >= ModuleRt.B_MOD_FULFILLED && bid <= ModuleRt.B_IMPORT_FAIL) return ModuleRt.callBuiltin(bid, self, args, argc);
 		if (bid == Host.B_HOST_CALL || bid == Host.B_DYN_IMPORT) return Host.callBuiltin(bid, self, args, argc);
 		switch bid {
 			case B_ARR_FOREACH | B_ARR_SOME | B_ARR_EVERY | B_ARR_MAP | B_ARR_FILTER | B_ARR_FIND | B_ARR_FINDIDX | B_ARR_FINDLAST
@@ -6058,7 +6093,8 @@ class Rt {
 			// ---- Object ----
 			case B_OBJ_KEYS:
 				var src = argAt(args, argc, 0);
-				var ec = getOwnKeysArr(src);
+				var ec = ProxyRt.hasAnyProxy && ProxyRt.isProxy(src) ? enumerableOwnKeys(src) : getOwnKeysArr(src);
+				if (hasExc) return Val.EXC();
 				// Clone so user mutations don't corrupt Shape.enumCache!
 				var n = Mem.getI32(ec, Val.ARR_LEN);
 				var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
@@ -6067,7 +6103,8 @@ class Rt {
 				return Val.ofArr(out);
 			case B_OBJ_VALUES:
 				var src = argAt(args, argc, 0);
-				var ks = getOwnKeysArr(src);
+				var ks = ProxyRt.hasAnyProxy && ProxyRt.isProxy(src) ? enumerableOwnKeys(src) : getOwnKeysArr(src);
+				if (hasExc) return Val.EXC();
 				var n = Mem.getI32(ks, Val.ARR_LEN);
 				var kd = Mem.getPtr(ks, Val.ARR_DATA);
 				var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
@@ -6076,7 +6113,8 @@ class Rt {
 				return Val.ofArr(out);
 			case B_OBJ_ENTRIES:
 				var src = argAt(args, argc, 0);
-				var ks = getOwnKeysArr(src);
+				var ks = ProxyRt.hasAnyProxy && ProxyRt.isProxy(src) ? enumerableOwnKeys(src) : getOwnKeysArr(src);
+				if (hasExc) return Val.EXC();
 				var n = Mem.getI32(ks, Val.ARR_LEN);
 				var kd = Mem.getPtr(ks, Val.ARR_DATA);
 				var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
@@ -6242,7 +6280,8 @@ class Rt {
 				return Val.ofObj(res);
 			case B_OBJ_GETNAMES:
 				var src = argAt(args, argc, 0);
-				var ec = getOwnKeysArr(src, true);
+				var ec = ProxyRt.hasAnyProxy && ProxyRt.isProxy(src) ? proxyKeysOf(src, false) : getOwnKeysArr(src, true);
+				if (hasExc) return Val.EXC();
 				var n = Mem.getI32(ec, Val.ARR_LEN);
 				var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
 				var sd = Mem.getPtr(ec, Val.ARR_DATA), dd = Mem.getPtr(out, Val.ARR_DATA);
@@ -6254,17 +6293,18 @@ class Rt {
 				return a;
 			case B_OBJ_PREVENTEXT:
 				var a = argAt(args, argc, 0);
-				if (Val.isObj(a)) setObjFlags(Val.asPtr(a), getObjFlags(Val.asPtr(a)) | 1);
-				return a;
+				if (!Val.isObj(a) && !Val.isArr(a) && !Val.isFn(a)) return a;
+				var r = ProxyRt.preventExtensions(a);
+				if (r == Val.EXC()) return r;
+				return r == Val.TRUE() ? a : throwError("TypeError", "Cannot prevent extensions");
 			case B_OBJ_ISFROZEN | B_OBJ_ISSEALED:
 				var a = argAt(args, argc, 0);
 				if (!Val.isObj(a)) return Val.TRUE();
 				return Val.ofBool(testIntegrityLevel(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
 			case B_OBJ_ISEXT:
 				var a = argAt(args, argc, 0);
-				if (Val.isArr(a) || Val.isFn(a)) return Val.TRUE();
-				if (!Val.isObj(a)) return Val.FALSE();
-				return Val.ofBool((getObjFlags(Val.asPtr(a)) & 1) == 0);
+				if (!Val.isObj(a) && !Val.isArr(a) && !Val.isFn(a)) return Val.FALSE();
+				return ProxyRt.isExtensible(a);
 			case B_OBJ_GETOWNSYMS:
 				return Val.ofArr(getOwnSymsArr(argAt(args, argc, 0)));
 
@@ -6367,6 +6407,15 @@ class Rt {
 				return n == Val.EXC() ? n : Val.isBigInt(n) ? Val.ofNum(BigIntRt.toNumber(n)) : n;
 			case B_SPECIES_GET:
 				return self;
+			case B_THROW_ERROR:
+				var name = Heap.toHx(toStrPtr(argAt(args, argc, 1)));
+				return switch Val.asInt(argAt(args, argc, 0)) {
+					case 0: throwError("TypeError", "Assignment to constant variable '" + name + "'");
+					case 2: throwError("ReferenceError", "Cannot access '" + name + "' before initialization");
+					case 3: throwError("ReferenceError", "Unsupported reference to 'super'");
+					case 4: throwError("TypeError", "The iterator does not provide a 'throw' method");
+					case _: throwError("SyntaxError", "Identifier '" + name + "' has already been declared");
+				}
 			case B_BOOL_CTOR:
 				return Val.ofBool(truthy(argAt(args, argc, 0)));
 			case B_BOOL_TOSTR | B_BOOL_VALUEOF:

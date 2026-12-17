@@ -17,6 +17,20 @@ import hxmc.unsafe.Ptr;
 
 @:hxmc.unsafe(gc)
 class Main {
+	// a module and its graph: loaded, linked, evaluated, the event loop run; 1 on an uncaught error
+	static function runModule(path:String, src:String):Int {
+		var m = helder.js.ModuleRt.compile(path, src);
+		var ok = m != null && helder.js.ModuleRt.link(m);
+		var p = ok ? helder.js.ModuleRt.evaluate(m) : Val.EXC();
+		if (ok) PromiseRt.drainAll();
+		if (ok && PromiseRt.getState(p) != PromiseRt.STATE_REJECTED && !Rt.hasExc) return 0;
+		var ev = ok && !Rt.hasExc ? PromiseRt.getResult(p) : Rt.excVal;
+		Rt.hasExc = false;
+		var msg = Val.isObj(ev) ? Heap.toHx(Rt.toStrPtr(Rt.getProp(ev, Rt.sName))) + ": " + Heap.toHx(Rt.toStrPtr(Rt.getProp(ev, Rt.sMessage))) : Heap.toHx(Rt.toStrPtr(ev));
+		Sys.stderr().writeString("Uncaught " + msg + "\n");
+		return 1;
+	}
+
 	static function main() {
 		var args = Sys.args();
 		var file:String = null;
@@ -64,6 +78,9 @@ class Main {
 
 		var src = sys.io.File.getContent(file);
 		var tp0 = haxe.Timer.stamp();
+		// (a .mjs file runs as a module: its imports from files beside it)
+		helder.js.ModuleRt.host = helder.js.ModuleFiles.host();
+		if (StringTools.endsWith(file, ".mjs")) Sys.exit(runModule(haxe.io.Path.normalize(sys.FileSystem.absolutePath(file)), src));
 		var c = try Resolve.create(Parser.program(src, Parser.SCRIPT), src) catch (e:Dynamic) {
 			Sys.stderr().writeString("SyntaxError: " + Std.string(e) + "\n");
 			Sys.exit(1);

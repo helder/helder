@@ -217,10 +217,10 @@ rate above, the old runtime's.
 | built-ins/NaN | 6 | 6 | 100.0% | 0 | 0 |
 | built-ins/NativeErrors | 82 | 88 | 93.2% | 0 | 6 |
 | built-ins/Number | 231 | 339 | 68.1% | 0 | 1 |
-| built-ins/Object | 2422 | 3409 | 71.0% | 0 | 2 |
+| built-ins/Object | 2425 | 3409 | 71.1% | 0 | 2 |
 | built-ins/Promise | 397 | 642 | 61.8% | 0 | 90 |
-| built-ins/Proxy | 164 | 274 | 59.9% | 0 | 37 |
-| built-ins/Reflect | 132 | 153 | 86.3% | 0 | 0 |
+| built-ins/Proxy | 184 | 274 | 67.2% | 0 | 37 |
+| built-ins/Reflect | 135 | 153 | 88.2% | 0 | 0 |
 | built-ins/RegExp | 969 | 1867 | 51.9% | 0 | 12 |
 | built-ins/RegExpStringIteratorPrototype | 0 | 17 | 0.0% | 0 | 0 |
 | built-ins/Set | 139 | 382 | 36.4% | 0 | 1 |
@@ -249,30 +249,30 @@ rate above, the old runtime's.
 | language/arguments-object | 89 | 263 | 33.8% | 0 | 0 |
 | language/asi | 102 | 102 | 100.0% | 0 | 0 |
 | language/block-scope | 145 | 145 | 100.0% | 0 | 0 |
-| language/comments | 51 | 52 | 98.1% | 0 | 0 |
+| language/comments | 52 | 52 | 100.0% | 0 | 0 |
 | language/computed-property-names | 41 | 48 | 85.4% | 0 | 0 |
 | language/destructuring | 17 | 19 | 89.5% | 0 | 0 |
 | language/directive-prologue | 51 | 62 | 82.3% | 0 | 0 |
-| language/eval-code | 121 | 346 | 35.0% | 0 | 1 |
-| language/export | 0 | 3 | 0.0% | 0 | 0 |
-| language/expressions | 9425 | 10725 | 87.9% | 0 | 431 |
+| language/eval-code | 125 | 346 | 36.1% | 0 | 1 |
+| language/export | 3 | 3 | 100.0% | 0 | 0 |
+| language/expressions | 9809 | 10725 | 91.5% | 0 | 431 |
 | language/function-code | 211 | 217 | 97.2% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
 | language/global-code | 35 | 42 | 83.3% | 0 | 0 |
 | language/identifier-resolution | 13 | 14 | 92.9% | 0 | 0 |
 | language/identifiers | 264 | 268 | 98.5% | 0 | 0 |
-| language/import | 0 | 21 | 0.0% | 0 | 108 |
+| language/import | 6 | 21 | 28.6% | 0 | 108 |
 | language/keywords | 25 | 25 | 100.0% | 0 | 0 |
 | language/line-terminators | 41 | 41 | 100.0% | 0 | 0 |
 | language/literals | 512 | 536 | 95.5% | 0 | 0 |
-| language/module-code | 1 | 595 | 0.2% | 0 | 4 |
+| language/module-code | 565 | 595 | 95.0% | 0 | 4 |
 | language/punctuators | 11 | 11 | 100.0% | 0 | 0 |
-| language/reserved-words | 26 | 27 | 96.3% | 0 | 0 |
+| language/reserved-words | 27 | 27 | 100.0% | 0 | 0 |
 | language/rest-parameters | 10 | 11 | 90.9% | 0 | 0 |
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
-| language/statements | 8519 | 9176 | 92.8% | 0 | 223 |
+| language/statements | 8547 | 9176 | 93.1% | 0 | 223 |
 | language/types | 100 | 111 | 90.1% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 31544 | 41871 | 75.3% | | |
+| all | 32561 | 41871 | 77.8% | | |
 <!-- /engine-counts -->
