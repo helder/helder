@@ -1,9 +1,13 @@
 package helder.js.jit;
 
+import helder.js.Gc;
 import helder.js.Ir;
+import helder.js.Rt;
 import helder.js.Val;
 import helder.js.jit.Masm;
 import hxmc.I64;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
 
 // The Tier-1 code generator of this build's processor, named by hxmc.arch
 #if (hxmc.arch == "arm64")
@@ -33,22 +37,20 @@ class JitLower {
 		}
 	}
 
-	// ra = rb op rc for &, |, ^, <<, >>, >>>: both ToInt32 (ints and doubles inline, anything else
-	// through H_TO_INT32), >>> boxing a result of 2^31 or more as a double
+	// ra = rb op rc for &, |, ^, <<, >>, >>>: both ToInt32 (ints and doubles inline), >>> boxing a result
+	// of 2^31 or more as a double; anything else (an object, a BigInt) through H_NUM_BIN
 	public static function bitwise(g:JitGen, irOp:Int, ra:Int, rb:Int, rc:Int) {
 		var op = intOp(irOp);
 		// (x is the result's register too; y is not x64's RCX, which the ToInt32 of a double uses)
 		var x = Masm.scratchOp0, y = Masm.scratchOp2, d = Masm.scratchOp0;
 		var k1 = g.isKnownInt(rb), k2 = g.isKnownInt(rc);
-		var slow = g.newLabel(), doOp = g.newLabel(), done = g.newLabel();
+		var slow = g.newLabel(), done = g.newLabel();
 		if (k1 && k2) {
 			x = g.regOf(rb, x);
 			y = g.regOf(rc, y);
 		} else {
-			// (the int halves joined in x and y, where the slow path leaves them too)
 			int32Of(g, x, rb, k1, slow);
 			int32Of(g, y, rc, k2, slow);
-			g.bind(doOp);
 		}
 		g.int32OpReg(op, d, x, y);
 		if (op == SHR) {
@@ -64,50 +66,47 @@ class JitLower {
 		g.boxInt32Zx(d, d);
 		g.bind(done);
 		g.storeV(ra, d);
-		g.setKnownInt(ra, op != SHR);
+		// (an int: two BigInts give a BigInt, a BigInt with an int throws)
+		g.setKnownInt(ra, op != SHR && (k1 || k2));
 		if (!(k1 && k2)) {
 			g.addCold(() -> {
 				g.bind(slow);
-				g.loadV(g.argReg(0), rb);
-				g.callHelper(JitA64.H_TO_INT32);
-				g.saveAcrossCall(Masm.helperRet);
-				g.loadV(g.argReg(0), rc);
-				g.callHelper(JitA64.H_TO_INT32);
-				g.movePtr(y, Masm.helperRet);
-				g.restoreAfterCall(x);
-				g.jump(doOp);
+				g.move32Imm(g.argReg(0), irOp);
+				g.loadV(g.argReg(1), rb);
+				g.loadV(g.argReg(2), rc);
+				g.callHelper(JitA64.H_NUM_BIN);
+				g.checkExc();
+				if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+				g.jump(done);
 			});
 		}
 	}
 
-	// ra = ~rb (ToInt32 as bitwise does)
+	// ra = ~rb (ToInt32 as bitwise does; anything else, a BigInt too, through H_BNOT_VAL)
 	public static function bnot(g:JitGen, ra:Int, rb:Int) {
 		var x = Masm.scratchOp0, d = Masm.scratchOp0;
 		var k = g.isKnownInt(rb);
-		var slow = g.newLabel(), doOp = g.newLabel();
-		if (k) {
-			x = g.regOf(rb, x);
-		} else {
-			int32Of(g, x, rb, false, slow);
-			g.bind(doOp);
-		}
+		var slow = g.newLabel(), done = g.newLabel();
+		if (k) x = g.regOf(rb, x) else int32Of(g, x, rb, false, slow);
 		g.not32(d, x);
 		g.boxInt32Zx(d, d);
+		g.bind(done);
 		g.storeV(ra, d);
-		g.setKnownInt(ra, true);
+		g.setKnownInt(ra, k);
 		if (!k) {
 			g.addCold(() -> {
 				g.bind(slow);
 				g.loadV(g.argReg(0), rb);
-				g.callHelper(JitA64.H_TO_INT32);
-				if (x != Masm.helperRet) g.movePtr(x, Masm.helperRet);
-				g.jump(doOp);
+				g.callHelper(JitA64.H_BNOT_VAL);
+				g.checkExc();
+				if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
+				g.jump(done);
 			});
 		}
 	}
 
 	// ra = (rb + rc) | 0 or (rb - rc) | 0: ints inline, anything else through H_ADD or H_SUB, then
-	// H_TO_INT32
+	// toInt32Val
 	public static function addSubInt32(g:JitGen, irOp:Int, ra:Int, rb:Int, rc:Int) {
 		var op = intOp(irOp);
 		var d = Masm.scratchOp0;
@@ -128,17 +127,14 @@ class JitLower {
 				g.loadV(g.argReg(1), rc);
 				g.callHelper(op == ADD ? JitA64.H_ADD : JitA64.H_SUB);
 				g.checkExc();
-				if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-				g.callHelper(JitA64.H_TO_INT32);
-				g.zext32(d, Masm.helperRet);
-				g.boxInt32Zx(d, d);
+				toInt32Val(g, d);
 				g.jump(done);
 			});
 		}
 	}
 
 	// ra = (rb / rc) | 0: ints inline (not by 0, nor INT_MIN by -1), anything else through H_DIV, then
-	// H_TO_INT32
+	// toInt32Val
 	public static function divInt32(g:JitGen, ra:Int, rb:Int, rc:Int) {
 		var d = Masm.scratchOp0;
 		var k1 = g.isKnownInt(rb), k2 = g.isKnownInt(rc);
@@ -161,10 +157,7 @@ class JitLower {
 			g.loadV(g.argReg(1), rc);
 			g.callHelper(JitA64.H_DIV);
 			g.checkExc();
-			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.callHelper(JitA64.H_TO_INT32);
-			g.zext32(d, Masm.helperRet);
-			g.boxInt32Zx(d, d);
+			toInt32Val(g, d);
 			g.jump(done);
 		});
 	}
@@ -202,7 +195,7 @@ class JitLower {
 	}
 
 	// ++ra / --ra: an int inline (no check where ra is known to be one; no overflow check where it is
-	// always one), anything else through H_TO_NUM, then H_ADD or H_SUB
+	// always one), anything else through H_INC_VAL or H_DEC_VAL (ToNumeric: a BigInt stays one)
 	public static function incDec(g:JitGen, isInc:Bool, ra:Int) {
 		var d = Masm.scratchOp0;
 		var kA = g.isKnownInt(ra), always = g.isAlwaysInt(ra);
@@ -224,18 +217,14 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			g.loadV(g.argReg(0), ra);
-			g.callHelper(JitA64.H_TO_NUM); // ++x is ToNumber(x) + 1, never a string concat
-			g.checkExc();
-			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.movePtrImm(g.argReg(1), Val.ofInt(1));
-			g.callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB);
+			g.callHelper(isInc ? JitA64.H_INC_VAL : JitA64.H_DEC_VAL); // (never a string concat)
 			g.checkExc();
 			g.jump(done);
 		});
 	}
 
-	// ra = rb++ / rb--: ra the old value (ToNumber), rb one more or less; ints inline, anything else
-	// through H_TO_NUM, then H_ADD or H_SUB
+	// ra = rb++ / rb--: ra the old value (ToNumeric), rb one more or less; ints inline, anything else
+	// through H_TO_NUMERIC, then H_INC_VAL or H_DEC_VAL
 	public static function postIncDec(g:JitGen, isInc:Bool, ra:Int, rb:Int) {
 		var d = Masm.scratchOp0, n = Masm.scratchOp1;
 		var kB = g.isKnownInt(rb);
@@ -253,12 +242,11 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			g.loadV(g.argReg(0), rb);
-			g.callHelper(JitA64.H_TO_NUM);
+			g.callHelper(JitA64.H_TO_NUMERIC);
 			g.checkExc();
 			g.saveAcrossCall(Masm.helperRet);
 			if (g.argReg(0) != Masm.helperRet) g.movePtr(g.argReg(0), Masm.helperRet);
-			g.movePtrImm(g.argReg(1), Val.ofInt(1));
-			g.callHelper(isInc ? JitA64.H_ADD : JitA64.H_SUB);
+			g.callHelper(isInc ? JitA64.H_INC_VAL : JitA64.H_DEC_VAL);
 			g.storeVInCold(rb, Masm.helperRet);
 			g.restoreAfterCall(d);
 			g.jump(done);
@@ -347,7 +335,8 @@ class JitLower {
 		var num1 = g.isKnownF64(rb) || g.isKnownInt(rb);
 		var num2 = isK || g.isKnownF64(rc) || g.isKnownInt(rc);
 		var bothNum = num1 && num2;
-		var canKeepF64 = bothNum || op != FADD;
+		// (an FPR holds a number only: a BigInt result needs both operands BigInts, so neither known)
+		var canKeepF64 = bothNum || (op != FADD && (num1 || num2));
 		var slow = g.newLabel(), done = g.newLabel();
 		var da = numberOf(g, rb, f0, Masm.scratchOp0, -1, slow);
 		var db:Int;
@@ -392,10 +381,10 @@ class JitLower {
 		});
 	}
 
-	// ra = -rb: as a double where rb is known to be or has been seen to be one, else an int first (0 and
-	// INT_MIN, doubles out of line), anything else ToNumber (H_TO_NUM) with its sign flipped
+	// ra = -rb: as a double where rb is known to be a number and has been seen to be a double, else an
+	// int first (0 and INT_MIN, doubles out of line), anything else (a BigInt too) through H_NEG_VAL
 	public static function neg(g:JitGen, ra:Int, rb:Int, sawDbl:Bool) {
-		if (g.isKnownF64(rb) || sawDbl) {
+		if (g.isKnownF64(rb) || (sawDbl && g.isKnownInt(rb))) {
 			negF64(g, ra, rb);
 			return;
 		}
@@ -417,58 +406,24 @@ class JitLower {
 			// (0 - x would give +0 for a zero)
 			g.bind(slow);
 			g.loadV(g.argReg(0), rb);
-			g.callHelper(JitA64.H_TO_NUM);
+			g.callHelper(JitA64.H_NEG_VAL);
 			g.checkExc();
-			var isDbl = g.newLabel();
-			g.branchInt(false, Masm.helperRet, isDbl);
-			g.convertInt32ToF64(Masm.scratchF0, Masm.helperRet);
-			g.boxDouble(Masm.helperRet, Masm.scratchF0);
-			g.bind(isDbl);
-			g.flipSign64(d, Masm.helperRet);
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
 
-	// ra = -rb as a double
+	// ra = -rb as a double, rb known to be a number
 	static function negF64(g:JitGen, ra:Int, rb:Int) {
-		var f0 = Masm.scratchF0;
-		if (g.isKnownF64(rb) || g.isKnownInt(rb)) {
-			var da = numberOf(g, rb, f0, Masm.scratchOp0, -1, -1);
-			var dd = g.pickF64Dst(ra, da, -1);
-			g.negF64(dd, da);
-			g.storeF64(ra, dd);
-			return;
-		}
-		var x = g.regOf(rb, Masm.scratchOp0);
-		var notDbl = g.newLabel(), got = g.newLabel(), slow = g.newLabel();
-		g.branchDouble(false, x, notDbl);
-		g.move64ToF64(f0, x);
-		g.bind(got);
-		var dd = g.pickF64Dst(ra, f0, -1);
-		g.negF64(dd, f0);
+		var da = numberOf(g, rb, Masm.scratchF0, Masm.scratchOp0, -1, -1);
+		var dd = g.pickF64Dst(ra, da, -1);
+		g.negF64(dd, da);
 		g.storeF64(ra, dd);
-		g.addCold(() -> {
-			g.bind(notDbl);
-			g.branchInt(false, x, slow);
-			g.convertInt32ToF64(f0, x);
-			g.jump(got);
-			// ToNumber(x), then negated at got (0 - x would give +0 for a zero)
-			g.bind(slow);
-			g.loadV(g.argReg(0), rb);
-			g.callHelper(JitA64.H_TO_NUM);
-			g.checkExc();
-			var isInt = g.newLabel();
-			g.branchInt(true, Masm.helperRet, isInt);
-			g.move64ToF64(f0, Masm.helperRet);
-			g.jump(got);
-			g.bind(isInt);
-			g.convertInt32ToF64(f0, Masm.helperRet);
-			g.jump(got);
-		});
 	}
 
-	// ra = +rb (POS, TO_NUM): a number as it is, anything else through H_TO_NUM
-	public static function toNum(g:JitGen, ra:Int, rb:Int) {
+	// ra = +rb (POS) or ToNumeric(rb) (TO_NUM): a number as it is, anything else through H_TO_NUM or
+	// H_TO_NUMERIC (which keeps a BigInt one)
+	public static function toNum(g:JitGen, ra:Int, rb:Int, irOp:Int) {
 		if (g.isKnownInt(rb)) {
 			if (ra != rb) g.storeV(ra, g.regOf(rb, Masm.scratchOp0));
 			g.setKnownInt(ra, true);
@@ -485,8 +440,9 @@ class JitLower {
 		g.addCold(() -> {
 			g.bind(slow);
 			if (g.argReg(0) != d) g.movePtr(g.argReg(0), d);
-			g.callHelper(JitA64.H_TO_NUM);
+			g.callHelper(irOp == IrOp.POS ? JitA64.H_TO_NUM : JitA64.H_TO_NUMERIC);
 			g.checkExc();
+			if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
 		});
 	}
@@ -765,11 +721,22 @@ class JitLower {
 		if (!k2 && (!isK || Val.isDbl(kv) || Val.isStr(kv))) g.branchDouble(true, y, num);
 		g.cmp64(x, y);
 		g.branchFlags(EQ, eqL);
-		// only two strings may be equal as different values
+		// only two strings, or two BigInts (T_SPEC pointers above 5, as symbols are), may be equal as
+		// different values
 		var mayStr = !k1 && !k2 && (!isK || Val.isStr(kv));
-		if (mayStr) {
+		var mayBig = !k1 && !k2 && (!isK || Val.isBigInt(kv));
+		// (the tags in order: ..., a string, T_SPEC, an int; specs sorts out an int)
+		var specs = g.newLabel(), t = JitGen.tmp0;
+		if (mayStr && mayBig) {
+			g.loadTag(t, x);
+			g.branchTagIn(LO, t, 3, neL);
+			g.branchTagIn(HI, t, 3, specs);
+			g.branchTag(EQ, y, 3, strs);
+		} else if (mayStr) {
 			g.branchTag(NE, x, 3, neL);
 			g.branchTag(EQ, y, 3, strs);
+		} else if (mayBig) {
+			g.branchTag(EQ, x, 2, specs);
 		}
 		g.bind(back);
 		if (!neFalls) g.jump(neL);
@@ -783,7 +750,21 @@ class JitLower {
 				g.bind(strs);
 				#if (hxmc.arch == "arm64")
 				g.emitStrPairEq(x, y, eqL, neL, slow);
+				#else
+				if (mayBig) g.jump(slow);
 				#end
+			}
+			if (mayBig) {
+				// (x a T_SPEC value or an int: H_STRICT_EQ where y is a T_SPEC pointer, a BigInt or a symbol)
+				g.bind(specs);
+				if (!isK) {
+					g.branchTag(NE, y, 2, back);
+					g.movePtrImm(JitGen.tmp1, Val.TAG_SPEC() | (5 : I64)); // (not cmp64Imm: ARM64's x1 may be y)
+					g.cmp64(y, JitGen.tmp1);
+					g.branchFlags(LS, back);
+				}
+			}
+			if (mayStr || mayBig) {
 				g.bind(slow);
 				g.loadV(g.argReg(0), ra);
 				if (isK) g.movePtrImm(g.argReg(1), kv) else g.loadV(g.argReg(1), rb);
@@ -904,13 +885,20 @@ class JitLower {
 		#else
 		g.loadTag(t, s);
 		g.branchTagIn(NE, t, 2, notSpec);
-		// true and the symbols are above false, null and undefined
-		g.branchPtrImm(HS, s, Val.TRUE(), trueL);
-		g.jump(falseL);
+		// true is above false, null and undefined; the pointers above it are a symbol (truthy) or a BigInt,
+		// whose limb count is where a string's length is
+		var len = g.newLabel();
+		g.cmp64Imm(s, Val.TRUE());
+		g.branchFlags(EQ, trueL);
+		g.branchFlags(LO, falseL);
+		g.untagKnown(p, s, 2);
+		g.branchTestBit32(NE, p, Val.STR_FLAGS, 2, trueL); // (STR_FLAG_SYMBOL: 0 in a BigInt)
+		g.jump(len);
 		g.bind(notSpec);
 		g.branchTagIn(NE, t, 3, notStr);
 		g.untagKnown(p, s, 3);
-		g.load32(p, p, Val.STR_LEN);
+		g.bind(len);
+		g.load32(p, p, Val.STR_LEN); // (Val.BIG_COUNT)
 		g.branchTest32R(EQ, p, falseL);
 		g.jump(trueL);
 		g.bind(notStr);
@@ -950,6 +938,609 @@ class JitLower {
 		g.setKnownInt(ra, false);
 	}
 
+	// ra = rb (a double the block keeps unboxed stays so)
+	public static function mov(g:JitGen, ra:Int, rb:Int) {
+		if (g.isKnownF64(rb)) {
+			if (ra != rb) g.storeF64(ra, g.getKnownF64Reg(rb, Masm.scratchF0, -1));
+			return;
+		}
+		var k = g.isKnownInt(rb);
+		if (ra != rb) g.storeV(ra, g.regOf(rb, Masm.scratchOp0));
+		g.setKnownInt(ra, k);
+	}
+
+	// ra = global `slot` (a slot of the globals object); its hole (an accessor, or not declared) through
+	// H_GLOB_GET: the getter, else a ReferenceError, or undefined for typeof
+	public static function getGlob(g:JitGen, ra:Int, slot:Int, forTypeof:Bool) {
+		var d = Masm.scratchOp0;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadPtr(d, g.globalsReg(Masm.scratchPtr), slot * 8);
+		g.branchPtrImm(EQ, d, Val.HOLE(), slow);
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.move32Imm(g.argReg(0), slot);
+			g.move32Imm(g.argReg(1), forTypeof ? 1 : 0);
+			g.callHelper(JitA64.H_GLOB_GET);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// Global `slot` = ra, inline only where its whole write state byte (at GLOB_STATE_OFF - slot) is
+	// GLOB_MANY, else through H_GLOB_SET. No write barrier: the globals are a root of every collection.
+	public static function setGlob(g:JitGen, ra:Int, slot:Int, strict:Bool) {
+		var v = g.regOf(ra, Masm.scratchOp0);
+		var gl = g.globalsReg(Masm.scratchPtr);
+		var slow = g.newLabel(), done = g.newLabel();
+		g.branch8(NE, gl, Ir.GLOB_STATE_OFF - slot, Ir.GLOB_MANY, slow);
+		g.storePtr(gl, slot * 8, v);
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.movePtr(g.argReg(1), v); // (first: v may be argReg(0))
+			g.move32Imm(g.argReg(0), slot);
+			g.move32Imm(g.argReg(2), strict ? 1 : 0);
+			g.callHelper(JitA64.H_GLOB_SET);
+			g.checkExc();
+			g.jump(done);
+		});
+	}
+
+	// ra = a new variable cell holding ra (init) or undefined: bump-allocated from the young generation
+	// (H_CONST_HEAP_CTL), else by H_NEW_CELL
+	public static function newCell(g:JitGen, ra:Int, init:Bool) {
+		var ctl = Masm.scratchPtr, p = Masm.scratchOp0, t = Masm.scratchOp1;
+		var slow = g.newLabel(), done = g.newLabel();
+		g.loadHelperSlot(ctl, JitA64.H_CONST_HEAP_CTL);
+		g.bumpAlloc(p, ctl, Val.GC_CELL_ALLOC, t, slow);
+		g.movePtrImm(t, ((Val.GC_CELL : I64) << 32) | (Val.GC_CELL_ALLOC : I64));
+		g.storePtr(p, 0, t);
+		if (init) g.storePtr(p, Val.GC_HDR, g.regOf(ra, t));
+		else g.store64Imm(p, Val.GC_HDR, Val.UNDEF());
+		g.add64Imm(p, p, Val.GC_HDR);
+		g.tagPtr(p, p, 7);
+		g.bind(done);
+		g.storeV(ra, p);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (init) g.loadV(g.argReg(0), ra) else g.movePtrImm(g.argReg(0), Val.UNDEF());
+			g.callHelper(JitA64.H_NEW_CELL);
+			g.jump(done);
+		});
+	}
+
+	// ra = its own cell's value in a new cell (a loop's fresh binding), a value not in a cell as it is
+	public static function closeLoc(g:JitGen, ra:Int) {
+		g.loadV(g.argReg(0), ra);
+		g.callHelper(JitA64.H_CLOSE_LOC);
+		g.storeV(ra, Masm.helperRet);
+		g.setKnownInt(ra, false);
+	}
+
+	// ra = the value in the cell rb
+	public static function getCell(g:JitGen, ra:Int, rb:Int) {
+		var p = Masm.scratchPtr, d = Masm.scratchOp0;
+		g.untagKnown(p, g.regOf(rb, d), 7);
+		g.loadPtr(d, p, 0);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// the cell ra = rb, with the write barrier unless rb is known to be an int
+	public static function setCell(g:JitGen, ra:Int, rb:Int) {
+		var p = Masm.scratchPtr;
+		g.untagKnown(p, g.regOf(ra, Masm.scratchOp0), 7);
+		g.storePtr(p, 0, g.regOf(rb, Masm.scratchOp1));
+		if (!g.isKnownInt(rb)) g.emitWb(p);
+	}
+
+	// The cell of this frame's upvalue k, in scratchPtr
+	static function upvalCell(g:JitGen, k:Int):Int {
+		var p = Masm.scratchPtr;
+		g.loadPtr(p, g.frameFnReg(p), Val.FN_UPVALS);
+		g.loadPtr(p, p, k * 8);
+		return p;
+	}
+
+	// ra = upvalue k
+	public static function getUpval(g:JitGen, ra:Int, k:Int) {
+		var d = Masm.scratchOp0;
+		g.loadPtr(d, upvalCell(g, k), 0);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// upvalue k = ra, with the write barrier on its cell unless ra is known to be an int
+	public static function setUpval(g:JitGen, ra:Int, k:Int) {
+		var v = g.regOf(ra, Masm.scratchOp0);
+		var p = upvalCell(g, k);
+		g.storePtr(p, 0, v);
+		if (!g.isKnownInt(ra)) g.emitWb(p);
+	}
+
+	// upvalue k++ (its value unused): an int inline, anything else through H_INC_VAL (ToNumeric(x) + 1)
+	public static function incUpval(g:JitGen, k:Int) {
+		var x = Masm.scratchOp0;
+		var slow = g.newLabel(), done = g.newLabel();
+		var p = upvalCell(g, k);
+		g.loadPtr(x, p, 0);
+		g.branchInt(false, x, slow);
+		g.int32OpOvfImm(ADD, x, x, 1, slow); // (the slow path loads it again)
+		g.boxInt32Zx(x, x);
+		g.storePtr(p, 0, x);
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(slow);
+			g.loadPtr(g.argReg(0), upvalCell(g, k), 0);
+			g.callHelper(JitA64.H_INC_VAL);
+			g.checkExc();
+			var c = upvalCell(g, k); // (the call kept no scratch)
+			g.storePtr(c, 0, Masm.helperRet);
+			g.emitWb(c);
+			g.jump(done);
+		});
+	}
+
+	// ra = this frame's function
+	public static function thisFunc(g:JitGen, ra:Int) {
+		var d = Masm.scratchOp0;
+		g.tagPtr(d, g.frameFnReg(Masm.scratchPtr), 6);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// ra = new.target (the runtime keeps it where H_CONST_NEWTARGET_PTR points)
+	public static function newTarget(g:JitGen, ra:Int) {
+		var p = Masm.scratchPtr, d = Masm.scratchOp0;
+		g.loadHelperSlot(p, JitA64.H_CONST_NEWTARGET_PTR);
+		g.loadPtr(d, p, 0);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// ra = this frame's function's home object
+	public static function homeObject(g:JitGen, ra:Int) {
+		var d = Masm.scratchOp0;
+		g.loadPtr(d, g.frameFnReg(Masm.scratchPtr), Val.FN_HOME);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+	}
+
+	// ---- Property ICs (GET_PROP, SET_PROP / DEF_PROP): the IC's ways as they are when the code is made,
+	// inline; a miss tries the IC's current ways (dynGetProp / dynSetProp), then H_GET_PROP / H_SET_PROP.
+	// Registers: the value in scratchOp0, the object's pointer in tmp0, its shape id (or a function's
+	// props) in scratchOp2, tmp1 for overflow slots, tmp2 the tag (ARM64's branchPtrImm uses scratchOp1).
+
+	// helperRet = rb's property through H_GET_PROP (its IC ic)
+	static function getPropCall(g:JitGen, rb:Int, ic:Ptr) {
+		g.loadV(g.argReg(0), rb);
+		g.movPtr(g.argReg(1), ic);
+		g.callHelper(JitA64.H_GET_PROP);
+		g.checkExc();
+	}
+
+	// ra's property = rb through H_SET_PROP (its IC ic)
+	static function setPropCall(g:JitGen, ra:Int, rb:Int, ic:Ptr) {
+		g.loadV(g.argReg(0), ra);
+		g.movPtr(g.argReg(1), ic);
+		g.loadV(g.argReg(2), rb);
+		g.callHelper(JitA64.H_SET_PROP);
+		g.checkExc();
+	}
+
+	// to slow unless the prototypes' epoch (Heap.protoEpoch) is still `epoch` (through scratchTmp)
+	static function checkEpoch(g:JitGen, epoch:Int, slow:Int) {
+		var t = Masm.scratchTmp;
+		g.loadHelperSlot(t, JitA64.H_CONST_EPOCH_PTR);
+		g.branch32(NE, t, 0, epoch, slow);
+	}
+
+	// d = v, a value an IC found (kept alive for the code)
+	static function cachedVal(g:JitGen, d:Int, v:I64) {
+		Gc.jitPinnedVals.push(v);
+		g.movePtrImm(d, v);
+	}
+
+	// d = slot `slot` of the object at o (an overflow slot through t)
+	static function loadSlot(g:JitGen, d:Int, o:Int, slot:Int, t:Int) {
+		if (slot < Val.OBJ_INLINE_N) {
+			g.loadPtr(d, o, Val.OBJ_INLINE + slot * 8);
+		} else {
+			g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+			g.loadPtr(d, t, (slot - Val.OBJ_INLINE_N) * 8);
+		}
+	}
+
+	// ra = rb's property through its IC icIdx
+	public static function getProp(g:JitGen, ra:Int, rb:Int, icIdx:Int) {
+		var ic = g.p.propIcs.add(icIdx * Val.PIC_SIZE);
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		var nameKey = Mem.getPtr(ic, Val.PIC_NAME);
+		var icEpoch = Mem.getI32(ic, Val.PIC_EPOCH);
+		var d = Masm.scratchOp0, o = JitGen.tmp0, sh = Masm.scratchOp2, t = JitGen.tmp1;
+
+		// `.length` even where the IC saw nothing
+		if (nameKey == Rt.sLength && cnt == 0) {
+			g.emitOp(0, IrOp.GET_LEN, ra, rb, 0);
+			return;
+		}
+
+		var slow = g.newLabel(), done = g.newLabel();
+		if (cnt == 0 && (nameKey == Rt.sPush || nameKey == Rt.sPop || nameKey == Rt.sCharCodeAt || nameKey == Rt.sCharAt)) {
+			// (a cold site: the Array or String method itself, while its prototype is as it was)
+			var isStrM = nameKey == Rt.sCharCodeAt || nameKey == Rt.sCharAt;
+			var cachedFn = Rt.getProp(isStrM ? Rt.strProto : Rt.arrProto, nameKey);
+			var v = g.regOf(rb, d);
+			g.branchTag(NE, v, isStrM ? 3 : 5, slow);
+			if (!isStrM) {
+				g.untagKnown(o, v, 5);
+				g.loadPtr(t, o, Val.ARR_PROPS);
+				g.branchTestPtr(NE, t, slow);
+				g.loadPtr(t, o, Val.ARR_PROTO);
+				g.loadHelperSlot(sh, JitA64.H_CONST_ARR_PROTO);
+				g.cmp64(t, sh);
+				g.branchFlags(NE, slow);
+			}
+			checkEpoch(g, Heap.protoEpoch, slow);
+			cachedVal(g, d, cachedFn);
+			g.bind(done);
+			g.storeV(ra, d);
+			g.setKnownInt(ra, false);
+			g.addCold(() -> {
+				g.bind(slow);
+				var propSlow = g.newLabel();
+				dynGetProp(g, rb, ic, propSlow, done);
+				g.bind(propSlow);
+				getPropCall(g, rb, ic);
+				g.jump(done);
+			});
+			return;
+		}
+
+		if (nameKey == Rt.sPrototype) {
+			// a function's own .prototype (FN_CTOR_PROTO: 0 or null where it has none yet)
+			var v = g.regOf(rb, d);
+			g.branchTag(NE, v, 6, slow);
+			g.untagKnown(o, v, 6);
+			g.loadPtr(d, o, Val.FN_CTOR_PROTO);
+			g.branchTestPtr(EQ, d, slow);
+			g.branchPtrImm(EQ, d, Val.NULL(), slow);
+			g.bind(done);
+			g.storeV(ra, d);
+			g.setKnownInt(ra, false);
+			g.addCold(() -> {
+				g.bind(slow);
+				getPropCall(g, rb, ic);
+				g.jump(done);
+			});
+			return;
+		}
+
+		if (cnt > Val.PIC_MAX_WAYS) {
+			getPropCall(g, rb, ic);
+			g.storeV(ra, Masm.helperRet);
+			g.setKnownInt(ra, false);
+			return;
+		}
+
+		if (cnt == 0) {
+			// a cold site: the IC's ways when the code runs
+			dynGetProp(g, rb, ic, slow, done);
+		} else {
+			// Ways: shape id > 0 an object's own slot (or, slot < 0, a value on its prototype chain);
+			// <= -100000000 a prototype object's own property; -5, -3, -1 an array's, a string's, a
+			// number's (from their prototypes); -6, (-100000000, -10000], (-10000, -1000) a function's
+			var hasObjWays = false, hasFnWays = false;
+			var arrVal:I64 = 0, strVal:I64 = 0, numVal:I64 = 0;
+			for (k in 0...cnt) {
+				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+				var sid = Mem.getI32(ic, off);
+				if (sid > 0 || sid <= -100000000) hasObjWays = true;
+				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
+				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
+				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
+				else if (sid == -6 || (sid <= -10000 && sid > -100000000) || (sid < -1000 && sid > -10000)) hasFnWays = true;
+			}
+			var hasArr = arrVal != (0 : I64), hasStr = strVal != (0 : I64), hasNum = numVal != (0 : I64);
+			if (!hasObjWays && !hasArr && !hasStr && !hasNum && !hasFnWays) {
+				getPropCall(g, rb, ic);
+				g.storeV(ra, Masm.helperRet);
+				g.setKnownInt(ra, false);
+				return;
+			}
+			var v = g.regOf(rb, d);
+			var tg = JitGen.tmp2;
+			g.loadTag(tg, v);
+
+			if (hasObjWays) {
+				var notObj = g.newLabel();
+				g.branchTagIn(NE, tg, 4, (hasArr || hasStr || hasNum || hasFnWays) ? notObj : slow);
+				g.untagKnown(o, v, 4);
+				g.load32(sh, o, Val.OBJ_SHAPE_ID);
+				for (k in 0...cnt) {
+					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+					var sid = Mem.getI32(ic, off);
+					if (sid <= 0 && sid > -100000000) continue;
+					var slot = Mem.getI32(ic, off + 4);
+					var nextWay = g.newLabel();
+					if (sid <= -100000000) {
+						// a prototype object (shape id 0) whose own shape is rshId
+						g.branch32RI(NE, sh, 0, nextWay);
+						g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+						g.branchTestPtr(EQ, t, nextWay);
+						g.branch32(NE, t, Val.SH_ID, -100000000 - sid, nextWay);
+						checkEpoch(g, icEpoch, slow);
+						cachedVal(g, d, Mem.getI64(ic, off + 8));
+					} else {
+						g.branch32RI(NE, sh, sid, nextWay);
+						if (slot >= 0) {
+							loadSlot(g, d, o, slot, t);
+						} else {
+							checkEpoch(g, icEpoch, slow);
+							cachedVal(g, d, Mem.getI64(ic, off + 8));
+						}
+					}
+					g.jump(done);
+					g.bind(nextWay);
+				}
+				g.jump(slow);
+				if (hasArr || hasStr || hasNum || hasFnWays) g.bind(notObj);
+			}
+
+			if (hasArr) {
+				// (an array with no own named properties: ARR_FLAGS 0)
+				var notArr = g.newLabel();
+				g.branchTagIn(NE, tg, 5, (hasStr || hasNum || hasFnWays) ? notArr : slow);
+				g.untagKnown(o, v, 5);
+				g.branchTest32(NE, o, Val.ARR_FLAGS, slow);
+				checkEpoch(g, icEpoch, slow);
+				cachedVal(g, d, arrVal);
+				if (hasStr || hasNum || hasFnWays) { g.jump(done); g.bind(notArr); }
+			}
+
+			if (hasStr) {
+				var notStr = g.newLabel();
+				g.branchTagIn(NE, tg, 3, (hasNum || hasFnWays) ? notStr : slow);
+				checkEpoch(g, icEpoch, slow);
+				cachedVal(g, d, strVal);
+				if (hasNum || hasFnWays) { g.jump(done); g.bind(notStr); }
+			}
+
+			if (hasNum) {
+				var isNum = g.newLabel(), notNum = g.newLabel();
+				g.branchInt(true, v, isNum);
+				g.branchDouble(false, v, hasFnWays ? notNum : slow);
+				g.bind(isNum);
+				checkEpoch(g, icEpoch, slow);
+				cachedVal(g, d, numVal);
+				if (hasFnWays) { g.jump(done); g.bind(notNum); }
+			}
+
+			if (hasFnWays) {
+				// sh = the function's own properties object (FN_PROPS, or 0)
+				g.branchTagIn(NE, tg, 6, slow);
+				g.untagKnown(o, v, 6);
+				g.loadPtr(sh, o, Val.FN_PROPS);
+				for (k in 0...cnt) {
+					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+					var ws = Mem.getI32(ic, off);
+					var sl = Mem.getI32(ic, off + 4);
+					var nextW = g.newLabel();
+					if (ws == -6 && sl >= 0) {
+						// an own property: slot sl of props of shape psid
+						g.branchTestPtr(EQ, sh, nextW);
+						g.branch32(NE, sh, Val.OBJ_SHAPE_ID, Mem.getI64(ic, off + 8).toInt(), nextW);
+						loadSlot(g, d, sh, sl, t);
+					} else if ((ws == -6 || (ws <= -10000 && ws > -100000000)) && sl == -1) {
+						// from Function.prototype: no own props (-6) or props of shape psid, the default proto
+						if (ws == -6) {
+							g.branchTestPtr(NE, sh, nextW);
+						} else {
+							g.branchTestPtr(EQ, sh, nextW);
+							g.branch32(NE, sh, Val.OBJ_SHAPE_ID, -10000 - ws, nextW);
+						}
+						g.loadPtr(t, o, Val.FN_PROTO);
+						g.branchPtrImm(NE, t, Val.NULL(), nextW);
+						checkEpoch(g, icEpoch, slow);
+						cachedVal(g, d, Mem.getI64(ic, off + 8));
+					} else if (ws < -1000 && ws > -10000 && sl == -1) {
+						// a builtin function's (its proto id ws + 1000)
+						g.branch32(NE, o, Val.FN_PROTO_ID, ws + 1000, nextW);
+						checkEpoch(g, icEpoch, slow);
+						cachedVal(g, d, Mem.getI64(ic, off + 8));
+					} else {
+						continue;
+					}
+					g.jump(done);
+					g.bind(nextW);
+				}
+				g.jump(slow);
+			}
+		}
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (cnt > 0 && cnt < Val.PIC_MAX_WAYS) {
+				var realSlow = g.newLabel();
+				dynGetProp(g, rb, ic, realSlow, done);
+				g.bind(realSlow);
+			}
+			getPropCall(g, rb, ic);
+			g.jump(done);
+		});
+	}
+
+	// scratchOp0 = rb's property by the IC's ways as they are when the code runs (an object's own slot
+	// or a value from its prototypes), then to done; else to slow
+	public static function dynGetProp(g:JitGen, rb:Int, ic:Ptr, slow:Int, done:Int) {
+		var d = Masm.scratchOp0, o = JitGen.tmp0, sh = Masm.scratchOp2, icr = Masm.scratchOp1, w = JitGen.tmp2;
+		var hit = g.newLabel(), protoHit = g.newLabel(), ovfHit = g.newLabel();
+		dynFindWay(g, g.regOf(rb, d), ic, slow, hit);
+		g.bind(hit);
+		g.load32(sh, w, 4); // the way's slot
+		g.branch32RI(LT, sh, 0, protoHit);
+		g.branch32RI(HS, sh, Val.OBJ_INLINE_N, ovfHit);
+		g.loadPtrIndex(d, o, sh, Val.OBJ_INLINE);
+		g.jump(done);
+		g.bind(ovfHit);
+		g.loadPtr(o, o, Val.OBJ_OVERFLOW);
+		g.add32Imm(sh, sh, -Val.OBJ_INLINE_N);
+		g.loadPtrIndex(d, o, sh, 0);
+		g.jump(done);
+		g.bind(protoHit);
+		var t = Masm.scratchTmp;
+		g.loadHelperSlot(t, JitA64.H_CONST_EPOCH_PTR);
+		g.load32(sh, t, 0);
+		g.branch32RM(NE, sh, icr, Val.PIC_EPOCH, slow);
+		g.loadPtr(d, w, 8);
+		g.jump(done);
+	}
+
+	// The way of the IC ic for the object v by its shape id, to hit with the object's pointer in tmp0,
+	// the IC in scratchOp1 and the way in tmp2; else (not an object, a prototype object, no way) to slow
+	static function dynFindWay(g:JitGen, v:Int, ic:Ptr, slow:Int, hit:Int) {
+		var o = JitGen.tmp0, sh = Masm.scratchOp2, icr = Masm.scratchOp1, n = JitGen.tmp1, w = JitGen.tmp2;
+		var loop = g.newLabel();
+		g.branchTag(NE, v, 4, slow);
+		g.untagKnown(o, v, 4);
+		g.load32(sh, o, Val.OBJ_SHAPE_ID);
+		g.branch32RI(EQ, sh, 0, slow);
+		g.movPtr(icr, ic);
+		g.load32(n, icr, Val.PIC_COUNT);
+		g.branch32RI(EQ, n, 0, slow);
+		g.branch32RI(HI, n, Val.PIC_MAX_WAYS, slow);
+		g.add64Imm(w, icr, Val.PIC_WAYS);
+		g.bind(loop);
+		g.branch32RM(EQ, sh, w, 0, hit);
+		g.add64Imm(w, w, Val.PIC_WAY_SIZE);
+		g.add32Imm(n, n, -1);
+		g.branch32RI(NE, n, 0, loop);
+		g.jump(slow);
+	}
+
+	// ra's property = rb by the IC's ways as they are when the code runs (an own slot, or an inline slot
+	// it adds: the object's shape changes), then to done; else to slow
+	static function dynSetProp(g:JitGen, ra:Int, rb:Int, ic:Ptr, slow:Int, done:Int) {
+		var o = JitGen.tmp0, sh = Masm.scratchOp2, w = JitGen.tmp2, dst = JitGen.tmp1;
+		var hit = g.newLabel(), ovfWrite = g.newLabel(), noShape = g.newLabel();
+		dynFindWay(g, g.regOf(ra, Masm.scratchOp0), ic, slow, hit);
+		g.bind(hit);
+		g.load32(sh, w, 4); // the way's slot
+		g.branch32RI(LT, sh, 0, slow);
+		g.loadPtr(dst, w, 8); // the shape it moves to, or 0
+		var v = g.regOf(rb, Masm.scratchOp1);
+		g.branch32RI(HS, sh, Val.OBJ_INLINE_N, ovfWrite);
+		g.add64Imm(w, o, Val.OBJ_INLINE);
+		g.storePtrIndex(w, sh, v);
+		g.branchTestPtr(EQ, dst, noShape);
+		g.storePtr(o, Val.OBJ_SHAPE, dst);
+		g.load32(sh, dst, Val.SH_ID);
+		g.store32(o, Val.OBJ_SHAPE_ID, sh);
+		g.bind(noShape);
+		g.emitWb(o);
+		g.jump(done);
+		g.bind(ovfWrite);
+		// (an overflow slot only as it is: adding one may need a bigger overflow)
+		g.branchTestPtr(NE, dst, slow);
+		g.loadPtr(w, o, Val.OBJ_OVERFLOW);
+		g.add32Imm(sh, sh, -Val.OBJ_INLINE_N);
+		g.storePtrIndex(w, sh, v);
+		g.emitWb(o);
+		g.jump(done);
+	}
+
+	// ra's property = rb (SET_PROP, DEF_PROP) through its IC icIdx
+	public static function setProp(g:JitGen, ra:Int, rb:Int, icIdx:Int) {
+		var ic = g.p.propIcs.add(icIdx * Val.PIC_SIZE);
+		var nameKey = Mem.getPtr(ic, Val.PIC_NAME);
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		var o = JitGen.tmp0, sh = Masm.scratchOp2, t = JitGen.tmp1;
+		var slow = g.newLabel(), done = g.newLabel();
+		if (nameKey == Rt.sLength) {
+			// arr.length = n shrinking (or keeping) a plain array: its length only
+			var ov = g.regOf(ra, Masm.scratchOp0), v = g.regOf(rb, Masm.scratchOp1);
+			g.branchTag(NE, ov, 5, slow);
+			g.branchInt(false, v, slow);
+			g.untagKnown(o, ov, 5);
+			g.branch32(HS, o, Val.ARR_KIND, Val.ELEM_U8, slow);
+			g.branch32RM(HI, v, o, Val.ARR_LEN, slow); // (unsigned: a negative n too)
+			g.store32(o, Val.ARR_LEN, v);
+			g.bind(done);
+			g.addCold(() -> {
+				g.bind(slow);
+				setPropCall(g, ra, rb, ic);
+				g.jump(done);
+			});
+			return;
+		}
+		if (cnt > Val.PIC_MAX_WAYS) {
+			setPropCall(g, ra, rb, ic);
+			return;
+		}
+		if (cnt == 0) {
+			dynSetProp(g, ra, rb, ic, slow, done);
+		} else {
+			// Ways: an object's own slot (shape id > 0), or an inline slot it adds (to shape dstSh)
+			var ov = g.regOf(ra, Masm.scratchOp0);
+			g.branchTag(NE, ov, 4, slow);
+			var v = g.regOf(rb, Masm.scratchOp1);
+			g.untagKnown(o, ov, 4);
+			g.load32(sh, o, Val.OBJ_SHAPE_ID);
+			for (k in 0...cnt) {
+				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+				var sid = Mem.getI32(ic, off);
+				var slot = Mem.getI32(ic, off + 4);
+				var dstSh = Mem.getPtr(ic, off + 8);
+				if (sid <= 0 || slot < 0) continue;
+				if (!dstSh.isNull() && slot >= Val.OBJ_INLINE_N) continue;
+				// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+				var ft = (sid & Heap.FT_WAY_BIT) != 0 ? Heap.wayFieldType(sid, slot, dstSh) : Heap.FT_GENERIC;
+				if (ft == Heap.FT_NONE) continue;
+				var nextWay = g.newLabel();
+				g.branch32RI(NE, sh, sid & ~Heap.FT_WAY_BIT, nextWay);
+				if (ft == Heap.FT_INT) {
+					g.branchInt(false, v, slow);
+				} else if (ft > 0) {
+					g.branchTag(NE, v, 4, slow);
+					g.untagKnown(t, v, 4);
+					g.branch32(NE, t, Val.OBJ_SHAPE_ID, ft, slow);
+				}
+				if (slot < Val.OBJ_INLINE_N) {
+					g.storePtr(o, Val.OBJ_INLINE + slot * 8, v);
+				} else {
+					g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+					g.storePtr(t, (slot - Val.OBJ_INLINE_N) * 8, v);
+				}
+				if (!dstSh.isNull()) {
+					g.movPtr(t, dstSh);
+					g.storePtr(o, Val.OBJ_SHAPE, t);
+					g.store32Imm(o, Val.OBJ_SHAPE_ID, Mem.getI32(dstSh, Val.SH_ID));
+				}
+				if (!g.isKnownInt(rb)) g.emitWb(o);
+				g.jump(done);
+				g.bind(nextWay);
+			}
+			g.jump(slow);
+		}
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (cnt > 0 && cnt < Val.PIC_MAX_WAYS) {
+				var realSlow = g.newLabel();
+				dynSetProp(g, ra, rb, ic, realSlow, done);
+				g.bind(realSlow);
+			}
+			setPropCall(g, ra, rb, ic);
+			g.jump(done);
+		});
+	}
+
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
 	// all inline, for code already out of line
 	static function boxNumber(g:JitGen, d:Int, fd:Int) {
@@ -960,6 +1551,16 @@ class JitLower {
 		g.bind(isNan);
 		g.movePtrImm(d, Val.CANON_NAN());
 		g.bind(got);
+	}
+
+	// d = helperRet | 0 as a value, through H_NUM_BIN (a BigInt throws), for cold code after a helper
+	static function toInt32Val(g:JitGen, d:Int) {
+		g.movePtr(g.argReg(1), Masm.helperRet);
+		g.move32Imm(g.argReg(0), IrOp.BOR);
+		g.movePtrImm(g.argReg(2), Val.ofInt(0));
+		g.callHelper(JitA64.H_NUM_BIN);
+		g.checkExc();
+		if (d != Masm.helperRet) g.movePtr(d, Masm.helperRet);
 	}
 
 	// d = ToInt32 of IR register r: its int half if it is known to be an int; else an int's, or a

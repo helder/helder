@@ -203,7 +203,7 @@ class SsaX64 extends JsMasmX64 {
 		var c = fn.insts[id];
 		if (c.op != SsaOp.CONST_VAL) return false;
 		var t = Val.tagOf(c.imm64);
-		return t == Val.T_SPEC || (t >= Val.T_FN && t <= Val.T_OBJ);
+		return (t == Val.T_SPEC && !Val.isBigInt(c.imm64)) || (t >= Val.T_FN && t <= Val.T_OBJ);
 	}
 
 	// to l if this code is invalid: its dependency cell (Deps, a constant address) is not 0

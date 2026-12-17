@@ -283,14 +283,17 @@ class JsMasmX64 extends MasmX64 {
 		a.testRI(4, Asm.R11, 2);
 		a.jcc(CC.NE, l);
 	}
-	// to l unless the value s is a young heap reference (its header byte 0; through R11)
+	// to l unless the value s is a young heap reference (its header byte 0; through R11). A heap
+	// reference as Val.isPtr has it: T_CELL..T_STR, or T_SPEC above 5 (a symbol, a BigInt)
 	function branchNotYoungRef(s:Int, l:Int) {
 		a.movRR(8, Asm.R11, s);
 		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
 		a.aluRI(Asm.ADD, 8, Asm.R11, 7);
-		a.aluRI(Asm.CMP, 8, Asm.R11, 4);
-		a.jcc(CC.A, l); // a primitive
+		a.aluRI(Asm.CMP, 8, Asm.R11, 5);
+		a.jcc(CC.A, l); // a number
 		untagPtr(Asm.R11, s);
+		a.aluRI(Asm.CMP, 8, Asm.R11, 5);
+		a.jcc(CC.BE, l); // undefined, null, a boolean, the hole (no pointer has these low bits)
 		a.movzx8(Asm.R11, mem(Asm.R11, -3));
 		a.testRR(4, Asm.R11, Asm.R11);
 		a.jcc(CC.NE, l); // old or remembered
