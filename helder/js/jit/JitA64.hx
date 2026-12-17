@@ -3479,6 +3479,7 @@ class JitA64 extends JsMasmA64 {
 			a.bind(slow);
 			loadV(0, rb); loadV(1, rc); a.movI(false, 2, rop, 0);
 			callHelper(H_REL_CMP);
+			a.tbz(0, 31, excLabel, true); // -1: it threw
 			a.cmpI(false, 0, 0);
 			movI64(2, Val.TRUE()); movI64(3, Val.FALSE());
 			a.csel(true, 0, 2, 3, Asm.NE);
