@@ -1,9 +1,13 @@
 package helder.js.jit;
 
+import helder.js.Gc;
 import helder.js.Ir;
+import helder.js.Rt;
 import helder.js.Val;
 import helder.js.jit.Masm;
 import hxmc.I64;
+import hxmc.unsafe.Mem;
+import hxmc.unsafe.Ptr;
 
 // The Tier-1 code generator of this build's processor, named by hxmc.arch
 #if (hxmc.arch == "arm64")
@@ -1125,6 +1129,437 @@ class JitLower {
 		g.loadPtr(d, g.frameFnReg(Masm.scratchPtr), Val.FN_HOME);
 		g.storeV(ra, d);
 		g.setKnownInt(ra, false);
+	}
+
+	// ---- Property ICs (GET_PROP, SET_PROP / DEF_PROP): the IC's ways as they are when the code is made,
+	// inline; a miss tries the IC's current ways (dynGetProp / dynSetProp), then H_GET_PROP / H_SET_PROP.
+	// Registers: the value in scratchOp0, the object's pointer in tmp0, its shape id (or a function's
+	// props) in scratchOp2, tmp1 for overflow slots, tmp2 the tag (ARM64's branchPtrImm uses scratchOp1).
+
+	// helperRet = rb's property through H_GET_PROP (its IC ic)
+	static function getPropCall(g:JitGen, rb:Int, ic:Ptr) {
+		g.loadV(g.argReg(0), rb);
+		g.movPtr(g.argReg(1), ic);
+		g.callHelper(JitA64.H_GET_PROP);
+		g.checkExc();
+	}
+
+	// ra's property = rb through H_SET_PROP (its IC ic)
+	static function setPropCall(g:JitGen, ra:Int, rb:Int, ic:Ptr) {
+		g.loadV(g.argReg(0), ra);
+		g.movPtr(g.argReg(1), ic);
+		g.loadV(g.argReg(2), rb);
+		g.callHelper(JitA64.H_SET_PROP);
+		g.checkExc();
+	}
+
+	// to slow unless the prototypes' epoch (Heap.protoEpoch) is still `epoch` (through scratchTmp)
+	static function checkEpoch(g:JitGen, epoch:Int, slow:Int) {
+		var t = Masm.scratchTmp;
+		g.loadHelperSlot(t, JitA64.H_CONST_EPOCH_PTR);
+		g.branch32(NE, t, 0, epoch, slow);
+	}
+
+	// d = v, a value an IC found (kept alive for the code)
+	static function cachedVal(g:JitGen, d:Int, v:I64) {
+		Gc.jitPinnedVals.push(v);
+		g.movePtrImm(d, v);
+	}
+
+	// d = slot `slot` of the object at o (an overflow slot through t)
+	static function loadSlot(g:JitGen, d:Int, o:Int, slot:Int, t:Int) {
+		if (slot < Val.OBJ_INLINE_N) {
+			g.loadPtr(d, o, Val.OBJ_INLINE + slot * 8);
+		} else {
+			g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+			g.loadPtr(d, t, (slot - Val.OBJ_INLINE_N) * 8);
+		}
+	}
+
+	// ra = rb's property through its IC icIdx
+	public static function getProp(g:JitGen, ra:Int, rb:Int, icIdx:Int) {
+		var ic = g.p.propIcs.add(icIdx * Val.PIC_SIZE);
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		var nameKey = Mem.getPtr(ic, Val.PIC_NAME);
+		var icEpoch = Mem.getI32(ic, Val.PIC_EPOCH);
+		var d = Masm.scratchOp0, o = JitGen.tmp0, sh = Masm.scratchOp2, t = JitGen.tmp1;
+
+		// `.length` even where the IC saw nothing
+		if (nameKey == Rt.sLength && cnt == 0) {
+			g.emitOp(0, IrOp.GET_LEN, ra, rb, 0);
+			return;
+		}
+
+		var slow = g.newLabel(), done = g.newLabel();
+		if (cnt == 0 && (nameKey == Rt.sPush || nameKey == Rt.sPop || nameKey == Rt.sCharCodeAt || nameKey == Rt.sCharAt)) {
+			// (a cold site: the Array or String method itself, while its prototype is as it was)
+			var isStrM = nameKey == Rt.sCharCodeAt || nameKey == Rt.sCharAt;
+			var cachedFn = Rt.getProp(isStrM ? Rt.strProto : Rt.arrProto, nameKey);
+			var v = g.regOf(rb, d);
+			g.branchTag(NE, v, isStrM ? 3 : 5, slow);
+			if (!isStrM) {
+				g.untagKnown(o, v, 5);
+				g.loadPtr(t, o, Val.ARR_PROPS);
+				g.branchTestPtr(NE, t, slow);
+				g.loadPtr(t, o, Val.ARR_PROTO);
+				g.loadHelperSlot(sh, JitA64.H_CONST_ARR_PROTO);
+				g.cmp64(t, sh);
+				g.branchFlags(NE, slow);
+			}
+			checkEpoch(g, Heap.protoEpoch, slow);
+			cachedVal(g, d, cachedFn);
+			g.bind(done);
+			g.storeV(ra, d);
+			g.setKnownInt(ra, false);
+			g.addCold(() -> {
+				g.bind(slow);
+				var propSlow = g.newLabel();
+				dynGetProp(g, rb, ic, propSlow, done);
+				g.bind(propSlow);
+				getPropCall(g, rb, ic);
+				g.jump(done);
+			});
+			return;
+		}
+
+		if (nameKey == Rt.sPrototype) {
+			// a function's own .prototype (FN_CTOR_PROTO: 0 or null where it has none yet)
+			var v = g.regOf(rb, d);
+			g.branchTag(NE, v, 6, slow);
+			g.untagKnown(o, v, 6);
+			g.loadPtr(d, o, Val.FN_CTOR_PROTO);
+			g.branchTestPtr(EQ, d, slow);
+			g.branchPtrImm(EQ, d, Val.NULL(), slow);
+			g.bind(done);
+			g.storeV(ra, d);
+			g.setKnownInt(ra, false);
+			g.addCold(() -> {
+				g.bind(slow);
+				getPropCall(g, rb, ic);
+				g.jump(done);
+			});
+			return;
+		}
+
+		if (cnt > Val.PIC_MAX_WAYS) {
+			getPropCall(g, rb, ic);
+			g.storeV(ra, Masm.helperRet);
+			g.setKnownInt(ra, false);
+			return;
+		}
+
+		if (cnt == 0) {
+			// a cold site: the IC's ways when the code runs
+			dynGetProp(g, rb, ic, slow, done);
+		} else {
+			// Ways: shape id > 0 an object's own slot (or, slot < 0, a value on its prototype chain);
+			// <= -100000000 a prototype object's own property; -5, -3, -1 an array's, a string's, a
+			// number's (from their prototypes); -6, (-100000000, -10000], (-10000, -1000) a function's
+			var hasObjWays = false, hasFnWays = false;
+			var arrVal:I64 = 0, strVal:I64 = 0, numVal:I64 = 0;
+			for (k in 0...cnt) {
+				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+				var sid = Mem.getI32(ic, off);
+				if (sid > 0 || sid <= -100000000) hasObjWays = true;
+				else if (sid == -5) arrVal = Mem.getI64(ic, off + 8);
+				else if (sid == -3) strVal = Mem.getI64(ic, off + 8);
+				else if (sid == -1) numVal = Mem.getI64(ic, off + 8);
+				else if (sid == -6 || (sid <= -10000 && sid > -100000000) || (sid < -1000 && sid > -10000)) hasFnWays = true;
+			}
+			var hasArr = arrVal != (0 : I64), hasStr = strVal != (0 : I64), hasNum = numVal != (0 : I64);
+			if (!hasObjWays && !hasArr && !hasStr && !hasNum && !hasFnWays) {
+				getPropCall(g, rb, ic);
+				g.storeV(ra, Masm.helperRet);
+				g.setKnownInt(ra, false);
+				return;
+			}
+			var v = g.regOf(rb, d);
+			var tg = JitGen.tmp2;
+			g.loadTag(tg, v);
+
+			if (hasObjWays) {
+				var notObj = g.newLabel();
+				g.branchTagIn(NE, tg, 4, (hasArr || hasStr || hasNum || hasFnWays) ? notObj : slow);
+				g.untagKnown(o, v, 4);
+				g.load32(sh, o, Val.OBJ_SHAPE_ID);
+				for (k in 0...cnt) {
+					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+					var sid = Mem.getI32(ic, off);
+					if (sid <= 0 && sid > -100000000) continue;
+					var slot = Mem.getI32(ic, off + 4);
+					var nextWay = g.newLabel();
+					if (sid <= -100000000) {
+						// a prototype object (shape id 0) whose own shape is rshId
+						g.branch32RI(NE, sh, 0, nextWay);
+						g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+						g.branchTestPtr(EQ, t, nextWay);
+						g.branch32(NE, t, Val.SH_ID, -100000000 - sid, nextWay);
+						checkEpoch(g, icEpoch, slow);
+						cachedVal(g, d, Mem.getI64(ic, off + 8));
+					} else {
+						g.branch32RI(NE, sh, sid, nextWay);
+						if (slot >= 0) {
+							loadSlot(g, d, o, slot, t);
+						} else {
+							checkEpoch(g, icEpoch, slow);
+							cachedVal(g, d, Mem.getI64(ic, off + 8));
+						}
+					}
+					g.jump(done);
+					g.bind(nextWay);
+				}
+				g.jump(slow);
+				if (hasArr || hasStr || hasNum || hasFnWays) g.bind(notObj);
+			}
+
+			if (hasArr) {
+				// (an array with no own named properties: ARR_FLAGS 0)
+				var notArr = g.newLabel();
+				g.branchTagIn(NE, tg, 5, (hasStr || hasNum || hasFnWays) ? notArr : slow);
+				g.untagKnown(o, v, 5);
+				g.branchTest32(NE, o, Val.ARR_FLAGS, slow);
+				checkEpoch(g, icEpoch, slow);
+				cachedVal(g, d, arrVal);
+				if (hasStr || hasNum || hasFnWays) { g.jump(done); g.bind(notArr); }
+			}
+
+			if (hasStr) {
+				var notStr = g.newLabel();
+				g.branchTagIn(NE, tg, 3, (hasNum || hasFnWays) ? notStr : slow);
+				checkEpoch(g, icEpoch, slow);
+				cachedVal(g, d, strVal);
+				if (hasNum || hasFnWays) { g.jump(done); g.bind(notStr); }
+			}
+
+			if (hasNum) {
+				var isNum = g.newLabel(), notNum = g.newLabel();
+				g.branchInt(true, v, isNum);
+				g.branchDouble(false, v, hasFnWays ? notNum : slow);
+				g.bind(isNum);
+				checkEpoch(g, icEpoch, slow);
+				cachedVal(g, d, numVal);
+				if (hasFnWays) { g.jump(done); g.bind(notNum); }
+			}
+
+			if (hasFnWays) {
+				// sh = the function's own properties object (FN_PROPS, or 0)
+				g.branchTagIn(NE, tg, 6, slow);
+				g.untagKnown(o, v, 6);
+				g.loadPtr(sh, o, Val.FN_PROPS);
+				for (k in 0...cnt) {
+					var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+					var ws = Mem.getI32(ic, off);
+					var sl = Mem.getI32(ic, off + 4);
+					var nextW = g.newLabel();
+					if (ws == -6 && sl >= 0) {
+						// an own property: slot sl of props of shape psid
+						g.branchTestPtr(EQ, sh, nextW);
+						g.branch32(NE, sh, Val.OBJ_SHAPE_ID, Mem.getI64(ic, off + 8).toInt(), nextW);
+						loadSlot(g, d, sh, sl, t);
+					} else if ((ws == -6 || (ws <= -10000 && ws > -100000000)) && sl == -1) {
+						// from Function.prototype: no own props (-6) or props of shape psid, the default proto
+						if (ws == -6) {
+							g.branchTestPtr(NE, sh, nextW);
+						} else {
+							g.branchTestPtr(EQ, sh, nextW);
+							g.branch32(NE, sh, Val.OBJ_SHAPE_ID, -10000 - ws, nextW);
+						}
+						g.loadPtr(t, o, Val.FN_PROTO);
+						g.branchPtrImm(NE, t, Val.NULL(), nextW);
+						checkEpoch(g, icEpoch, slow);
+						cachedVal(g, d, Mem.getI64(ic, off + 8));
+					} else if (ws < -1000 && ws > -10000 && sl == -1) {
+						// a builtin function's (its proto id ws + 1000)
+						g.branch32(NE, o, Val.FN_PROTO_ID, ws + 1000, nextW);
+						checkEpoch(g, icEpoch, slow);
+						cachedVal(g, d, Mem.getI64(ic, off + 8));
+					} else {
+						continue;
+					}
+					g.jump(done);
+					g.bind(nextW);
+				}
+				g.jump(slow);
+			}
+		}
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (cnt > 0 && cnt < Val.PIC_MAX_WAYS) {
+				var realSlow = g.newLabel();
+				dynGetProp(g, rb, ic, realSlow, done);
+				g.bind(realSlow);
+			}
+			getPropCall(g, rb, ic);
+			g.jump(done);
+		});
+	}
+
+	// scratchOp0 = rb's property by the IC's ways as they are when the code runs (an object's own slot
+	// or a value from its prototypes), then to done; else to slow
+	public static function dynGetProp(g:JitGen, rb:Int, ic:Ptr, slow:Int, done:Int) {
+		var d = Masm.scratchOp0, o = JitGen.tmp0, sh = Masm.scratchOp2, icr = Masm.scratchOp1, w = JitGen.tmp2;
+		var hit = g.newLabel(), protoHit = g.newLabel(), ovfHit = g.newLabel();
+		dynFindWay(g, g.regOf(rb, d), ic, slow, hit);
+		g.bind(hit);
+		g.load32(sh, w, 4); // the way's slot
+		g.branch32RI(LT, sh, 0, protoHit);
+		g.branch32RI(HS, sh, Val.OBJ_INLINE_N, ovfHit);
+		g.loadPtrIndex(d, o, sh, Val.OBJ_INLINE);
+		g.jump(done);
+		g.bind(ovfHit);
+		g.loadPtr(o, o, Val.OBJ_OVERFLOW);
+		g.add32Imm(sh, sh, -Val.OBJ_INLINE_N);
+		g.loadPtrIndex(d, o, sh, 0);
+		g.jump(done);
+		g.bind(protoHit);
+		var t = Masm.scratchTmp;
+		g.loadHelperSlot(t, JitA64.H_CONST_EPOCH_PTR);
+		g.load32(sh, t, 0);
+		g.branch32RM(NE, sh, icr, Val.PIC_EPOCH, slow);
+		g.loadPtr(d, w, 8);
+		g.jump(done);
+	}
+
+	// The way of the IC ic for the object v by its shape id, to hit with the object's pointer in tmp0,
+	// the IC in scratchOp1 and the way in tmp2; else (not an object, a prototype object, no way) to slow
+	static function dynFindWay(g:JitGen, v:Int, ic:Ptr, slow:Int, hit:Int) {
+		var o = JitGen.tmp0, sh = Masm.scratchOp2, icr = Masm.scratchOp1, n = JitGen.tmp1, w = JitGen.tmp2;
+		var loop = g.newLabel();
+		g.branchTag(NE, v, 4, slow);
+		g.untagKnown(o, v, 4);
+		g.load32(sh, o, Val.OBJ_SHAPE_ID);
+		g.branch32RI(EQ, sh, 0, slow);
+		g.movPtr(icr, ic);
+		g.load32(n, icr, Val.PIC_COUNT);
+		g.branch32RI(EQ, n, 0, slow);
+		g.branch32RI(HI, n, Val.PIC_MAX_WAYS, slow);
+		g.add64Imm(w, icr, Val.PIC_WAYS);
+		g.bind(loop);
+		g.branch32RM(EQ, sh, w, 0, hit);
+		g.add64Imm(w, w, Val.PIC_WAY_SIZE);
+		g.add32Imm(n, n, -1);
+		g.branch32RI(NE, n, 0, loop);
+		g.jump(slow);
+	}
+
+	// ra's property = rb by the IC's ways as they are when the code runs (an own slot, or an inline slot
+	// it adds: the object's shape changes), then to done; else to slow
+	static function dynSetProp(g:JitGen, ra:Int, rb:Int, ic:Ptr, slow:Int, done:Int) {
+		var o = JitGen.tmp0, sh = Masm.scratchOp2, w = JitGen.tmp2, dst = JitGen.tmp1;
+		var hit = g.newLabel(), ovfWrite = g.newLabel(), noShape = g.newLabel();
+		dynFindWay(g, g.regOf(ra, Masm.scratchOp0), ic, slow, hit);
+		g.bind(hit);
+		g.load32(sh, w, 4); // the way's slot
+		g.branch32RI(LT, sh, 0, slow);
+		g.loadPtr(dst, w, 8); // the shape it moves to, or 0
+		var v = g.regOf(rb, Masm.scratchOp1);
+		g.branch32RI(HS, sh, Val.OBJ_INLINE_N, ovfWrite);
+		g.add64Imm(w, o, Val.OBJ_INLINE);
+		g.storePtrIndex(w, sh, v);
+		g.branchTestPtr(EQ, dst, noShape);
+		g.storePtr(o, Val.OBJ_SHAPE, dst);
+		g.load32(sh, dst, Val.SH_ID);
+		g.store32(o, Val.OBJ_SHAPE_ID, sh);
+		g.bind(noShape);
+		g.emitWb(o);
+		g.jump(done);
+		g.bind(ovfWrite);
+		// (an overflow slot only as it is: adding one may need a bigger overflow)
+		g.branchTestPtr(NE, dst, slow);
+		g.loadPtr(w, o, Val.OBJ_OVERFLOW);
+		g.add32Imm(sh, sh, -Val.OBJ_INLINE_N);
+		g.storePtrIndex(w, sh, v);
+		g.emitWb(o);
+		g.jump(done);
+	}
+
+	// ra's property = rb (SET_PROP, DEF_PROP) through its IC icIdx
+	public static function setProp(g:JitGen, ra:Int, rb:Int, icIdx:Int) {
+		var ic = g.p.propIcs.add(icIdx * Val.PIC_SIZE);
+		var nameKey = Mem.getPtr(ic, Val.PIC_NAME);
+		var cnt = Mem.getI32(ic, Val.PIC_COUNT);
+		var o = JitGen.tmp0, sh = Masm.scratchOp2, t = JitGen.tmp1;
+		var slow = g.newLabel(), done = g.newLabel();
+		if (nameKey == Rt.sLength) {
+			// arr.length = n shrinking (or keeping) a plain array: its length only
+			var ov = g.regOf(ra, Masm.scratchOp0), v = g.regOf(rb, Masm.scratchOp1);
+			g.branchTag(NE, ov, 5, slow);
+			g.branchInt(false, v, slow);
+			g.untagKnown(o, ov, 5);
+			g.branch32(HS, o, Val.ARR_KIND, Val.ELEM_U8, slow);
+			g.branch32RM(HI, v, o, Val.ARR_LEN, slow); // (unsigned: a negative n too)
+			g.store32(o, Val.ARR_LEN, v);
+			g.bind(done);
+			g.addCold(() -> {
+				g.bind(slow);
+				setPropCall(g, ra, rb, ic);
+				g.jump(done);
+			});
+			return;
+		}
+		if (cnt > Val.PIC_MAX_WAYS) {
+			setPropCall(g, ra, rb, ic);
+			return;
+		}
+		if (cnt == 0) {
+			dynSetProp(g, ra, rb, ic, slow, done);
+		} else {
+			// Ways: an object's own slot (shape id > 0), or an inline slot it adds (to shape dstSh)
+			var ov = g.regOf(ra, Masm.scratchOp0);
+			g.branchTag(NE, ov, 4, slow);
+			var v = g.regOf(rb, Masm.scratchOp1);
+			g.untagKnown(o, ov, 4);
+			g.load32(sh, o, Val.OBJ_SHAPE_ID);
+			for (k in 0...cnt) {
+				var off = Val.PIC_WAYS + k * Val.PIC_WAY_SIZE;
+				var sid = Mem.getI32(ic, off);
+				var slot = Mem.getI32(ic, off + 4);
+				var dstSh = Mem.getPtr(ic, off + 8);
+				if (sid <= 0 || slot < 0) continue;
+				if (!dstSh.isNull() && slot >= Val.OBJ_INLINE_N) continue;
+				// a way to a tracked field (Heap.fieldTypes): store only a value of its type, else the helper
+				var ft = (sid & Heap.FT_WAY_BIT) != 0 ? Heap.wayFieldType(sid, slot, dstSh) : Heap.FT_GENERIC;
+				if (ft == Heap.FT_NONE) continue;
+				var nextWay = g.newLabel();
+				g.branch32RI(NE, sh, sid & ~Heap.FT_WAY_BIT, nextWay);
+				if (ft == Heap.FT_INT) {
+					g.branchInt(false, v, slow);
+				} else if (ft > 0) {
+					g.branchTag(NE, v, 4, slow);
+					g.untagKnown(t, v, 4);
+					g.branch32(NE, t, Val.OBJ_SHAPE_ID, ft, slow);
+				}
+				if (slot < Val.OBJ_INLINE_N) {
+					g.storePtr(o, Val.OBJ_INLINE + slot * 8, v);
+				} else {
+					g.loadPtr(t, o, Val.OBJ_OVERFLOW);
+					g.storePtr(t, (slot - Val.OBJ_INLINE_N) * 8, v);
+				}
+				if (!dstSh.isNull()) {
+					g.movPtr(t, dstSh);
+					g.storePtr(o, Val.OBJ_SHAPE, t);
+					g.store32Imm(o, Val.OBJ_SHAPE_ID, Mem.getI32(dstSh, Val.SH_ID));
+				}
+				if (!g.isKnownInt(rb)) g.emitWb(o);
+				g.jump(done);
+				g.bind(nextWay);
+			}
+			g.jump(slow);
+		}
+		g.bind(done);
+		g.addCold(() -> {
+			g.bind(slow);
+			if (cnt > 0 && cnt < Val.PIC_MAX_WAYS) {
+				var realSlow = g.newLabel();
+				dynSetProp(g, ra, rb, ic, realSlow, done);
+				g.bind(realSlow);
+			}
+			setPropCall(g, ra, rb, ic);
+			g.jump(done);
+		});
 	}
 
 	// d = the boxed double fd, a NaN as the canonical NaN (a NaN with tag bits would box as a tagged value);
