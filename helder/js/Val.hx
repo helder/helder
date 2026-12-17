@@ -224,6 +224,8 @@ class Val {
 	public static inline var ELEM_U16       = 12; // Uint16Array (2B)
 	public static inline var ELEM_F32       = 13; // Float32Array (4B)
 	public static inline var ELEM_U8C       = 14; // Uint8ClampedArray (1B)
+	public static inline var ELEM_I64       = 15; // BigInt64Array (8B): read as BigInts, written through ToBigInt
+	public static inline var ELEM_U64       = 16; // BigUint64Array (8B)
 	public static inline var HOLE_I32       = -2147483647 - 1; // the hole of ELEM_HOLEY_INT
 
 	public static inline function isHoleyKind(kind:Int):Bool {
@@ -2751,6 +2753,8 @@ class Heap {
 				u <= (0x7FFFFFFF : I64) ? Val.ofInt(u.toInt()) : Val.ofDbl((u.toInt() : Float) + 4294967296.0);
 			case Val.ELEM_F64: Val.ofDbl(Mem.getF64(data, idx * 8));
 			case Val.ELEM_F32: Val.ofDbl(Mem.getF32(data, idx * 4));
+			case Val.ELEM_I64: Val.ofSym(newBigInt(BigNum.ofInt64(Mem.getI64(data, idx * 8), true)));
+			case Val.ELEM_U64: Val.ofSym(newBigInt(BigNum.ofInt64(Mem.getI64(data, idx * 8), false)));
 			case _: Val.UNDEF();
 		}
 	}
@@ -2787,12 +2791,19 @@ class Heap {
 		writeBarrierVal(a, val);
 		var kind = Mem.getI32(a, Val.ARR_KIND);
 		var len = Mem.getI32(a, Val.ARR_LEN);
-		// TypedArray fixed length
+		// TypedArray fixed length: the value converted first (ToBigInt for a BigInt kind, else ToNumber; a throw
+		// stores nothing), then an index past the end ignored (IntegerIndexedElementSet)
 		if (kind >= Val.ELEM_U8) {
-			if (idx >= len) return;
+			if (kind == Val.ELEM_I64 || kind == Val.ELEM_U64) {
+				var b = Val.isBigInt(val) ? val : BigIntRt.toBigInt(val);
+				if (b == Val.EXC() || Rt.hasExc || idx >= len) return;
+				Mem.setI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8, BigNum.toInt64(BigIntRt.num(b)));
+				return;
+			}
+			var f = Val.isNum(val) ? Val.toNumFast(val) : Rt.toNum(val);
+			if (Rt.hasExc || idx >= len) return;
 			var data = Mem.getPtr(a, Val.ARR_DATA);
-			var f = Val.isNum(val) ? Val.toNumFast(val) : 0.0;
-			var iv = Val.isInt(val) ? Val.asInt(val) : Std.int(f);
+			var iv = Val.isInt(val) ? Val.asInt(val) : Rt.toInt32(Val.ofDbl(f));
 			switch kind {
 				case Val.ELEM_U8 | Val.ELEM_I8: Mem.setI8(data, idx, iv);
 				case Val.ELEM_U8C:

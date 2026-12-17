@@ -201,7 +201,7 @@ rate above, the old runtime's.
 | built-ins/AsyncIteratorPrototype | 4 | 4 | 100.0% | 0 | 9 |
 | built-ins/BigInt | 52 | 76 | 68.4% | 0 | 1 |
 | built-ins/Boolean | 40 | 50 | 80.0% | 0 | 1 |
-| built-ins/DataView | 229 | 509 | 45.0% | 0 | 51 |
+| built-ins/DataView | 245 | 509 | 48.1% | 0 | 51 |
 | built-ins/Date | 397 | 599 | 66.3% | 0 | 11 |
 | built-ins/Error | 43 | 88 | 48.9% | 0 | 5 |
 | built-ins/FinalizationRegistry | 0 | 46 | 0.0% | 0 | 1 |
@@ -217,7 +217,7 @@ rate above, the old runtime's.
 | built-ins/NaN | 6 | 6 | 100.0% | 0 | 0 |
 | built-ins/NativeErrors | 82 | 88 | 93.2% | 0 | 6 |
 | built-ins/Number | 231 | 339 | 68.1% | 0 | 1 |
-| built-ins/Object | 2419 | 3409 | 71.0% | 0 | 2 |
+| built-ins/Object | 2422 | 3409 | 71.0% | 0 | 2 |
 | built-ins/Promise | 397 | 642 | 61.8% | 0 | 90 |
 | built-ins/Proxy | 164 | 274 | 59.9% | 0 | 37 |
 | built-ins/Reflect | 132 | 153 | 86.3% | 0 | 0 |
@@ -229,8 +229,8 @@ rate above, the old runtime's.
 | built-ins/StringIteratorPrototype | 6 | 7 | 85.7% | 0 | 0 |
 | built-ins/Symbol | 46 | 77 | 59.7% | 0 | 21 |
 | built-ins/ThrowTypeError | 0 | 13 | 0.0% | 0 | 1 |
-| built-ins/TypedArray | 351 | 1438 | 24.4% | 0 | 15 |
-| built-ins/TypedArrayConstructors | 193 | 658 | 29.3% | 0 | 86 |
+| built-ins/TypedArray | 460 | 1438 | 32.0% | 0 | 15 |
+| built-ins/TypedArrayConstructors | 315 | 658 | 47.9% | 0 | 86 |
 | built-ins/Uint8Array | 6 | 68 | 8.8% | 0 | 2 |
 | built-ins/WeakMap | 98 | 140 | 70.0% | 0 | 1 |
 | built-ins/WeakRef | 0 | 28 | 0.0% | 0 | 1 |
@@ -271,8 +271,8 @@ rate above, the old runtime's.
 | language/rest-parameters | 10 | 11 | 90.9% | 0 | 0 |
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
-| language/statements | 8518 | 9176 | 92.8% | 0 | 223 |
+| language/statements | 8519 | 9176 | 92.8% | 0 | 223 |
 | language/types | 100 | 111 | 90.1% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 31293 | 41871 | 74.7% | | |
+| all | 31544 | 41871 | 75.3% | | |
 <!-- /engine-counts -->
