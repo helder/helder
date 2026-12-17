@@ -2734,6 +2734,28 @@ class Heap {
 		return Val.UNDEF();
 	}
 
+	// arrGet for a script's a[i]: a negative i is a property name, not past the end
+	public static inline function arrGetElem(a:Ptr, idx:Int):I64 {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		if (Mem.spanUlt(idx, len)) {
+			var kind = Mem.getI32(a, Val.ARR_KIND);
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			if (kind == Val.ELEM_INT) return Val.ofInt(Mem.getI32(data, idx * 4));
+			if (kind == Val.ELEM_DBL) return Val.ofDbl(Mem.getF64(data, idx * 8));
+			if (kind == Val.ELEM_VAL) return Mem.getI64(data, idx * 8);
+			return arrGetSlow(a, idx, kind, data);
+		}
+		return idx < 0 ? arrGetNegative(a, idx) : Val.UNDEF();
+	}
+
+	// a negative index: on an array an ordinary property ("-1"), on a typed array nothing (a canonical numeric
+	// string that is not a valid index)
+	@:noInline
+	static function arrGetNegative(a:Ptr, idx:Int):I64 {
+		if (Mem.getI32(a, Val.ARR_KIND) >= Val.ELEM_U8) return Val.UNDEF();
+		return Rt.getProp(Val.ofArr(a), internStr(Rt.intToStrPtr(idx)));
+	}
+
 	@:noInline
 	static function arrGetSlow(a:Ptr, idx:Int, kind:Int, data:Ptr):I64 {
 		return switch kind {
@@ -2787,21 +2809,24 @@ class Heap {
 
 	@:noInline
 	public static function arrSetSlow(a:Ptr, idx:Int, val:I64) {
-		if (idx < 0) return;
-		writeBarrierVal(a, val);
 		var kind = Mem.getI32(a, Val.ARR_KIND);
+		if (idx < 0 && kind < Val.ELEM_U8) {
+			Rt.setProp(Val.ofArr(a), internStr(Rt.intToStrPtr(idx)), val);
+			return;
+		}
+		writeBarrierVal(a, val);
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		// TypedArray fixed length: the value converted first (ToBigInt for a BigInt kind, else ToNumber; a throw
 		// stores nothing), then an index past the end ignored (IntegerIndexedElementSet)
 		if (kind >= Val.ELEM_U8) {
 			if (kind == Val.ELEM_I64 || kind == Val.ELEM_U64) {
 				var b = Val.isBigInt(val) ? val : BigIntRt.toBigInt(val);
-				if (b == Val.EXC() || Rt.hasExc || idx >= len) return;
+				if (b == Val.EXC() || Rt.hasExc || idx < 0 || idx >= len) return;
 				Mem.setI64(Mem.getPtr(a, Val.ARR_DATA), idx * 8, BigNum.toInt64(BigIntRt.num(b)));
 				return;
 			}
 			var f = Val.isNum(val) ? Val.toNumFast(val) : Rt.toNum(val);
-			if (Rt.hasExc || idx >= len) return;
+			if (Rt.hasExc || idx < 0 || idx >= len) return;
 			var data = Mem.getPtr(a, Val.ARR_DATA);
 			var iv = Val.isInt(val) ? Val.asInt(val) : Rt.toInt32(Val.ofDbl(f));
 			switch kind {

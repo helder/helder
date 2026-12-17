@@ -1266,7 +1266,7 @@ class Vm {
 				case IrOp.GET_SUPER_VAL:
 					var pr = Mem.getI64(regs, b * 8);
 					var kv = Mem.getI64(regs, c * 8);
-					var r = (pr == Val.NULL() || pr == Val.UNDEF()) ? Val.UNDEF() : Rt.getElemIC(pr, kv, Ptr.nil());
+					var r = Rt.getSuperVal(pr, kv, Mem.getI64(regs, a * 8));
 					if (r == Val.EXC()) {
 						if (catchTop > 0) { catchTop--; Mem.setI64(regs, catchRegs[catchTop] * 8, Rt.excVal); Rt.hasExc = false; pc = catchPcs[catchTop]; continue; }
 						return Val.EXC();
