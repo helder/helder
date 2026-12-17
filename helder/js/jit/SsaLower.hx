@@ -46,6 +46,7 @@ class SsaLower {
 			case SsaOp.GUARD_PROTO_OBJ: guardProtoObj(g, ins);
 			case SsaOp.GUARD_ARR_PLAIN: guardArrPlain(g, ins);
 			case SsaOp.GUARD_STR: g.branchTag(NE, g.useReg(ins.a, Masm.scratchOp0), 3, g.deoptLabel(ins));
+			case SsaOp.GUARD_NUM: g.unboxDouble(Masm.scratchF0, g.useReg(ins.a, Masm.scratchOp0), g.deoptLabel(ins));
 			case SsaOp.GUARD_EPOCH: guardEpoch(g, ins);
 			case SsaOp.GUARD_DEPS: g.branchInvalid(g.deoptLabel(ins));
 			case SsaOp.GUARD_SLOT: guardSlot(g, ins);

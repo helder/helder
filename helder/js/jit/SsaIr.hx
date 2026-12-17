@@ -203,6 +203,7 @@ class SsaOp {
 	// ELEM_HOLEY_INT (or ELEM_INT|ELEM_HOLEY_INT) element access: Val.HOLE_I32 is a hole unless the array is ELEM_INT
 	public static inline var LOAD_ARR_I32_HOLEY   = 134; // a = data*(PTR), b = idx(I32), c = arr*(PTR), deoptId -> I32 (deopt on a hole)
 	public static inline var STORE_ARR_I32_HOLEY  = 135; // a = data*(PTR), b = idx(I32), c = I32, args = [arr*(PTR)], deoptId (deopt on storing HOLE_I32)
+	public static inline var GUARD_NUM            = 136; // a = VAL, deoptId (guard I32 or F64)
 
 	public static inline function isRematConst(op:Int):Bool {
 		return op == CONST_I32 || op == CONST_F64 || op == CONST_VAL;
@@ -301,12 +302,12 @@ class SsaOp {
 			|| op == F64_TO_I32_TRUNC || op == F64_TO_I32_EXACT || op == LOAD_GLOB
 			|| op == STR_CHARCODEAT || op == STR_CHARAT || op == STR_FROM_CC
 			|| op == GUARD_FN_PROPS_SHAPE || op == LOAD_FN_PROTO
-			|| op == GUARD_STR || op == GUARD_PROTO_OBJ || op == GUARD_FN_PLAIN || op == GUARD_ARR_PLAIN;
+			|| op == GUARD_STR || op == GUARD_NUM || op == GUARD_PROTO_OBJ || op == GUARD_FN_PLAIN || op == GUARD_ARR_PLAIN;
 	}
 
 	public static function hasResult(op:Int):Bool {
 		return op != NOP && op != GUARD_EPOCH && op != GUARD_DEPS && op != GUARD_BOUNDS && op != GUARD_RANGE && op != GUARD_FN_PID && op != GUARD_CTOR_SHAPE
-			&& op != GUARD_CTOR_PROTO && op != GUARD_STR && op != GUARD_PROTO_OBJ && op != GUARD_FN_PLAIN && op != GUARD_ARR_PLAIN
+			&& op != GUARD_CTOR_PROTO && op != GUARD_STR && op != GUARD_NUM && op != GUARD_PROTO_OBJ && op != GUARD_FN_PLAIN && op != GUARD_ARR_PLAIN
 			&& op != STORE_SLOT && op != STORE_ARR_I32 && op != STORE_ARR_F64 && op != STORE_ARR_VAL && op != STORE_ARR_INT_HOLEY && op != STORE_ARR_I32_HOLEY
 			&& op != STORE_GLOB && op != STORE_UPVAL && op != STORE_CELL && op != SET_PROP_IC && op != SET_ELEM_IC;
 	}
@@ -2049,6 +2050,16 @@ class SsaBuilder {
 								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
 								cv.imm64 = pval;
 								cur[ra] = cv.id;
+							} else if (sid == -1 && sl == -1) {
+								var g = fn.addInst(b, SsaOp.GUARD_NUM, SsaRep.VAL);
+								g.a = objV; g.deoptId = deoptAt(pc);
+								var ge = fn.addInst(b, SsaOp.GUARD_EPOCH, SsaRep.VAL);
+								ge.imm = Mem.getI32(ic, Val.PIC_EPOCH); ge.deoptId = deoptAt(pc);
+								var pval = Mem.getI64(ic, Val.PIC_WAYS + 8);
+								Gc.jitPinnedVals.push(pval);
+								var cv = fn.addInst(b, SsaOp.CONST_VAL, SsaRep.VAL);
+								cv.imm64 = pval;
+								cur[ra] = cv.id;
 							} else if (sid <= -100000000 && sl == -1) {
 								var g = fn.addInst(b, SsaOp.GUARD_PROTO_OBJ, SsaRep.VAL);
 								g.a = objV; g.imm = -100000000 - sid; g.deoptId = deoptAt(pc);
@@ -2712,6 +2723,16 @@ class SsaBuilder {
 							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
 							var r = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
 							r.a = boxIfNeeded(readVal(argBase));
+							r.imm = 27; // JitA64.H_TO_STR
+							cur[ra] = r.id;
+						} else if (isMeth && bid == Rt.B_NUM_TOSTRING && nargs == 0) {
+							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
+							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							var recvV = boxIfNeeded(readVal(rb));
+							var gn = fn.addInst(b, SsaOp.GUARD_NUM, SsaRep.VAL);
+							gn.a = recvV; gn.deoptId = deoptAt(pc);
+							var r = fn.addInst(b, SsaOp.UNARY_VAL_HELPER, SsaRep.VAL);
+							r.a = recvV;
 							r.imm = 27; // JitA64.H_TO_STR
 							cur[ra] = r.id;
 						} else if (isMeth && bid == Rt.B_FN_CALL && nargs >= 1 && Mem.getI32(cic, Val.CIC_SHAPE) > 0) {
