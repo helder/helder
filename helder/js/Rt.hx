@@ -5669,6 +5669,20 @@ class Rt {
 		return Val.UNDEF();
 	}
 
+	// Math.min/max of two numbers, neither NaN: -0 below +0
+	static inline function minNum(a:Float, b:Float):Float
+		return a < b ? a : b < a ? b : (a == 0 && 1 / a < 0 ? a : b);
+	static inline function maxNum(a:Float, b:Float):Float
+		return a > b ? a : b > a ? b : (a == 0 && 1 / a > 0 ? a : b);
+
+	// Array.prototype.push of one value, whatever this is (a JIT helper's entry): the new length, or EXC
+	public static function pushOne(self:I64, val:I64):I64 {
+		if (Val.isArr(self)) return Heap.arrPushVal(Val.asPtr(self), val);
+		var a1 = Mem.stack(8);
+		Mem.setI64(a1, 0, val);
+		return ArrayRt.mutate(B_ARR_PUSH, self, a1, 1);
+	}
+
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
 		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
@@ -5754,15 +5768,17 @@ class Rt {
 					var fa = toNum(a); if (hasExc) return Val.EXC();
 					var fb = toNum(b); if (hasExc) return Val.EXC();
 					if (fa != fa || fb != fb) return Val.CANON_NAN();
-					return Val.ofNum(fa < fb ? fa : fb);
+					return Val.ofNum(minNum(fa, fb));
 				}
+				// (every argument converted first, as the spec does, then NaN if any is)
 				var best = toNum(Mem.getI64(args, 0)); if (hasExc) return Val.EXC();
+				var nan = best != best;
 				for (i in 1...argc) {
 					var f = toNum(Mem.getI64(args, i * 8)); if (hasExc) return Val.EXC();
-					if (f != f) return Val.CANON_NAN();
-					if (f < best) best = f;
+					if (f != f) nan = true;
+					else best = minNum(best, f);
 				}
-				return Val.ofNum(best);
+				return nan ? Val.CANON_NAN() : Val.ofNum(best);
 			case B_MATH_MAX:
 				if (argc == 0) return Val.ofDbl(Math.NEGATIVE_INFINITY);
 				if (argc == 2) {
@@ -5771,15 +5787,17 @@ class Rt {
 					var fa = toNum(a); if (hasExc) return Val.EXC();
 					var fb = toNum(b); if (hasExc) return Val.EXC();
 					if (fa != fa || fb != fb) return Val.CANON_NAN();
-					return Val.ofNum(fa > fb ? fa : fb);
+					return Val.ofNum(maxNum(fa, fb));
 				}
+				// (every argument converted first, as the spec does, then NaN if any is)
 				var best = toNum(Mem.getI64(args, 0)); if (hasExc) return Val.EXC();
+				var nan = best != best;
 				for (i in 1...argc) {
 					var f = toNum(Mem.getI64(args, i * 8)); if (hasExc) return Val.EXC();
-					if (f != f) return Val.CANON_NAN();
-					if (f > best) best = f;
+					if (f != f) nan = true;
+					else best = maxNum(best, f);
 				}
-				return Val.ofNum(best);
+				return nan ? Val.CANON_NAN() : Val.ofNum(best);
 			case B_MATH_IMUL:
 				return Val.ofInt(toInt32(argAt(args, argc, 0)) * toInt32(argAt(args, argc, 1)));
 			case B_MATH_CLZ32:
