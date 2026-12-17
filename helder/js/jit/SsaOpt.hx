@@ -2805,7 +2805,8 @@ class SsaOpt {
 				if (d.virtObjs != null) {
 					for (vo in d.virtObjs) {
 						if (vo.ntValId >= 0) vo.ntValId = resolve(vo.ntValId);
-						for (k in 0...vo.fieldVals.length) vo.fieldVals[k] = resolve(vo.fieldVals[k]);
+						// A negative field is SsaSra's nested-object sentinel -(matId + 10): keep it.
+						for (k in 0...vo.fieldVals.length) if (vo.fieldVals[k] >= 0) vo.fieldVals[k] = resolve(vo.fieldVals[k]);
 					}
 				}
 			}
