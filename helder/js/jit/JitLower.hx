@@ -2003,19 +2003,30 @@ class JitLower {
 					g.jump(done);
 				});
 			case IrOp.GET_SUPER:
-				// ra = the prototype of rb (a function, an object or an array), else (or none) null
-				var d = Masm.scratchOp0, o = JitGen.tmp0, none = g.newLabel(), got = g.newLabel(), done = g.newLabel();
+				// ra = the prototype of rb, else null: an object's or an array's (none: null); a function's as
+				// Rt.fnProtoOf has it (an object or a function; the hole: null; else Function.prototype)
+				var d = Masm.scratchOp0, o = JitGen.tmp0, t = JitGen.tmp1;
+				var notFn = g.newLabel(), notObj = g.newLabel(), got = g.newLabel(), none = g.newLabel(), done = g.newLabel();
 				var v = g.regOf(rb, Masm.scratchOp1);
-				for (k in [{tag: 6, off: Val.FN_PROTO}, {tag: 4, off: Val.OBJ_PROTO}, {tag: 5, off: Val.ARR_PROTO}]) {
-					var next = k.tag == 5 ? none : g.newLabel();
-					g.branchTag(NE, v, k.tag, next);
-					g.untagKnown(o, v, k.tag);
-					g.loadPtr(d, o, k.off);
-					if (k.tag != 5) {
-						g.jump(got);
-						g.bind(next);
-					}
-				}
+				g.branchTag(NE, v, 6, notFn);
+				g.untagKnown(o, v, 6);
+				g.loadPtr(d, o, Val.FN_PROTO);
+				g.branchTag(EQ, d, 4, done);
+				g.branchTag(EQ, d, 6, done);
+				g.movePtrImm(t, Val.HOLE());
+				g.cmp64(d, t);
+				g.branchFlags(EQ, none);
+				g.loadHelperSlot(d, JitA64.H_CONST_FN_PROTO);
+				g.jump(done);
+				g.bind(notFn);
+				g.branchTag(NE, v, 4, notObj);
+				g.untagKnown(o, v, 4);
+				g.loadPtr(d, o, Val.OBJ_PROTO);
+				g.jump(got);
+				g.bind(notObj);
+				g.branchTag(NE, v, 5, none);
+				g.untagKnown(o, v, 5);
+				g.loadPtr(d, o, Val.ARR_PROTO);
 				g.bind(got);
 				g.branchTestPtr(NE, d, done);
 				g.bind(none);
@@ -2024,12 +2035,13 @@ class JitLower {
 				g.storeV(ra, d);
 				g.setKnownInt(ra, false);
 			case IrOp.SET_HOME_OBJ:
-				// a method's home object (rb: the method) = ra
+				// a method's home object (rb: the method) = ra, and the barrier for the method
 				var skip = g.newLabel(), f = JitGen.tmp0, v = Masm.scratchOp0;
 				var fv = g.regOf(rb, Masm.scratchOp1);
 				g.branchTag(NE, fv, 6, skip);
 				g.untagKnown(f, fv, 6);
 				g.storePtr(f, Val.FN_HOME, g.regOf(ra, v));
+				g.emitWb(f);
 				g.bind(skip);
 			default:
 				throw 'JitLower.helperOp: op $op';

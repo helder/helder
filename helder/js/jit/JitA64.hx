@@ -191,6 +191,7 @@ class JitA64 extends JsMasmA64 {
 	public static inline var H_CONST_GLOBALS       = 65;
 	public static inline var H_CONST_NEWTARGET_PTR = 66;
 	public static inline var H_DEOPT_EXIT          = 67; // (save area, table) a Tier-2 deopt exit: see Deopt.exit
+	public static inline var H_CONST_FN_PROTO      = 68; // Function.prototype (Rt.fnProto)
 	public static inline var H_REGEXP              = 70;
 	public static inline var H_RX_EXEC             = 71;
 	public static inline var H_STR_REPLACE         = 72;
@@ -397,6 +398,7 @@ class JitA64 extends JsMasmA64 {
 		Mem.setPtr(helpersTable, H_CONST_REG_LIMIT * 8, Mem.stack(8).add(-(4 * 1024 * 1024)));
 		Mem.setPtr(helpersTable, H_CONST_EPOCH_PTR * 8, Heap.protoEpochPtr);
 		Mem.setI64(helpersTable, H_CONST_ARR_PROTO * 8, Rt.arrProto);
+		Mem.setI64(helpersTable, H_CONST_FN_PROTO * 8, Rt.fnProto);
 		Mem.setPtr(helpersTable, H_CONST_GLOBALS * 8, Ir.globals);
 		Mem.setPtr(helpersTable, H_CONST_NEWTARGET_PTR * 8, Vm.curNewTargetPtr);
 		Mem.setPtr(helpersTable, H_DEOPT_EXIT * 8, Callback.addr(Deopt.exit));
