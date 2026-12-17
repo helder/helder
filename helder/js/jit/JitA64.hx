@@ -2931,8 +2931,9 @@ class JitA64 extends JsMasmA64 {
 				a.bind(done);
 				addCold(() -> {
 					a.bind(slow);
+					callHelper(H_TO_NUM); checkExc(); // x++ is ToNumber(x) + 1, never a string concat
 					movI64(1, Val.ofInt(1));
-					callHelper(H_ADD);
+					callHelper(H_ADD); checkExc();
 					ldr64(16, R_FN, Val.FN_UPVALS);
 					ldr64(16, 16, c * 8);
 					str64(0, 16, 0);

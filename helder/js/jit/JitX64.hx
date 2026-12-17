@@ -1286,6 +1286,8 @@ class JitX64 extends JsMasmX64 {
 					a.load(8, Asm.R8, mem(Asm.RCX, c * 8));
 					a.store(8, mem(Asm.RBP, slotTmp0()), Asm.R8);
 					a.load(8, argReg(0), mem(Asm.R8, 0));
+					callHelper(JitA64.H_TO_NUM); checkExc(); // x++ is ToNumber(x) + 1, never a string concat
+					a.movRR(8, argReg(0), Asm.RAX);
 					movI64(argReg(1), Val.ofInt(1));
 					callHelper(JitA64.H_ADD); checkExc();
 					a.load(8, Asm.R8, mem(Asm.RBP, slotTmp0()));
