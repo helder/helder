@@ -74,7 +74,7 @@ class SsaOp {
 	public static inline var BOX_BOOL        = 14; // a = BOOL -> VAL
 	public static inline var I32_TO_F64      = 15; // a = I32 -> F64
 	public static inline var GUARD_OBJ_SHAPE = 16; // a = VAL, imm = shapeId -> PTR(Obj*) (deoptId)
-	public static inline var GUARD_ARR       = 17; // a = VAL, imm = elemKind (-1 = any) -> PTR(Arr*) (deoptId)
+	public static inline var GUARD_ARR       = 17; // a = VAL, imm = elemKind (-1 = any), imm2 = 1 for a store (deoptId) -> PTR(Arr*)
 	public static inline var GUARD_EPOCH     = 18; // imm = wantEpoch (deoptId)
 	public static inline var GUARD_BOUNDS    = 19; // a = idx(I32), b = len(I32) (deoptId)
 
@@ -2410,6 +2410,8 @@ class SsaBuilder {
 						if ((mono >= 0 && (!p.hasDeoptedPc1(pc) || appendOk)) || (multiMask != 0 && !p.hasDeoptedPc(pc))) {
 							var g = fn.addInst(b, SsaOp.GUARD_ARR, SsaRep.PTR);
 							g.a = arrV; g.imm = mono >= 0 ? mono : -(multiMask + 2); g.deoptId = deoptAt(pc);
+							// (a store to ELEM_HOLEY: not with slow elements, see guardArr)
+							if (mono == Val.ELEM_HOLEY || multiMask == intHoleyMask) g.imm2 = 1;
 							var idx = ensureI32(readVal(rb), pc);
 							var iv = -1, fv = -1;
 							if (appendOk && (mono == Val.ELEM_INT || mono == Val.ELEM_HOLEY_INT)) iv = ensureI32(readVal(rv), pc);
@@ -2663,16 +2665,24 @@ class SsaBuilder {
 							var r = fn.addInst(b, SsaOp.STR_FROM_CC, SsaRep.VAL);
 							r.a = ic; r.deoptId = deoptAt(pc);
 							cur[ra] = r.id;
-						} else if (isMeth && bid == Rt.B_ARR_PUSH && nargs == 1) {
+						} else if (isMeth && bid == Rt.B_ARR_PUSH && nargs == 1 && !p.hasDeoptedPc(pc)) {
 							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
 							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							// (an array of plain elements: H_ARR_PUSH would not refuse a frozen one, see
+							// Val.ARR_FLAG_SLOW_ELEMS; a call that can freeze it kills the guard)
+							var ga = fn.addInst(b, SsaOp.GUARD_ARR_PLAIN, SsaRep.VAL);
+							ga.a = boxIfNeeded(readVal(rb)); ga.deoptId = deoptAt(pc);
 							var r = fn.addInst(b, SsaOp.ARR_PUSH_FAST, SsaRep.I32);
 							r.a = boxIfNeeded(readVal(rb));
 							r.b = boxIfNeeded(readVal(argBase));
 							cur[ra] = boxIfNeeded(r.id);
-						} else if (isMeth && bid == Rt.B_ARR_POP && nargs == 0) {
+						} else if (isMeth && bid == Rt.B_ARR_POP && nargs == 0 && !p.hasDeoptedPc(pc)) {
 							var gf = fn.addInst(b, SsaOp.GUARD_FN_PID, SsaRep.VAL);
 							gf.a = calleeV; gf.imm = tpid; gf.deoptId = deoptAt(pc);
+							// (an array of plain elements: H_ARR_POP would not refuse a frozen one, see
+							// Val.ARR_FLAG_SLOW_ELEMS; a call that can freeze it kills the guard)
+							var ga = fn.addInst(b, SsaOp.GUARD_ARR_PLAIN, SsaRep.VAL);
+							ga.a = boxIfNeeded(readVal(rb)); ga.deoptId = deoptAt(pc);
 							var r = fn.addInst(b, SsaOp.ARR_POP_FAST, SsaRep.VAL);
 							r.a = boxIfNeeded(readVal(rb));
 							cur[ra] = r.id;

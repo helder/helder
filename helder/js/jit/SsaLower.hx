@@ -210,6 +210,9 @@ class SsaLower {
 			g.jump(deopt);
 			g.bind(ok);
 		}
+		// a store to ELEM_HOLEY (imm2): not to an array with slow elements (frozen, sealed, an element with
+		// other attributes), which is always that kind. Calls kill this guard as they do its kind test.
+		if (ins.imm2 == 1) g.branchTestBit32(NE, d, Val.ARR_FLAGS, 2, deopt);
 		g.putGpr(ins.id, d);
 	}
 
@@ -1975,6 +1978,7 @@ class SsaLower {
 			g.bind(appNotHi);
 			g.branch32RI(LO, t, Val.ELEM_VAL, slow);
 			g.branch32RI(HI, t, Val.ELEM_HOLEY, slow);
+			g.branchTestBit32(NE, p, Val.ARR_FLAGS, 2, slow); // (Val.ARR_FLAG_SLOW_ELEMS)
 			arrAppend(g, p, i, v, t, false);
 			writeBarrier(g, p, ins.c);
 			g.jump(done);
@@ -2003,6 +2007,7 @@ class SsaLower {
 			g.bind(notDbl);
 			g.branch32RI(LO, t, Val.ELEM_VAL, slow);
 			g.branch32RI(HI, t, Val.ELEM_HOLEY, notHoley);
+			g.branchTestBit32(NE, p, Val.ARR_FLAGS, 2, slow); // (Val.ARR_FLAG_SLOW_ELEMS)
 			g.loadPtr(t, p, Val.ARR_DATA);
 			g.storePtrIndex(t, i, v);
 			writeBarrier(g, p, ins.c);

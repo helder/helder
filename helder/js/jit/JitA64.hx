@@ -4028,6 +4028,9 @@ class JitA64 extends JsMasmA64 {
 				var doPushVal = a.newLabel();
 				a.cmpI(false, 17, Val.ELEM_VAL); a.bcond(Asm.EQ, doPushVal);
 				a.cmpI(false, 17, Val.ELEM_HOLEY); a.bcond(Asm.NE, slow);
+				// (an array with slow elements, frozen or sealed: Val.ARR_FLAG_SLOW_ELEMS)
+				a.ldst(true, 4, false, false, 17, 16, Val.ARR_FLAGS);
+				a.tbz(17, 2, slow, true);
 				a.bind(doPushVal);
 				a.ldstR(false, 8, false, true, 1, 3, 2, true, 6);
 				a.addSubI(0, false, 2, 2, 1);

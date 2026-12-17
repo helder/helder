@@ -1472,6 +1472,9 @@ class JitLower {
 			g.branchInt(false, v, slow);
 			g.untagKnown(o, ov, 5);
 			g.branch32(HS, o, Val.ARR_KIND, Val.ELEM_U8, slow);
+			// (not with slow elements or a read-only length: Rt.arraySetLength)
+			g.load32(t, o, Val.ARR_FLAGS);
+			g.branchTestMask32(NE, t, Val.ARR_FLAG_SLOW_ELEMS | Val.ARR_FLAG_LEN_RO, slow);
 			g.branch32RM(HI, v, o, Val.ARR_LEN, slow); // (unsigned: a negative n too)
 			g.store32(o, Val.ARR_LEN, v);
 			g.bind(done);
@@ -1835,6 +1838,9 @@ class JitLower {
 						var store = g.newLabel();
 						g.branch32RI(EQ, t, Val.ELEM_VAL, store);
 						g.branch32RI(NE, t, Val.ELEM_HOLEY, next);
+						// (not an array with slow elements: Val.ARR_FLAG_SLOW_ELEMS, always ELEM_HOLEY)
+						g.untagKnown(t, x, 5);
+						g.branchTestBit32(NE, t, Val.ARR_FLAGS, 2, slow);
 						g.bind(store);
 						g.storePtrIndex(p, i, v);
 						if (!kVal) {

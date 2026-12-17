@@ -2519,7 +2519,8 @@ class SsaOpt {
 						hasKey = setKey(kb, GK_GC, shapeEp, ins.a, ins.imm, 0, 0);
 						noResultGuard = true;
 					case SsaOp.GUARD_ARR:
-						hasKey = setKey(kb, GK_GA, arrEp, ins.a, ins.imm, 0, 0);
+						// (a store's guard also tests the flags: a load's does not stand for it)
+						hasKey = setKey(kb, GK_GA, arrEp, ins.a, ins.imm, ins.imm2, 0);
 					case SsaOp.GUARD_EPOCH | SsaOp.GUARD_DEPS:
 						if (op == SsaOp.GUARD_DEPS) markDepUse(ins.id);
 						var ek = (op == SsaOp.GUARD_EPOCH ? "ge:" : "gd:") + depEp + ":" + ins.imm;
