@@ -11,6 +11,7 @@ import helder.js.jit.SsaA64;
 #end
 import helder.js.jit.SsaIr;
 import helder.js.jit.JitMem;
+import helder.js.jit.Masm;
 import hxmc.I64;
 import hxmc.a64.Asm;
 import hxmc.unsafe.Callback;
@@ -102,7 +103,7 @@ class JitLeaf {
 // - OSR entry at hot loop headers
 // - Cold slow-path stubs emitted out-of-line after epilogue
 @:hxmc.unsafe(gc)
-class JitA64 {
+class JitA64 extends JsMasmA64 {
 	// Pinned ABI registers
 	static inline var R_REGS = 19; // x19: Val* regs
 	static inline var R_FN   = 20; // x20: Fn* fn
@@ -1419,11 +1420,9 @@ class JitA64 {
 	var p:Proto;
 	var origP:Proto;
 	var osrPc:Int; // -1 for normal entry, >= 0 for OSR entry at loop header
-	var a:Asm;
 	var pcLabels:Array<Int>;
 	var epiLabel:Int;
 	var excLabel:Int;
-	var cold:Array<Void -> Void>;
 	var switchPatches:Array<{tblPos:Int, tbl:SwitchTable}>;
 
 	// Pinned hot vregs: pinReg[vreg] = 0..31 (GPR) or 32..39 (d8..d15 FPR) or -1
@@ -1459,11 +1458,11 @@ class JitA64 {
 	var coldFprSnap:Array<Int>;
 
 	function new(p:Proto, osrPc:Int, ?origP:Proto) {
+		super();
+		this.addrTmp = 15; // (x16 may hold a value being stored)
 		this.p = p;
 		this.origP = origP != null ? origP : p;
 		this.osrPc = osrPc;
-		this.a = new Asm();
-		this.cold = [];
 		this.switchPatches = [];
 		this.pinReg = [];
 		this.pinVregs = [];
@@ -1661,31 +1660,14 @@ class JitA64 {
 	}
 
 	// Extra ARM64 instruction encodings not in hxmc.a64.Asm
-	inline function fmovD(dd:Int, dn:Int) a.b.u32(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
-	inline function smull(xd:Int, wn:Int, wm:Int) a.b.u32(0x9B207C00 | (wm << 16) | (wn << 5) | xd);
 	inline function frintz(d:Int, n:Int) a.b.u32(0x1E65C000 | ((n & 31) << 5) | (d & 31));
 	inline function fmin(d:Int, n:Int, m:Int) a.b.u32(0x1E605800 | ((m & 31) << 16) | ((n & 31) << 5) | (d & 31));
 	inline function fmax(d:Int, n:Int, m:Int) a.b.u32(0x1E604800 | ((m & 31) << 16) | ((n & 31) << 5) | (d & 31));
 	inline function cneg(x:Bool, d:Int, n:Int, cond:Int) a.b.u32((x ? 0x80000000 : 0) | 0x5A800400 | (n << 16) | ((cond ^ 1) << 12) | (n << 5) | d);
-	inline function strD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD000000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
-	inline function ldrD(dt:Int, rn:Int, off:Int) a.b.u32(0xFD400000 | (((off >>> 3) & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
-	function checkTag(r:Int, negTag:Int) {
-		a.asrI(true, 16, r, 48);
-		a.cmnI(true, 16, negTag); // STR=3, OBJ=4, ARR=5, FN=6, CELL=7
-	}
 	function checkTagIn(r:Int, tmp:Int, negTag:Int) {
 		a.asrI(true, tmp, r, 48);
 		a.cmnI(true, tmp, negTag);
 	}
-	function subSp(bytes:Int) {
-		if (bytes < 4096) a.addSubI(2, true, Asm.SP, Asm.SP, bytes);
-		else { a.movI(true, 16, bytes, 0); a.addSubR(2, true, Asm.SP, Asm.SP, 16); }
-	}
-	function addSp(bytes:Int) {
-		if (bytes < 4096) a.addSubI(0, true, Asm.SP, Asm.SP, bytes);
-		else { a.movI(true, 16, bytes, 0); a.addSubR(0, true, Asm.SP, Asm.SP, 16); }
-	}
-	function movI64(d:Int, v:I64) a.movI(true, d, v.toInt(), (v >>> 32).toInt());
 
 	// x17 = &write-state byte of global c (Ir.globalState) from the globals base in `base`
 	public static function globStateAddr(a:Asm, base:Int, c:Int) {
@@ -1695,65 +1677,6 @@ class JitA64 {
 	}
 
 	function movPtr(d:Int, ptr:Ptr) movI64(d, ptr.toI64());
-
-	// Load/store with arbitrary signed offset from base reg (handles offsets outside ldst range via scratch x15)
-	function ldr64(rt:Int, rn:Int, off:Int) {
-		if (!a.ldst(true, 8, false, true, rt, rn, off)) {
-			if (off >= 0) {
-				a.movI(true, 15, off, 0);
-				a.ldstR(true, 8, false, true, rt, rn, 15, false, 3);
-			} else {
-				var pos = -off;
-				if (pos < 4096) a.addSubI(2, true, 15, rn, pos);
-				else { a.movI(true, 15, pos, 0); a.addSubR(2, true, 15, rn, 15); }
-				a.ldst(true, 8, false, true, rt, 15, 0);
-			}
-		}
-	}
-
-	function str64(rt:Int, rn:Int, off:Int) {
-		if (!a.ldst(false, 8, false, true, rt, rn, off)) {
-			if (off >= 0) {
-				a.movI(true, 15, off, 0);
-				a.ldstR(false, 8, false, true, rt, rn, 15, false, 3);
-			} else {
-				var pos = -off;
-				if (pos < 4096) a.addSubI(2, true, 15, rn, pos);
-				else { a.movI(true, 15, pos, 0); a.addSubR(2, true, 15, rn, 15); }
-				a.ldst(false, 8, false, true, rt, 15, 0);
-			}
-		}
-	}
-
-	function ldrD64(dt:Int, rn:Int, off:Int) {
-		if (off >= 0 && off < 32760 && (off & 7) == 0) {
-			ldrD(dt, rn, off);
-		} else if (off >= 0) {
-			a.movI(true, 15, off, 0);
-			a.addSubR(0, true, 15, rn, 15);
-			ldrD(dt, 15, 0);
-		} else {
-			var pos = -off;
-			if (pos < 4096) a.addSubI(2, true, 15, rn, pos);
-			else { a.movI(true, 15, pos, 0); a.addSubR(2, true, 15, rn, 15); }
-			ldrD(dt, 15, 0);
-		}
-	}
-
-	function strD64(dt:Int, rn:Int, off:Int) {
-		if (off >= 0 && off < 32760 && (off & 7) == 0) {
-			strD(dt, rn, off);
-		} else if (off >= 0) {
-			a.movI(true, 15, off, 0);
-			a.addSubR(0, true, 15, rn, 15);
-			strD(dt, 15, 0);
-		} else {
-			var pos = -off;
-			if (pos < 4096) a.addSubI(2, true, 15, rn, pos);
-			else { a.movI(true, 15, pos, 0); a.addSubR(2, true, 15, rn, 15); }
-			strD(dt, 15, 0);
-		}
-	}
 
 	function loadF64NoShadow(dt:Int, vreg:Int) {
 		var pr = (inlineFpOff == 0 && vreg < pinReg.length) ? pinReg[vreg] : -1;
@@ -1944,7 +1867,8 @@ class JitA64 {
 		}
 	}
 
-	function callHelper(hid:Int) {
+	// (the registers cached are lost, or in cold code reloaded)
+	override function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
 		if (inCold) {

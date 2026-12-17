@@ -14,6 +14,8 @@ class MasmA64 {
 	var a:Asm;
 	var cold:Array<Void -> Void>; // out-of-line code, emitted by the user after the main code
 
+	var addrTmp = 16; // (ldr64, str64, ldrD64, strD64: where an offset no instruction reaches is built)
+
 	function new() {
 		this.a = new Asm();
 		this.cold = [];
@@ -80,29 +82,31 @@ class MasmA64 {
 		if (bytes < 4096) a.addSubI(0, true, Asm.SP, Asm.SP, bytes);
 		else { a.movI(true, 16, bytes, 0); a.addSubR(0, true, Asm.SP, Asm.SP, 16); }
 	}
+	// 64 bits, a double at [rn + off] loaded or stored: one instruction where its offset reaches, else through
+	// addrTmp (x16; Tier 1: x15)
 	function ldr64(rt:Int, rn:Int, off:Int) {
 		if (!a.ldst(true, 8, false, true, rt, rn, off)) {
 			if (off >= 0) {
-				a.movI(true, 16, off, 0);
-				a.ldstR(true, 8, false, true, rt, rn, 16, false, 3);
+				a.movI(true, addrTmp, off, 0);
+				a.ldstR(true, 8, false, true, rt, rn, addrTmp, false, 3);
 			} else {
 				var pos = -off;
-				if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
-				else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
-				a.ldst(true, 8, false, true, rt, 16, 0);
+				if (pos < 4096) a.addSubI(2, true, addrTmp, rn, pos);
+				else { a.movI(true, addrTmp, pos, 0); a.addSubR(2, true, addrTmp, rn, addrTmp); }
+				a.ldst(true, 8, false, true, rt, addrTmp, 0);
 			}
 		}
 	}
 	function str64(rt:Int, rn:Int, off:Int) {
 		if (!a.ldst(false, 8, false, true, rt, rn, off)) {
 			if (off >= 0) {
-				a.movI(true, 16, off, 0);
-				a.ldstR(false, 8, false, true, rt, rn, 16, false, 3);
+				a.movI(true, addrTmp, off, 0);
+				a.ldstR(false, 8, false, true, rt, rn, addrTmp, false, 3);
 			} else {
 				var pos = -off;
-				if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
-				else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
-				a.ldst(false, 8, false, true, rt, 16, 0);
+				if (pos < 4096) a.addSubI(2, true, addrTmp, rn, pos);
+				else { a.movI(true, addrTmp, pos, 0); a.addSubR(2, true, addrTmp, rn, addrTmp); }
+				a.ldst(false, 8, false, true, rt, addrTmp, 0);
 			}
 		}
 	}
@@ -110,28 +114,28 @@ class MasmA64 {
 		if (off >= 0 && off < 32760 && (off & 7) == 0) {
 			ldrD(dt, rn, off);
 		} else if (off >= 0) {
-			a.movI(true, 16, off, 0);
-			a.addSubR(0, true, 16, rn, 16);
-			ldrD(dt, 16, 0);
+			a.movI(true, addrTmp, off, 0);
+			a.addSubR(0, true, addrTmp, rn, addrTmp);
+			ldrD(dt, addrTmp, 0);
 		} else {
 			var pos = -off;
-			if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
-			else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
-			ldrD(dt, 16, 0);
+			if (pos < 4096) a.addSubI(2, true, addrTmp, rn, pos);
+			else { a.movI(true, addrTmp, pos, 0); a.addSubR(2, true, addrTmp, rn, addrTmp); }
+			ldrD(dt, addrTmp, 0);
 		}
 	}
 	function strD64(dt:Int, rn:Int, off:Int) {
 		if (off >= 0 && off < 32760 && (off & 7) == 0) {
 			strD(dt, rn, off);
 		} else if (off >= 0) {
-			a.movI(true, 16, off, 0);
-			a.addSubR(0, true, 16, rn, 16);
-			strD(dt, 16, 0);
+			a.movI(true, addrTmp, off, 0);
+			a.addSubR(0, true, addrTmp, rn, addrTmp);
+			strD(dt, addrTmp, 0);
 		} else {
 			var pos = -off;
-			if (pos < 4096) a.addSubI(2, true, 16, rn, pos);
-			else { a.movI(true, 16, pos, 0); a.addSubR(2, true, 16, rn, 16); }
-			strD(dt, 16, 0);
+			if (pos < 4096) a.addSubI(2, true, addrTmp, rn, pos);
+			else { a.movI(true, addrTmp, pos, 0); a.addSubR(2, true, addrTmp, rn, addrTmp); }
+			strD(dt, addrTmp, 0);
 		}
 	}
 	static inline function cc(c:Cond):Int return c; // Cond is ARM64's numbering

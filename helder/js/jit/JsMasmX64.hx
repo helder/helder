@@ -287,7 +287,8 @@ class JsMasmX64 extends MasmX64 {
 		a.callM(mem(Asm.RAX, hid * 8));
 		if (r != Asm.R11) a.movRR(8, r, Asm.R11);
 	}
-	// Calls the runtime helper hid through the helpers table (through R11)
+	// Calls the runtime helper hid through the helpers table (through R11); a tier that caches values in
+	// registers overrides it to forget them
 	function callHelper(hid:Int) {
 		loadHelpers(Asm.R11);
 		a.callM(mem(Asm.R11, hid * 8));

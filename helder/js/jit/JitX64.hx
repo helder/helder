@@ -9,6 +9,8 @@ import helder.js.jit.JitA64;
 import helder.js.jit.SsaIr;
 import helder.js.jit.SsaX64;
 import helder.js.jit.JitMem;
+import helder.js.jit.Masm;
+import helder.js.jit.MasmX64.mem;
 import hxmc.x64.Asm;
 import hxmc.x64.Asm.CC;
 import hxmc.x64.Asm.Mem as M;
@@ -27,16 +29,13 @@ import hxmc.unsafe.Ptr;
 // - Direct native JS-to-JS calls + inline builtins (Math.*, Array.push/pop, String.charCodeAt/charAt)
 // - O(1) x86-64 jump table for SWITCH_INT + OSR + tier-2 IC recompilation
 @:hxmc.unsafe(gc)
-class JitX64 {
+class JitX64 extends JsMasmX64 {
 	// Pinned callee-saved GPRs
 	static inline var R_REGS = Asm.RBX; // Val* regs
 	static inline var R_HELP = Asm.R12; // Ptr* helpers
 	static inline var R_TINT = Asm.R13; // TAG_INT (0xFFFF_0000_0000_0000)
 	static inline var R_TMIN = Asm.R14; // TAG_MIN (0xFFF9_0000_0000_0000)
 	static inline var R_PIN0 = Asm.R15; // top 1 hottest local vreg
-
-	// A memory operand for one assembler call (MasmX64.mem: only pass it straight to an assembler call)
-	public static inline function mem(base:Int, disp:Int = 0, index:Int = -1, scale:Int = 1):M return MasmX64.mem(base, disp, index, scale);
 
 	// Fixed frame slots relative to RBP (below pushed callee-saved regs)
 	// SysV pushes: rbx, r12, r13, r14, r15 (40 bytes) -> locals start at [rbp - 48]
@@ -273,17 +272,14 @@ class JitX64 {
 	var p:Proto;
 	var origP:Proto;
 	var osrPc:Int;
-	var a:Asm;
 	var pcLabels:Array<Int>;
 	var epiLabel:Int;
 	var excLabel:Int;
-	var cold:Array<Void -> Void>;
 	var switchPatches:Array<{tblPos:Int, tbl:SwitchTable}>;
 	var skipProp:Array<Bool>;
 	var fusedCallBid:Map<Int, Int>;
 	var fusedCallPic:Map<Int, Int>;
 	var pinVreg:Int = -1;
-	var win:Bool;
 	// Stage 7: basic-block knownF64 + 4-slot caller-saved FPR shadow cache (XMM2..XMM5)
 	var knownF64:Array<Bool>;
 	var fprShadowVreg:Array<Int>;
@@ -292,16 +288,14 @@ class JitX64 {
 	var coldFprSnap:Array<Int>;
 
 	function new(p:Proto, osrPc:Int, ?origP:Proto) {
+		super(isWindows());
 		this.p = p;
 		this.origP = origP != null ? origP : p;
 		this.osrPc = osrPc;
-		this.a = new Asm();
-		this.cold = [];
 		this.switchPatches = [];
 		this.skipProp = [];
 		this.fusedCallBid = new Map();
 		this.fusedCallPic = new Map();
-		this.win = isWindows();
 		this.slotBase = this.win ? -64 : -48;
 		this.knownF64 = [];
 		this.fprShadowVreg = [-1, -1, -1, -1];
@@ -406,14 +400,6 @@ class JitX64 {
 
 	// ---- Helpers ----
 
-	function movI64(dst:Int, v:I64) {
-		a.movRI64(dst, v.toInt(), (v >>> 32).toInt());
-	}
-
-	function movPtr(dst:Int, ptr:Ptr) {
-		movI64(dst, ptr.toI64());
-	}
-
 	function loadV(dst:Int, vreg:Int) {
 		if (vreg == pinVreg) {
 			if (dst != R_PIN0) a.movRR(8, dst, R_PIN0);
@@ -440,20 +426,6 @@ class JitX64 {
 
 	function reloadPin() {
 		if (pinVreg >= 0) a.load(8, R_PIN0, mem(R_REGS, pinVreg * 8));
-	}
-
-	// Check tag: shift right 48 into R11, compare against -negTag (STR=3, OBJ=4, ARR=5, FN=6, CELL=7)
-	function checkTag(r:Int, negTag:Int) {
-		a.movRR(8, Asm.R11, r);
-		a.shiftI(Asm.SAR, 8, Asm.R11, 48);
-		a.aluRI(Asm.CMP, 8, Asm.R11, -negTag);
-	}
-
-	// Untag 48-bit pointer: dst = src & 0x0000_FFFF_FFFF_FFFF
-	function untagPtr(dst:Int, src:Int) {
-		a.movRR(8, dst, src);
-		a.shiftI(Asm.SHL, 8, dst, 16);
-		a.shiftI(Asm.SHR, 8, dst, 16);
 	}
 
 	// Box signed 32-bit int in r (low 32 bits) into NaN-boxed Val in r
@@ -485,16 +457,9 @@ class JitX64 {
 		});
 	}
 
-	function argReg(idx:Int):Int {
-		return if (win) {
-			switch idx { case 0: Asm.RCX; case 1: Asm.RDX; case 2: Asm.R8; case _: Asm.R9; };
-		} else {
-			switch idx { case 0: Asm.RDI; case 1: Asm.RSI; case 2: Asm.RDX; case _: Asm.RCX; };
-		};
-	}
-
 	// Call helper by H_* index (args already placed in argReg(0..3))
-	function callHelper(hid:Int) {
+	// (through the helpers table pinned in R_HELP; the FPRs cached are lost)
+	override function callHelper(hid:Int) {
 		a.callM(mem(R_HELP, hid * 8));
 		if (inCold) restoreColdFpr() else clearFprShadow();
 	}

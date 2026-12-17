@@ -265,7 +265,8 @@ class JsMasmA64 extends MasmA64 {
 		a.blr(17);
 		if (r != 16) a.movR(true, r, 16);
 	}
-	// Calls the runtime helper hid through the helpers table (through x16)
+	// Calls the runtime helper hid through the helpers table (through x16); a tier that caches values in
+	// registers overrides it to forget them
 	function callHelper(hid:Int) {
 		ldr64(16, R_HELP, hid * 8);
 		a.blr(16);
