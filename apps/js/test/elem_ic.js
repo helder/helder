@@ -33,6 +33,7 @@ run('setholeyint', (k, get, set) => { const a = [1, 2, 3]; delete a[1]; set(a, 0
 run('setobjint', (k, get, set) => { const o = {}; for (let i = 0; i < 20; i++) o[i] = i; delete o.x; set(o, 3, 'v'); set(o, 30, 'w'); return o[3] + o[30]; });
 run('setkeyed', (k, get, set) => { const o = { a: 1 }; set(o, 'a', 2); set(o, 'b', 3); return o.a + o.b; });
 run('dblkey', (k, get, set) => { const a = [10, 20, 30]; return get(a, 1.5) + ',' + get(a, 2 ** 32) + ',' + get(a, NaN); });
+run('negidx', (k, get, set) => { const a = [1, 2]; set(a, -1, 3 + (k & 1)); set(a, -0.5, 'h'); return get(a, -1) + ',' + get(a, -0.5) + ',' + a.length + ',' + get(a, 1); });
 run('gc', (k, get, set) => { const a = []; for (let i = 0; i < 50; i++) set(a, i, {v: i}); let t = 0; for (let i = 0; i < 50; i++) t += get(a, i).v; return t; });
 run('sym', (k, get, set) => { const s = Symbol('q'); const o = {[s]: 4}; return get(o, s); });
 run('big', (k, get, set) => { const a = [1n, 2n]; set(a, 0, BigInt(k)); return get(a, 0) + get(a, 1); });

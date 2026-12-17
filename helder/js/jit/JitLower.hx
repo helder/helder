@@ -1912,7 +1912,9 @@ class JitLower {
 			case IrOp.DEL_ELEM: helperCall(g, JitA64.H_DEL_ELEM, ra, rb, c, -1, -1, true);
 			case IrOp.INSTANCEOF: helperCall(g, JitA64.H_INSTOF, ra, rb, c, -1, -1, true);
 			case IrOp.IN_OP: helperCall(g, JitA64.H_IN_OP, ra, rb, c, -1, -1, true);
-			case IrOp.GET_SUPER_VAL: helperCall(g, JitA64.H_GET_SUPER_VAL, ra, rb, c, -1, -1, true);
+			case IrOp.GET_SUPER_VAL:
+				// (the receiver: ra before the op, this)
+				helperCall(g, JitA64.H_GET_SUPER_VAL, ra, rb, c, ra, -1, true);
 			case IrOp.REGEXP: helperCall(g, JitA64.H_REGEXP, ra, rb, c, -1, -1, true);
 			case IrOp.APPEND_ARR: helperCall(g, JitA64.H_APPEND_ARR, c, ra, rb, -1, -1, true);
 			case IrOp.DEF_ARR_EL: helperCall(g, JitA64.H_DEF_ELEM, -1, ra, rb, c, -1, true);

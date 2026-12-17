@@ -1185,9 +1185,8 @@ class JitA64 extends JsMasmA64 {
 	@:hxmc.callback static function hThrowCtorRet():I64 {
 		return Rt.throwError("TypeError", "Derived constructors may only return object or undefined");
 	}
-	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64):I64 {
-		return (pr == Val.NULL() || pr == Val.UNDEF()) ? Val.UNDEF() : Rt.getElemIC(pr, kv, Ptr.nil());
-	}
+	// super[kv] with the home object's prototype pr, read with recv (this) as the receiver
+	@:hxmc.callback static function hGetSuperVal(pr:I64, kv:I64, recv:I64):I64 return Rt.getSuperVal(pr, kv, recv);
 	@:hxmc.callback static function hMathSin(v:I64):I64 return Val.ofDbl(Math.sin(Val.toNumFast(v)));
 	@:hxmc.callback static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
 	@:hxmc.callback static function hRegExp(pat:I64, flags:I64):I64 return RegExpRt.makeFromVals(pat, flags);
