@@ -1611,8 +1611,10 @@ class JitLower {
 	}
 
 	// The kinds a GET tries, in order: the one kind seen (an int array's next kind, a packed array of
-	// values' holey one, too), else holey arrays' first where only those were seen, else ints' first
+	// values' holey one, too), else holey arrays' first where only those were seen, else ints' first;
+	// where none were seen (a cold site, which Tier 2 takes over when hot) ints, doubles and values only
 	static function getKinds(kinds:Int):Array<Int> {
+		if (kinds == 0) return [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL];
 		if (kinds == 1 << Val.ELEM_INT) return [Val.ELEM_INT, Val.ELEM_DBL];
 		if (kinds == 1 << Val.ELEM_VAL) return [Val.ELEM_VAL, Val.ELEM_HOLEY];
 		for (k in [Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY_INT, Val.ELEM_F64, Val.ELEM_I32, Val.ELEM_U8])
@@ -1653,14 +1655,14 @@ class JitLower {
 	}
 
 	// ra = rb[rk] through its element IC eicIdx: a string's Latin-1 char where only strings were seen; an
-	// array's element by the kinds seen (where none were, recording the kind met, and an object's keyed
-	// property out of line); a dictionary object's integer-keyed slot; an object's keyed property
+	// array's element by the kinds seen (where none were, recording the kind met); a dictionary object's
+	// integer-keyed slot; an object's keyed property
 	public static function getElem(g:JitGen, ra:Int, rb:Int, rk:Int, eicIdx:Int) {
 		var eic = g.p.elemIcs.add(eicIdx * Val.EIC_SIZE);
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
 		var d = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
 		var slow = g.newLabel(), done = g.newLabel();
-		var ix:Null<ElemIndex> = null, keyed = false;
+		var ix:Null<ElemIndex> = null;
 		if (kinds == Val.EIC_BIT_STR) {
 			var rope = g.newLabel(), back = g.newLabel();
 			var x = g.regOf(rb, d);
@@ -1707,7 +1709,6 @@ class JitLower {
 			if (kinds == 0) {
 				// a cold site: the kind met, for Tier 2
 				recordKind(g, eic, t, d, Masm.scratchOp2);
-				keyed = true;
 			}
 			for (n in 0...order.length) {
 				var last = n == order.length - 1;
@@ -1746,11 +1747,6 @@ class JitLower {
 		g.addCold(() -> {
 			if (ix != null) elemIndexCold(g, ix, slow);
 			g.bind(slow);
-			if (keyed) {
-				var call = g.newLabel();
-				g.emitDynKeyedGetElem(rb, rk, eic, call, done);
-				g.bind(call);
-			}
 			getElemCall(g, rb, rk, eic);
 			if (Masm.helperRet != d) g.movePtr(d, Masm.helperRet);
 			g.jump(done);
@@ -1794,15 +1790,15 @@ class JitLower {
 	}
 
 	// ra[rb] = rv through its element IC eicIdx: into an array by the kinds seen (where none were,
-	// recording the kind met, and an object's keyed property out of line); a dictionary object's
-	// integer-keyed slot; an object's keyed property
+	// recording the kind met, and ints, doubles and values only); a dictionary object's integer-keyed
+	// slot; an object's keyed property
 	public static function setElem(g:JitGen, ra:Int, rb:Int, rv:Int, eicIdx:Int) {
 		var eic = g.p.elemIcs.add(eicIdx * Val.EIC_SIZE);
 		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
 		var x0 = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
 		var kVal = g.isKnownInt(rv);
 		var slow = g.newLabel(), done = g.newLabel();
-		var ix:Null<ElemIndex> = null, keyed = false;
+		var ix:Null<ElemIndex> = null;
 		if ((kinds & Val.EIC_BIT_OBJ) == 0) {
 			var x = g.regOf(ra, x0);
 			g.branchTag(NE, x, 5, slow);
@@ -1824,11 +1820,11 @@ class JitLower {
 				if (kinds == 0) {
 					// a cold site: the kind met, for Tier 2 (x0 is the array's again for the barrier)
 					recordKind(g, eic, t, x0, Masm.scratchOp2);
-					keyed = true;
 					if (x == x0) x = g.regOf(ra, x0);
 				}
 				var v = g.regOf(rv, Masm.scratchOp2);
-				var order = kinds == 1 << Val.ELEM_DBL ? [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL]
+				var order = kinds == 0 ? [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_VAL]
+					: kinds == 1 << Val.ELEM_DBL ? [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL]
 					: kinds == 1 << Val.ELEM_VAL || kinds == 1 << Val.ELEM_HOLEY ? [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL]
 					: [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL];
 				for (n in 0...order.length) {
@@ -1883,11 +1879,6 @@ class JitLower {
 		g.addCold(() -> {
 			if (ix != null) elemIndexCold(g, ix, slow);
 			g.bind(slow);
-			if (keyed) {
-				var call = g.newLabel();
-				g.emitDynKeyedSetElem(ra, rb, rv, eic, call, done);
-				g.bind(call);
-			}
 			setElemCall(g, ra, rb, rv, eic);
 			g.jump(done);
 		});
