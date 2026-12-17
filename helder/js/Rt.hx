@@ -3993,11 +3993,17 @@ class Rt {
 
 	static function makeMapState():Ptr {
 		// [0]=size(int), [1]=keysArr(ELEM_VAL), [2]=valsArr(ELEM_VAL)
+		// The arrays first: an allocation can collect, and a state promoted by it would not remember
+		// a young array stored into it afterwards without a barrier.
+		var ka = Val.ofArr(Heap.newArr(0, 8, Val.ELEM_VAL, arrProto));
+		var va = Val.ofArr(Heap.newArr(0, 8, Val.ELEM_VAL, arrProto));
 		var st = Heap.newArr(3, 3, Val.ELEM_VAL, arrProto);
 		var sd = Mem.getPtr(st, Val.ARR_DATA);
 		Mem.setI64(sd, 0, Val.ofInt(0));
-		Mem.setI64(sd, 8, Val.ofArr(Heap.newArr(0, 8, Val.ELEM_VAL, arrProto)));
-		Mem.setI64(sd, 16, Val.ofArr(Heap.newArr(0, 8, Val.ELEM_VAL, arrProto)));
+		Mem.setI64(sd, 8, ka);
+		Heap.writeBarrierVal(st, ka);
+		Mem.setI64(sd, 16, va);
+		Heap.writeBarrierVal(st, va);
 		return st;
 	}
 
@@ -4365,7 +4371,7 @@ class Rt {
 			var n = Heap.strLen(s);
 			var arr = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
 			var data = Mem.getPtr(arr, Val.ARR_DATA);
-			for (i in 0...n) Mem.setI64(data, i * 8, Val.ofStr(intToStrPtr(i)));
+			for (i in 0...n) { var sv = Val.ofStr(intToStrPtr(i)); Mem.setI64(data, i * 8, sv); Heap.writeBarrierVal(arr, sv); }
 			return arr;
 		}
 		if (Val.isFn(v)) {
@@ -6109,7 +6115,11 @@ class Rt {
 				var kd = Mem.getPtr(ks, Val.ARR_DATA);
 				var out = Heap.newArr(n, n, Val.ELEM_VAL, arrProto);
 				var dd = Mem.getPtr(out, Val.ARR_DATA);
-				for (i in 0...n) Mem.setI64(dd, i * 8, getProp(src, Val.asPtr(Mem.getI64(kd, i * 8))));
+				for (i in 0...n) {
+					var pv = getProp(src, Val.asPtr(Mem.getI64(kd, i * 8)));
+					Mem.setI64(dd, i * 8, pv);
+					Heap.writeBarrierVal(out, pv);
+				}
 				return Val.ofArr(out);
 			case B_OBJ_ENTRIES:
 				var src = argAt(args, argc, 0);
@@ -6124,8 +6134,11 @@ class Rt {
 					var pair = Heap.newArr(2, 2, Val.ELEM_VAL, arrProto);
 					var pd = Mem.getPtr(pair, Val.ARR_DATA);
 					Mem.setI64(pd, 0, kv);
-					Mem.setI64(pd, 8, getProp(src, Val.asPtr(kv)));
+					var pv = getProp(src, Val.asPtr(kv));
+					Mem.setI64(pd, 8, pv);
+					Heap.writeBarrierVal(pair, pv);
 					Mem.setI64(dd, i * 8, Val.ofArr(pair));
+					Heap.writeBarrierVal(out, Val.ofArr(pair));
 				}
 				return Val.ofArr(out);
 			case B_OBJ_ASSIGN:
