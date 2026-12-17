@@ -268,6 +268,75 @@ class MasmA64 {
 	}
 	// d = x * y, to l on overflow and (negZero) on a -0 result: 0 with an operand negative (through x16,
 	// x17)
+	// 32-bit integer operations, wrapping, with the second operand an immediate k, a register y or the 32
+	// bits at [base + off] (loaded into x16: base is not x16; the upper half of d is zeroed)
+	// k is an immediate of op's instruction: an add or subtract's within 4095 of 0, an and, or or xor's a
+	// mask of low bits, a shift's any; else int32OpImm builds it in x16 (x is then not x16)
+	function int32ImmFits(op:IntOp, k:Int):Bool {
+		return switch op {
+			case ADD | SUB: k > -4096 && k < 4096;
+			case AND | OR | XOR: lowMaskBits(k) > 0;
+			case MUL: false;
+			default: true;
+		}
+	}
+	// d = x op k
+	function int32OpImm(op:IntOp, d:Int, x:Int, k:Int) {
+		if (!int32ImmFits(op, k)) {
+			a.movI(false, 16, k, 0);
+			int32OpReg(op, d, x, 16);
+			return;
+		}
+		switch op {
+			case ADD | SUB:
+				var o = op == ADD ? 0 : 2;
+				if (k >= 0) a.addSubI(o, false, d, x, k) else a.addSubI(o ^ 2, false, d, x, -k);
+			case AND | OR | XOR:
+				var baseOp = op == AND ? 0x12000000 : (op == OR ? 0x32000000 : 0x52000000);
+				a.b.u32(baseOp | (((lowMaskBits(k) - 1) & 31) << 10) | ((x & 31) << 5) | (d & 31));
+			case MUL:
+			default:
+				var n = k & 31;
+				if (n == 0) a.movR(false, d, x);
+				else if (op == SHL) a.b.u32(0x53000000 | (((32 - n) & 31) << 16) | (((31 - n) & 31) << 10) | ((x & 31) << 5) | (d & 31));
+				else if (op == SAR) a.b.u32(0x13007C00 | ((n & 31) << 16) | ((x & 31) << 5) | (d & 31));
+				else a.b.u32(0x53007C00 | ((n & 31) << 16) | ((x & 31) << 5) | (d & 31)); // lsr
+		}
+	}
+	// d = x op y
+	function int32OpReg(op:IntOp, d:Int, x:Int, y:Int) {
+		switch op {
+			case ADD: a.addSubR(0, false, d, x, y);
+			case SUB: a.addSubR(2, false, d, x, y);
+			case AND: a.logicR(0, false, d, x, y);
+			case OR: a.logicR(1, false, d, x, y);
+			case XOR: a.logicR(2, false, d, x, y);
+			case MUL: a.mul(false, d, x, y);
+			default: a.dp2(op == SHL ? 2 : (op == SAR ? 4 : 3), false, d, x, y);
+		}
+	}
+	// d = x op [base + off]
+	function int32OpMem(op:IntOp, d:Int, x:Int, base:Int, off:Int) {
+		ldr64(16, base, off);
+		int32OpReg(op, d, x, 16);
+	}
+	// d = x op k, x op y, x op [base + off] for an add or subtract, to l on signed overflow (k within 4095
+	// of 0, else built in x16)
+	function int32OpOvfImm(op:IntOp, d:Int, x:Int, k:Int, l:Int) {
+		var o = op == ADD ? 1 : 3;
+		if (k >= 0 && k < 4096) a.addSubI(o, false, d, x, k);
+		else if (k < 0 && k > -4096) a.addSubI(o ^ 2, false, d, x, -k);
+		else { a.movI(false, 16, k, 0); a.addSubR(o, false, d, x, 16); }
+		a.bcond(Asm.VS, l);
+	}
+	function int32OpOvfReg(op:IntOp, d:Int, x:Int, y:Int, l:Int) {
+		a.addSubR(op == ADD ? 1 : 3, false, d, x, y);
+		a.bcond(Asm.VS, l);
+	}
+	function int32OpOvfMem(op:IntOp, d:Int, x:Int, base:Int, off:Int, l:Int) {
+		ldr64(16, base, off);
+		int32OpOvfReg(op, d, x, 16, l);
+	}
 	function mul32Ovf(d:Int, x:Int, y:Int, l:Int, negZero:Bool) {
 		smull(16, x, y);
 		a.sxtw(17, 16);
@@ -318,6 +387,12 @@ class MasmA64 {
 	function minMax32(isMax:Bool, d:Int, x:Int, y:Int) {
 		a.cmpR(false, x, y);
 		a.csel(false, d, x, y, isMax ? Asm.GT : Asm.LT);
+	}
+	// fd = fx op fy, fx op the double at [base + off] (loaded into d1: fx is not d1)
+	inline function f64OpReg(op:FpOp, fd:Int, fx:Int, fy:Int) a.fop2(switch op { case FADD: 2; case FSUB: 3; case FMUL: 0; default: 1; }, fd, fx, fy);
+	function f64OpMem(op:FpOp, fd:Int, fx:Int, base:Int, off:Int) {
+		ldrD64(1, base, off);
+		f64OpReg(op, fd, fx, 1);
 	}
 	inline function negF64(fd:Int, fs:Int) a.fop1(2, fd, fs);
 	inline function absF64(fd:Int, fs:Int) a.fop1(1, fd, fs);
@@ -389,6 +464,18 @@ class MasmA64 {
 	function cmp32RSet(c:Cond, d:Int, x:Int, y:Int) {
 		a.cmpR(false, x, y);
 		a.cset(false, d, cc(c));
+	}
+	// d = 1 if the low 32 bits of x compare c with k (within 4095 of 0, else built in x16), with the 32
+	// bits at [base + off] (loaded into x16), else 0
+	function cmp32ImmSet(c:Cond, d:Int, x:Int, k:Int) {
+		if (k >= 0 && k < 4096) a.cmpI(false, x, k);
+		else if (k < 0 && k > -4096) a.cmnI(false, x, -k);
+		else { a.movI(false, 16, k, 0); a.cmpR(false, x, 16); }
+		a.cset(false, d, cc(c));
+	}
+	function cmp32MemSet(c:Cond, d:Int, x:Int, base:Int, off:Int) {
+		ldr64(16, base, off);
+		cmp32RSet(c, d, x, 16);
 	}
 	// Indexed memory: the 32 or 64 bits or the double at [base + idx * size] (loadPtrIndex: + off, see
 	// offsetBase; the accesses extend idx's low 32 bits)

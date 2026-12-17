@@ -223,6 +223,77 @@ class MasmX64 {
 	static inline function aluOf(op:IntOp):Int {
 		return switch op { case ADD: Asm.ADD; case SUB: Asm.SUB; case AND: Asm.AND; case OR: Asm.OR; default: Asm.XOR; };
 	}
+	static inline function shiftOf(op:IntOp):Int return op == SHL ? Asm.SHL : (op == SAR ? Asm.SAR : Asm.SHR);
+	// 32-bit integer operations, wrapping, with the second operand an immediate k, a register y or the 32
+	// bits at [base + off] (the upper half of d is zeroed)
+	// d = x op k (an add or subtract into another register: lea)
+	function int32OpImm(op:IntOp, d:Int, x:Int, k:Int) {
+		switch op {
+			case SHL | SAR | SHR:
+				if (d != x) a.movRR(4, d, x);
+				if ((k & 31) != 0) a.shiftI(shiftOf(op), 4, d, k & 31);
+			case MUL:
+				a.imulRRI(4, d, x, k);
+			default:
+				if (d != x && (op == ADD || op == SUB)) {
+					a.lea(4, d, mem(x, op == ADD ? k : -k));
+				} else {
+					if (d != x) a.movRR(4, d, x);
+					a.aluRI(aluOf(op), 4, d, k);
+				}
+		}
+	}
+	// d = x op y (d is not y unless it is x; a shift's count moves to RCX: x is then not RCX; an add into
+	// another register: lea)
+	function int32OpReg(op:IntOp, d:Int, x:Int, y:Int) {
+		switch op {
+			case SHL | SAR | SHR:
+				if (y != Asm.RCX) a.movRR(8, Asm.RCX, y);
+				if (d != x) a.movRR(4, d, x);
+				a.shiftCl(shiftOf(op), 4, d);
+			case MUL:
+				if (d != x) a.movRR(4, d, x);
+				a.imulRR(4, d, y);
+			default:
+				if (d != x && op == ADD && y != d) {
+					a.lea(4, d, mem(x, 0, y, 1));
+				} else {
+					if (d != x) a.movRR(4, d, x);
+					a.aluRR(aluOf(op), 4, d, y);
+				}
+		}
+	}
+	// d = x op [base + off] (d is not base; a shift's count is loaded into RCX: x is then not RCX)
+	function int32OpMem(op:IntOp, d:Int, x:Int, base:Int, off:Int) {
+		switch op {
+			case SHL | SAR | SHR:
+				a.load(8, Asm.RCX, mem(base, off));
+				int32OpReg(op, d, x, Asm.RCX);
+			case MUL:
+				if (d != x) a.movRR(4, d, x);
+				a.imulRM(4, d, mem(base, off));
+			default:
+				if (d != x) a.movRR(4, d, x);
+				a.aluRM(aluOf(op), 4, d, mem(base, off));
+		}
+	}
+	// d = x op k, x op y, x op [base + off] for an add or subtract, to l on signed overflow (d is not y
+	// or base unless it is x)
+	function int32OpOvfImm(op:IntOp, d:Int, x:Int, k:Int, l:Int) {
+		if (d != x) a.movRR(4, d, x);
+		a.aluRI(aluOf(op), 4, d, k);
+		a.jcc(CC.O, l);
+	}
+	function int32OpOvfReg(op:IntOp, d:Int, x:Int, y:Int, l:Int) {
+		if (d != x) a.movRR(4, d, x);
+		a.aluRR(aluOf(op), 4, d, y);
+		a.jcc(CC.O, l);
+	}
+	function int32OpOvfMem(op:IntOp, d:Int, x:Int, base:Int, off:Int, l:Int) {
+		if (d != x) a.movRR(4, d, x);
+		a.aluRM(aluOf(op), 4, d, mem(base, off));
+		a.jcc(CC.O, l);
+	}
 	// d = x * y, to l on overflow and (negZero) on a -0 result: 0 with an operand negative (x, y not RDX)
 	function mul32Ovf(d:Int, x:Int, y:Int, l:Int, negZero:Bool) {
 		var t = x;
@@ -293,6 +364,16 @@ class MasmX64 {
 		a.movqRX(Asm.RAX, fs);
 		aluRipConst(Asm.AND, Asm.RAX, ~((1 : I64) << 63));
 		a.movqXR(fd, Asm.RAX);
+	}
+	static inline function sdOf(op:FpOp):Int return switch op { case FADD: 0x58; case FSUB: 0x5C; case FMUL: 0x59; default: 0x5E; };
+	// fd = fx op fy, fx op the double at [base + off] (fd is not fy unless it is fx)
+	function f64OpReg(op:FpOp, fd:Int, fx:Int, fy:Int) {
+		a.movsdRR(fd, fx);
+		a.sdRR(sdOf(op), fd, fy);
+	}
+	function f64OpMem(op:FpOp, fd:Int, fx:Int, base:Int, off:Int) {
+		a.movsdRR(fd, fx);
+		a.sdRM(sdOf(op), fd, mem(base, off));
 	}
 	inline function sqrtF64(fd:Int, fs:Int) a.sdRR(0x51, fd, fs);
 	inline function floorF64(fd:Int, fs:Int) a.roundsd(fd, fs, 9);
@@ -397,6 +478,19 @@ class MasmX64 {
 	// of the compare
 	function cmpPtrSet(c:Cond, d:Int, x:Int, y:Int) cmpSetRR(8, c, d, x, y);
 	function cmp32RSet(c:Cond, d:Int, x:Int, y:Int) cmpSetRR(4, c, d, x, y);
+	// d = 1 if the low 32 bits of x compare c with k, with the 32 bits at [base + off] (d is not base), else 0
+	function cmp32ImmSet(c:Cond, d:Int, x:Int, k:Int) {
+		if (d != x) a.aluRR(Asm.XOR, 4, d, d);
+		a.aluRI(Asm.CMP, 4, x, k);
+		a.setcc(cc(c), d);
+		if (d == x) a.movzx8R(d, d);
+	}
+	function cmp32MemSet(c:Cond, d:Int, x:Int, base:Int, off:Int) {
+		if (d != x) a.aluRR(Asm.XOR, 4, d, d);
+		a.aluRM(Asm.CMP, 4, x, mem(base, off));
+		a.setcc(cc(c), d);
+		if (d == x) a.movzx8R(d, d);
+	}
 	function cmpSetRR(size:Int, c:Cond, d:Int, x:Int, y:Int) {
 		var zeroFirst = d != x && d != y;
 		if (zeroFirst) a.aluRR(Asm.XOR, 4, d, d);

@@ -225,64 +225,28 @@ class SsaA64 extends JsMasmA64 {
 	inline function useFpr(valId:Int, scratch:Int):Int return getFpr(valId, scratch);
 	// v's value is in register r
 	inline function holds(v:Int, r:Int):Bool return fn.loc[v] >= 0 && fn.loc[v] == r;
-	// Operands named yv are I32 values (ids): a constant is an immediate where the instruction takes
-	// it, else (or not constant) in its register or built in x1 (x is then not x1).
+	// Operands named yv are I32 values (ids), for the masm's operand forms: a constant an immediate where
+	// the instruction takes it, else (or not constant) in its register or built in x1 (x is then not x1).
 	// d = x op yv, wrapping
 	function int32Op(op:IntOp, d:Int, x:Int, yv:Int) {
 		var yi = fn.insts[yv];
-		var k = yi.op == SsaOp.CONST_I32;
-		switch op {
-			case ADD | SUB:
-				addSub32V(op == ADD ? 0 : 2, d, x, yv);
-			case AND | OR | XOR:
-				var lop = op == AND ? 0 : (op == OR ? 1 : 2);
-				var nb = k ? lowMaskBits(yi.imm) : 0;
-				if (nb > 0) {
-					var baseOp = lop == 0 ? 0x12000000 : (lop == 1 ? 0x32000000 : 0x52000000);
-					a.b.u32(baseOp | (((nb - 1) & 31) << 10) | ((x & 31) << 5) | (d & 31));
-				} else {
-					a.logicR(lop, false, d, x, getGpr(yv, 1));
-				}
-			case MUL:
-				a.mul(false, d, x, getGpr(yv, 1));
-			default:
-				if (k) {
-					var n = yi.imm & 31;
-					if (n == 0) a.movR(false, d, x);
-					else if (op == SHL) a.b.u32(0x53000000 | (((32 - n) & 31) << 16) | (((31 - n) & 31) << 10) | ((x & 31) << 5) | (d & 31));
-					else if (op == SAR) a.b.u32(0x13007C00 | ((n & 31) << 16) | ((x & 31) << 5) | (d & 31));
-					else a.b.u32(0x53007C00 | ((n & 31) << 16) | ((x & 31) << 5) | (d & 31)); // lsr
-				} else {
-					a.dp2(op == SHL ? 2 : (op == SAR ? 4 : 3), false, d, x, getGpr(yv, 1));
-				}
-		}
+		if (yi.op == SsaOp.CONST_I32 && int32ImmFits(op, yi.imm)) int32OpImm(op, d, x, yi.imm);
+		else int32OpReg(op, d, x, getGpr(yv, 1));
 	}
 	// d = x op yv for an add or subtract, to l on signed overflow
 	function int32OpOvf(op:IntOp, d:Int, x:Int, yv:Int, l:Int) {
-		addSub32V(op == ADD ? 1 : 3, d, x, yv);
-		a.bcond(Asm.VS, l);
-	}
-	// d = x + yv, x - yv (o: addSubI's op, 0 add, 2 sub, 1 and 3 setting the flags); a constant within
-	// 4095 of 0 an immediate, a negative one by the opposite op (the same flags)
-	function addSub32V(o:Int, d:Int, x:Int, yv:Int) {
 		var yi = fn.insts[yv];
-		if (yi.op == SsaOp.CONST_I32 && yi.imm >= 0 && yi.imm < 4096) a.addSubI(o, false, d, x, yi.imm);
-		else if (yi.op == SsaOp.CONST_I32 && yi.imm < 0 && yi.imm > -4096) a.addSubI(o ^ 2, false, d, x, -yi.imm);
-		else a.addSubR(o, false, d, x, getGpr(yv, 1));
+		if (yi.op == SsaOp.CONST_I32 && int32ImmFits(ADD, yi.imm)) int32OpOvfImm(op, d, x, yi.imm, l);
+		else int32OpOvfReg(op, d, x, getGpr(yv, 1), l);
 	}
 	// d = 1 if x compares c with yv, else 0
 	function cmp32Set(c:Cond, d:Int, x:Int, yv:Int) {
 		var yi = fn.insts[yv];
-		if (yi.op == SsaOp.CONST_I32 && yi.imm >= 0 && yi.imm < 4096) a.cmpI(false, x, yi.imm);
-		else if (yi.op == SsaOp.CONST_I32 && yi.imm < 0 && yi.imm > -4096) a.cmnI(false, x, -yi.imm);
-		else a.cmpR(false, x, getGpr(yv, 1));
-		a.cset(false, d, MasmA64.cc(c));
+		if (yi.op == SsaOp.CONST_I32 && yi.imm > -4096 && yi.imm < 4096) cmp32ImmSet(c, d, x, yi.imm);
+		else cmp32RSet(c, d, x, getGpr(yv, 1));
 	}
 	// fd = fx op yv (an F64 value: in its register or built in d1; fx is not d1)
-	function f64Op(op:FpOp, fd:Int, fx:Int, yv:Int) {
-		var fop = switch op { case FADD: 2; case FSUB: 3; case FMUL: 0; default: 1; };
-		a.fop2(fop, fd, fx, getFpr(yv, 1));
-	}
+	inline function f64Op(op:FpOp, fd:Int, fx:Int, yv:Int) f64OpReg(op, fd, fx, getFpr(yv, 1));
 
 	// Values: a BOOL result's register (its own, else scratchOp2: apart from operands built in
 	// scratchOp0/1), v's value into r

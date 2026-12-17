@@ -260,90 +260,36 @@ class SsaX64 extends JsMasmX64 {
 		var l = fn.loc[v];
 		return l >= 0 && (fn.insts[v].rep == SsaRep.F64 ? Asm.XMM0 + l : l) == r;
 	}
-	// Operands named yv are I32 values (ids): a constant is an immediate, a spilled value a memory
-	// operand, a rematerialized one built in RCX (shift counts: always in RCX).
+	// Operands named yv are I32 values (ids), for the masm's operand forms: a constant an immediate, a
+	// spilled value a memory operand, a rematerialized one built in RCX (shift counts: always in RCX).
 	// d = x op yv, wrapping (d is not yv's register unless it is x; x is not RCX)
 	function int32Op(op:IntOp, d:Int, x:Int, yv:Int) {
 		var yi = fn.insts[yv], ly = fn.loc[yv];
-		var k = yi.op == SsaOp.CONST_I32;
-		switch op {
-			case SHL | SAR | SHR:
-				var o = op == SHL ? Asm.SHL : (op == SAR ? Asm.SAR : Asm.SHR);
-				if (k) {
-					if (d != x) a.movRR(4, d, x);
-					if ((yi.imm & 31) != 0) a.shiftI(o, 4, d, yi.imm & 31);
-				} else {
-					getGprIn(yv, Asm.RCX);
-					if (d != x) a.movRR(4, d, x);
-					a.shiftCl(o, 4, d);
-				}
-			case MUL:
-				if (k) {
-					a.imulRRI(4, d, x, yi.imm);
-				} else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
-					if (d != x) a.movRR(4, d, x);
-					a.imulRM(4, d, mem(Asm.RBP, spillOff(ly)));
-				} else {
-					var ry = getGpr(yv, Asm.RCX);
-					if (d != x) a.movRR(4, d, x);
-					a.imulRR(4, d, ry);
-				}
-			default:
-				if (d != x && (op == ADD || op == SUB) && (k || (op == ADD && ly >= 0 && ly != d))) {
-					// a three-operand add: lea
-					a.lea(4, d, k ? mem(x, op == ADD ? yi.imm : -yi.imm) : mem(x, 0, ly, 1));
-				} else {
-					alu32V(MasmX64.aluOf(op), d, x, yv);
-				}
-		}
+		if (yi.op == SsaOp.CONST_I32) int32OpImm(op, d, x, yi.imm);
+		else if (op == SHL || op == SAR || op == SHR) { getGprIn(yv, Asm.RCX); int32OpReg(op, d, x, Asm.RCX); }
+		else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) int32OpMem(op, d, x, Asm.RBP, spillOff(ly));
+		else int32OpReg(op, d, x, getGpr(yv, Asm.RCX));
 	}
 	// d = x op yv for an add or subtract, to l on signed overflow (d is not yv's register unless it is x)
 	function int32OpOvf(op:IntOp, d:Int, x:Int, yv:Int, l:Int) {
-		alu32V(MasmX64.aluOf(op), d, x, yv);
-		a.jcc(CC.O, l);
-	}
-	// d = x <o> yv (an Asm ALU op)
-	function alu32V(o:Int, d:Int, x:Int, yv:Int) {
 		var yi = fn.insts[yv], ly = fn.loc[yv];
-		if (yi.op == SsaOp.CONST_I32) {
-			if (d != x) a.movRR(4, d, x);
-			a.aluRI(o, 4, d, yi.imm);
-		} else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
-			if (d != x) a.movRR(4, d, x);
-			a.aluRM(o, 4, d, mem(Asm.RBP, spillOff(ly)));
-		} else {
-			var ry = getGpr(yv, Asm.RCX);
-			if (d != x) a.movRR(4, d, x);
-			a.aluRR(o, 4, d, ry);
-		}
+		if (yi.op == SsaOp.CONST_I32) int32OpOvfImm(op, d, x, yi.imm, l);
+		else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) int32OpOvfMem(op, d, x, Asm.RBP, spillOff(ly), l);
+		else int32OpOvfReg(op, d, x, getGpr(yv, Asm.RCX), l);
 	}
 	// d = 1 if x compares c with yv, else 0
 	function cmp32Set(c:Cond, d:Int, x:Int, yv:Int) {
 		var yi = fn.insts[yv], ly = fn.loc[yv];
-		var k = yi.op == SsaOp.CONST_I32, m = !k && ly < 0 && ly != SsaRegAlloc.LOC_REMAT;
-		var ry = k || m ? -1 : getGpr(yv, Asm.RCX);
-		// zeroed before the compare unless an operand is in d
-		var zeroFirst = d != x && d != ry;
-		if (zeroFirst) a.aluRR(Asm.XOR, 4, d, d);
-		if (k) a.aluRI(Asm.CMP, 4, x, yi.imm)
-		else if (m) a.aluRM(Asm.CMP, 4, x, mem(Asm.RBP, spillOff(ly)))
-		else a.aluRR(Asm.CMP, 4, x, ry);
-		a.setcc(MasmX64.cc(c), d);
-		if (!zeroFirst) a.movzx8R(d, d);
+		if (yi.op == SsaOp.CONST_I32) cmp32ImmSet(c, d, x, yi.imm);
+		else if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) cmp32MemSet(c, d, x, Asm.RBP, spillOff(ly));
+		else cmp32RSet(c, d, x, getGpr(yv, Asm.RCX));
 	}
 	// fd = fx op yv (an F64 value: a spilled one a memory operand, else built in XMM1; fd is not yv's
 	// register unless it is fx)
 	function f64Op(op:FpOp, fd:Int, fx:Int, yv:Int) {
-		var o = switch op { case FADD: 0x58; case FSUB: 0x5C; case FMUL: 0x59; default: 0x5E; };
 		var ly = fn.loc[yv];
-		if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) {
-			a.movsdRR(fd, fx);
-			a.sdRM(o, fd, mem(Asm.RBP, spillOff(ly)));
-		} else {
-			var fy = getFpr(yv, Asm.XMM0 + 1);
-			a.movsdRR(fd, fx);
-			a.sdRR(o, fd, fy);
-		}
+		if (ly < 0 && ly != SsaRegAlloc.LOC_REMAT) f64OpMem(op, fd, fx, Asm.RBP, spillOff(ly));
+		else f64OpReg(op, fd, fx, getFpr(yv, Asm.XMM0 + 1));
 	}
 
 	// Values: a BOOL result's register (its own, else scratchOp2: apart from operands built in
