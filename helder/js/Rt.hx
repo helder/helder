@@ -3843,6 +3843,14 @@ class Rt {
 
 	// ---- SameValueZero, Map/Set Storage, & ES6 Iterator Protocol ----
 
+	// Number::exponentiate (ECMA-262 6.1.6.1.3): C's pow, but for where the two differ: a NaN exponent is NaN, and
+	// so is ±1 to ±Infinity (pow gives 1 for both)
+	public static function numberPow(base:Float, exponent:Float):Float {
+		if (exponent != exponent) return Math.NaN;
+		if ((base == 1 || base == -1) && (exponent == Math.POSITIVE_INFINITY || exponent == Math.NEGATIVE_INFINITY)) return Math.NaN;
+		return Math.pow(base, exponent);
+	}
+
 	// SameValue (ECMA-262 7.2.10): NaN is NaN, +0 is not -0
 	public static function sameValue(a:I64, b:I64):Bool {
 		if (Val.isNum(a) && Val.isNum(b)) {
@@ -5131,7 +5139,7 @@ class Rt {
 			case B_MATH_LOG:
 				return Val.ofNum(Math.log(toNum(argAt(args, argc, 0))));
 			case B_MATH_POW:
-				return Val.ofNum(Math.pow(toNum(argAt(args, argc, 0)), toNum(argAt(args, argc, 1))));
+				return Val.ofNum(numberPow(toNum(argAt(args, argc, 0)), toNum(argAt(args, argc, 1))));
 			case B_MATH_MIN:
 				if (argc == 0) return Val.ofDbl(Math.POSITIVE_INFINITY);
 				if (argc == 2) {

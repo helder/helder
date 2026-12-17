@@ -722,7 +722,7 @@ class Vm {
 					Mem.setI64(regs, a * 8, Rt.modVals(Mem.getI64(regs, b * 8), Mem.getI64(regs, c * 8)));
 
 				case IrOp.POW:
-					Mem.setI64(regs, a * 8, Val.ofNum(Math.pow(Rt.toNum(Mem.getI64(regs, b * 8)), Rt.toNum(Mem.getI64(regs, c * 8)))));
+					Mem.setI64(regs, a * 8, Val.ofNum(Rt.numberPow(Rt.toNum(Mem.getI64(regs, b * 8)), Rt.toNum(Mem.getI64(regs, c * 8)))));
 
 				case IrOp.BAND:
 					Mem.setI64(regs, a * 8, Val.ofInt(Rt.toInt32(Mem.getI64(regs, b * 8)) & Rt.toInt32(Mem.getI64(regs, c * 8))));
