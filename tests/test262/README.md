@@ -191,7 +191,7 @@ rate above, the old runtime's.
 | annexB/built-ins | 52 | 225 | 23.1% | 0 | 16 |
 | annexB/language | 795 | 819 | 97.1% | 0 | 26 |
 | built-ins/AggregateError | 24 | 24 | 100.0% | 0 | 1 |
-| built-ins/Array | 2169 | 3058 | 70.9% | 0 | 25 |
+| built-ins/Array | 2417 | 3058 | 79.0% | 0 | 25 |
 | built-ins/ArrayBuffer | 54 | 182 | 29.7% | 0 | 39 |
 | built-ins/ArrayIteratorPrototype | 20 | 27 | 74.1% | 0 | 0 |
 | built-ins/AsyncFromSyncIteratorPrototype | 32 | 38 | 84.2% | 0 | 0 |
@@ -199,9 +199,9 @@ rate above, the old runtime's.
 | built-ins/AsyncGeneratorFunction | 9 | 21 | 42.9% | 0 | 2 |
 | built-ins/AsyncGeneratorPrototype | 29 | 48 | 60.4% | 0 | 0 |
 | built-ins/AsyncIteratorPrototype | 4 | 4 | 100.0% | 0 | 9 |
-| built-ins/BigInt | 52 | 76 | 68.4% | 0 | 1 |
+| built-ins/BigInt | 65 | 76 | 85.5% | 0 | 1 |
 | built-ins/Boolean | 40 | 50 | 80.0% | 0 | 1 |
-| built-ins/DataView | 245 | 509 | 48.1% | 0 | 51 |
+| built-ins/DataView | 260 | 509 | 51.1% | 0 | 51 |
 | built-ins/Date | 397 | 599 | 66.3% | 0 | 11 |
 | built-ins/Error | 43 | 88 | 48.9% | 0 | 5 |
 | built-ins/FinalizationRegistry | 0 | 46 | 0.0% | 0 | 1 |
@@ -210,17 +210,17 @@ rate above, the old runtime's.
 | built-ins/GeneratorPrototype | 50 | 61 | 82.0% | 0 | 0 |
 | built-ins/Infinity | 6 | 6 | 100.0% | 0 | 0 |
 | built-ins/Iterator | 7 | 408 | 1.7% | 0 | 276 |
-| built-ins/JSON | 115 | 164 | 70.1% | 0 | 2 |
+| built-ins/JSON | 118 | 164 | 72.0% | 0 | 2 |
 | built-ins/Map | 112 | 203 | 55.2% | 0 | 1 |
 | built-ins/MapIteratorPrototype | 9 | 11 | 81.8% | 0 | 0 |
 | built-ins/Math | 286 | 327 | 87.5% | 0 | 0 |
 | built-ins/NaN | 6 | 6 | 100.0% | 0 | 0 |
 | built-ins/NativeErrors | 82 | 88 | 93.2% | 0 | 6 |
 | built-ins/Number | 231 | 339 | 68.1% | 0 | 1 |
-| built-ins/Object | 2425 | 3409 | 71.1% | 0 | 2 |
+| built-ins/Object | 2880 | 3409 | 84.5% | 0 | 2 |
 | built-ins/Promise | 397 | 642 | 61.8% | 0 | 90 |
-| built-ins/Proxy | 184 | 274 | 67.2% | 0 | 37 |
-| built-ins/Reflect | 135 | 153 | 88.2% | 0 | 0 |
+| built-ins/Proxy | 185 | 274 | 67.5% | 0 | 37 |
+| built-ins/Reflect | 136 | 153 | 88.9% | 0 | 0 |
 | built-ins/RegExp | 969 | 1867 | 51.9% | 0 | 12 |
 | built-ins/RegExpStringIteratorPrototype | 0 | 17 | 0.0% | 0 | 0 |
 | built-ins/Set | 139 | 382 | 36.4% | 0 | 1 |
@@ -229,8 +229,8 @@ rate above, the old runtime's.
 | built-ins/StringIteratorPrototype | 6 | 7 | 85.7% | 0 | 0 |
 | built-ins/Symbol | 46 | 77 | 59.7% | 0 | 21 |
 | built-ins/ThrowTypeError | 0 | 13 | 0.0% | 0 | 1 |
-| built-ins/TypedArray | 460 | 1438 | 32.0% | 0 | 15 |
-| built-ins/TypedArrayConstructors | 315 | 658 | 47.9% | 0 | 86 |
+| built-ins/TypedArray | 472 | 1438 | 32.8% | 0 | 15 |
+| built-ins/TypedArrayConstructors | 334 | 658 | 50.8% | 0 | 86 |
 | built-ins/Uint8Array | 6 | 68 | 8.8% | 0 | 2 |
 | built-ins/WeakMap | 98 | 140 | 70.0% | 0 | 1 |
 | built-ins/WeakRef | 0 | 28 | 0.0% | 0 | 1 |
@@ -246,7 +246,7 @@ rate above, the old runtime's.
 | built-ins/parseFloat | 54 | 54 | 100.0% | 0 | 0 |
 | built-ins/parseInt | 55 | 55 | 100.0% | 0 | 0 |
 | built-ins/undefined | 7 | 8 | 87.5% | 0 | 0 |
-| language/arguments-object | 89 | 263 | 33.8% | 0 | 0 |
+| language/arguments-object | 104 | 263 | 39.5% | 0 | 0 |
 | language/asi | 102 | 102 | 100.0% | 0 | 0 |
 | language/block-scope | 145 | 145 | 100.0% | 0 | 0 |
 | language/comments | 52 | 52 | 100.0% | 0 | 0 |
@@ -255,7 +255,7 @@ rate above, the old runtime's.
 | language/directive-prologue | 51 | 62 | 82.3% | 0 | 0 |
 | language/eval-code | 125 | 346 | 36.1% | 0 | 1 |
 | language/export | 3 | 3 | 100.0% | 0 | 0 |
-| language/expressions | 9809 | 10725 | 91.5% | 0 | 431 |
+| language/expressions | 9847 | 10725 | 91.8% | 0 | 431 |
 | language/function-code | 211 | 217 | 97.2% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
 | language/global-code | 35 | 42 | 83.3% | 0 | 0 |
@@ -264,15 +264,15 @@ rate above, the old runtime's.
 | language/import | 6 | 21 | 28.6% | 0 | 108 |
 | language/keywords | 25 | 25 | 100.0% | 0 | 0 |
 | language/line-terminators | 41 | 41 | 100.0% | 0 | 0 |
-| language/literals | 512 | 536 | 95.5% | 0 | 0 |
+| language/literals | 517 | 536 | 96.5% | 0 | 0 |
 | language/module-code | 565 | 595 | 95.0% | 0 | 4 |
 | language/punctuators | 11 | 11 | 100.0% | 0 | 0 |
 | language/reserved-words | 27 | 27 | 100.0% | 0 | 0 |
 | language/rest-parameters | 10 | 11 | 90.9% | 0 | 0 |
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
-| language/statements | 8547 | 9176 | 93.1% | 0 | 223 |
+| language/statements | 8548 | 9176 | 93.2% | 0 | 223 |
 | language/types | 100 | 111 | 90.1% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 32561 | 41871 | 77.8% | | |
+| all | 33387 | 41871 | 79.7% | | |
 <!-- /engine-counts -->

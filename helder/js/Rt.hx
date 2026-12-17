@@ -608,6 +608,254 @@ class Rt {
 		}
 	}
 
+	// ---- An array's elements, where they are not all plain (Val.ARR_FLAG_SLOW_ELEMS) ----
+	// The array's own state (not extensible, sealed, frozen: Val.DF_*) is its properties object's. An element
+	// in the data has the attributes that state gives it (writable unless frozen, configurable unless sealed,
+	// enumerable); an element with others lives in the properties object, a hole in the data.
+
+	// an own property removed, whatever its attributes
+	static function objDelRaw(o:Ptr, key:Ptr) {
+		if (Mem.getI32(o, Val.OBJ_SHAPE_ID) != 0) Heap.objToDict(o);
+		if (Heap.objHasElems(o) && (Mem.getI32(Mem.getPtr(o, Val.OBJ_SHAPE), Val.DICT_FLAGS) & Val.DF_KEYS_IN_DICT) == 0) {
+			var si = Heap.parseSmallIdx(key);
+			if (si >= 0) {
+				if (si < Mem.getI32(o, Val.OBJ_CAP)) Mem.setI64(Mem.getPtr(o, Val.OBJ_OVERFLOW), si * 8, Val.HOLE());
+				return;
+			}
+		}
+		Heap.dictDel(Mem.getPtr(o, Val.OBJ_SHAPE), key);
+	}
+
+	static inline function arrElemKey(idx:Int):Ptr return Heap.internStr(intToStrPtr(idx));
+
+	static inline function arrStateOf(a:Ptr):Int {
+		var pr = Mem.getPtr(a, Val.ARR_PROPS);
+		return pr.isNull() ? 0 : getObjFlags(pr);
+	}
+
+	// the array has slow elements from now on (its properties object made, which holds their state)
+	static function arrMarkSlow(a:Ptr):Ptr {
+		var pr = objBackingPtr(Val.ofArr(a));
+		// (always ELEM_HOLEY: only a store to that kind tests the flag)
+		Heap.arrTransition(a, Val.ELEM_HOLEY);
+		Mem.setI32(a, Val.ARR_FLAGS, Mem.getI32(a, Val.ARR_FLAGS) | 1 | Val.ARR_FLAG_SLOW_ELEMS);
+		return pr;
+	}
+
+	// an element held in the properties object: its value (a getter's result), HOLE where there is none
+	public static function arrayOwnSlowGet(a:Ptr, idx:Int):I64 {
+		var pr = Mem.getPtr(a, Val.ARR_PROPS);
+		if (pr.isNull()) return Val.HOLE();
+		var key = arrElemKey(idx);
+		var own = objGetOwnRaw(pr, key);
+		if (own == Val.HOLE()) return own;
+		return (ownAttrs(pr, key) & Val.A_ACCESSOR) != 0 ? callGetter(own, Val.ofArr(a)) : own;
+	}
+
+	public static function arrayHasSlowOwn(a:Ptr, idx:Int):Bool {
+		var pr = Mem.getPtr(a, Val.ARR_PROPS);
+		return !pr.isNull() && objGetOwnRaw(pr, arrElemKey(idx)) != Val.HOLE();
+	}
+
+	// OrdinarySet of an index (ECMA-262 10.1.9.2) on an array with slow elements: false where nothing could be
+	// set (a read-only element, an accessor without a setter, a new index on an array not extensible or whose
+	// length is read-only); EXC hasExc from a setter
+	public static function arraySetIndex(a:Ptr, idx:Int, val:I64):Bool {
+		var state = arrStateOf(a);
+		if (Heap.arrHasOwn(a, idx)) {
+			if ((state & Val.DF_FROZEN) != 0) return false;
+			Heap.arrSetRaw(a, idx, val);
+			return true;
+		}
+		var key = arrElemKey(idx);
+		var arrV = Val.ofArr(a);
+		var pr = Mem.getPtr(a, Val.ARR_PROPS);
+		if (!pr.isNull()) {
+			var own = objGetOwnRaw(pr, key);
+			if (own != Val.HOLE()) {
+				var at = ownAttrs(pr, key);
+				if ((at & Val.A_ACCESSOR) != 0) {
+					if (!Val.isFn(pairSetter(own))) return false;
+					return callSetter(own, arrV, val) != Val.EXC();
+				}
+				if ((at & Val.A_READONLY) != 0) return false;
+				defineOwnRaw(pr, key, val, at);
+				return true;
+			}
+		}
+		var inherited = inheritedSet(Mem.getI64(a, Val.ARR_PROTO), key, arrV, val);
+		if (inherited != Val.HOLE()) return inherited != Val.EXC();
+		if ((state & Val.DF_NOT_EXTENSIBLE) != 0) return false;
+		if (idx >= Mem.getI32(a, Val.ARR_LEN) && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) != 0) return false;
+		Heap.arrSetRaw(a, idx, val);
+		return true;
+	}
+
+	// push of one value on an array with slow elements: Set(a, len, v, true), then its length; the new length,
+	// or EXC with the TypeError
+	public static function arrayPush(a:Ptr, val:I64):I64 {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		if (!arraySetIndex(a, len, val)) return hasExc ? Val.EXC() : throwError("TypeError", "Cannot add property " + len + ", object is not extensible");
+		if (hasExc) return Val.EXC();
+		if (!arraySetLength(a, len + 1)) return throwError("TypeError", "Cannot assign to read only property 'length' of object '[object Array]'");
+		return Val.ofInt(len + 1);
+	}
+
+	// [[Delete]] of an index: false where the element is not configurable
+	public static function arrayDeleteIndex(a:Ptr, idx:Int):Bool {
+		if (idx < 0 || idx >= Mem.getI32(a, Val.ARR_LEN)) return true;
+		if (Heap.arrHasOwn(a, idx)) {
+			if ((arrStateOf(a) & Val.DF_SEALED) != 0) return false;
+			Heap.arrMakeHole(a, idx);
+			return true;
+		}
+		var pr = Mem.getPtr(a, Val.ARR_PROPS);
+		if (pr.isNull()) return true;
+		var key = arrElemKey(idx);
+		if (objGetOwnRaw(pr, key) == Val.HOLE()) return true;
+		if ((ownAttrs(pr, key) & Val.A_PERMANENT) != 0) return false;
+		return delElem(Val.ofObj(pr), Val.ofStr(key)) != Val.FALSE();
+	}
+
+	// ArraySetLength's work (10.4.2.4): a shorter length deletes from the end and stops above an element that
+	// cannot be deleted (false then, the length just above it); a read-only length changes nothing
+	public static function arraySetLength(a:Ptr, newLen:Int):Bool {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		if (newLen == len) return true;
+		if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) != 0) return false;
+		if (newLen > len) {
+			Heap.arrExtendHoley(a, newLen);
+			return true;
+		}
+		if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) {
+			var i = len - 1;
+			while (i >= newLen) {
+				if (!arrayDeleteIndex(a, i)) {
+					Mem.setI32(a, Val.ARR_LEN, i + 1);
+					return false;
+				}
+				i--;
+			}
+		}
+		Mem.setI32(a, Val.ARR_LEN, newLen);
+		return true;
+	}
+
+	// ToUint32(v), with a RangeError where it is not ToNumber(v) (ArraySetLength's check); -1 with the error
+	// thrown, and for a length this engine cannot hold (past 2^31 - 1)
+	public static function arrayLengthOf(v:I64):Int {
+		if (Val.isInt(v) && Val.asInt(v) >= 0) return Val.asInt(v);
+		var num = toNum(v);
+		if (hasExc) return -1;
+		if (!(num >= 0 && num < 4294967296.0) || Math.ffloor(num) != num) {
+			throwError("RangeError", "Invalid array length");
+			return -1;
+		}
+		return num > 2147483647.0 ? -1 : Std.int(num);
+	}
+
+	// [[DefineOwnProperty]] of "length" (ArraySetLength, 10.4.2.4)
+	static function arrayDefineLength(a:Ptr, d:FullDesc):I64 {
+		var arrV = Val.ofArr(a);
+		var newLen = -1;
+		if (d.hasV) {
+			newLen = arrayLengthOf(d.v);
+			if (hasExc) return Val.EXC();
+			if (newLen < 0) return arrV;
+		}
+		if (d.hasG || d.hasS || (d.hasC && d.c) || (d.hasE && d.e))
+			return throwError("TypeError", "Cannot redefine property: length");
+		var ro = (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) != 0;
+		if (ro) {
+			if ((d.hasW && d.w) || (newLen >= 0 && newLen != Mem.getI32(a, Val.ARR_LEN)))
+				return throwError("TypeError", "Cannot redefine property: length");
+			return arrV;
+		}
+		var ok = newLen < 0 || newLen == Mem.getI32(a, Val.ARR_LEN);
+		if (!ok) {
+			if (newLen < Mem.getI32(a, Val.ARR_LEN)) arrMarkSlow(a);
+			ok = arraySetLength(a, newLen);
+		}
+		if (d.hasW && !d.w) {
+			arrMarkSlow(a);
+			Mem.setI32(a, Val.ARR_FLAGS, Mem.getI32(a, Val.ARR_FLAGS) | Val.ARR_FLAG_LEN_RO);
+		}
+		return ok ? arrV : throwError("TypeError", "Cannot delete a non-configurable element to shorten the array");
+	}
+
+	// An index defined (10.4.2.1): a new index past a read-only length refused; the element taken into the
+	// properties object with the attributes it has, defined there by the ordinary rules, and put back in the
+	// data where it ends up a plain one
+	static function arrayDefineIndex(a:Ptr, idx:Int, key:Ptr, d:FullDesc):I64 {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		if (idx >= len && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) != 0)
+			return throwError("TypeError", "Cannot define an element past a read-only length");
+		var plainData = d.hasV && !d.hasG && !d.hasS && (!d.hasW || d.w) && (!d.hasE || d.e) && (!d.hasC || d.c);
+		var slow = (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0;
+		if (!slow && plainData && d.hasW && d.hasE && d.hasC) {
+			// (a plain array, a plain element: CreateDataProperty's case)
+			Heap.arrSetRaw(a, idx, d.v);
+			return Val.ofArr(a);
+		}
+		var pr = arrMarkSlow(a);
+		if (Heap.arrHasOwn(a, idx)) {
+			var state = getObjFlags(pr);
+			var v = Heap.arrGet(a, idx);
+			Heap.arrMakeHole(a, idx);
+			defineOwnRaw(pr, key, v, attrsOf(false, (state & Val.DF_FROZEN) == 0, true, (state & Val.DF_SEALED) == 0));
+		}
+		var r = defineOwnPropDesc(Val.ofObj(pr), key, d);
+		var own = objGetOwnRaw(pr, key);
+		if (own != Val.HOLE()) {
+			if (idx >= Mem.getI32(a, Val.ARR_LEN)) Heap.arrExtendHoley(a, idx + 1);
+			// (a plain data element again: back in the data, which the array's own state covers)
+			var state = getObjFlags(pr);
+			var at = ownAttrs(pr, key);
+			var implied = attrsOf(false, (state & Val.DF_FROZEN) == 0, true, (state & Val.DF_SEALED) == 0);
+			if ((at & Val.A_ACCESSOR) == 0 && at == implied) {
+				objDelRaw(pr, key);
+				Heap.arrSetRaw(a, idx, own);
+			}
+		}
+		return r == Val.EXC() ? r : Val.ofArr(a);
+	}
+
+	// SetIntegrityLevel of an array: its state, its properties object's properties; a typed array with
+	// elements cannot be sealed or frozen (its elements stay writable and configurable)
+	static function arraySetIntegrity(a:Ptr, frozen:Bool):I64 {
+		if (Mem.getI32(a, Val.ARR_KIND) >= Val.ELEM_U8) {
+			if (Mem.getI32(a, Val.ARR_LEN) > 0) return throwError("TypeError", "Cannot " + (frozen ? "freeze" : "seal") + " array buffer views with elements");
+			var pr = objBackingPtr(Val.ofArr(a));
+			setIntegrityLevel(pr, frozen);
+			return Val.ofArr(a);
+		}
+		var pr = arrMarkSlow(a);
+		setIntegrityLevel(pr, frozen);
+		if (frozen) Mem.setI32(a, Val.ARR_FLAGS, Mem.getI32(a, Val.ARR_FLAGS) | Val.ARR_FLAG_LEN_RO);
+		return Val.ofArr(a);
+	}
+
+	static function arrayTestIntegrity(a:Ptr, frozen:Bool):Bool {
+		var pr = Mem.getPtr(a, Val.ARR_PROPS);
+		if (pr.isNull()) return false;
+		var state = getObjFlags(pr);
+		if ((state & Val.DF_NOT_EXTENSIBLE) == 0) return false;
+		if (Mem.getI32(a, Val.ARR_KIND) >= Val.ELEM_U8) return Mem.getI32(a, Val.ARR_LEN) == 0 && testIntegrityLevel(pr, frozen);
+		if (frozen && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) == 0) return false;
+		if ((state & (frozen ? Val.DF_FROZEN : Val.DF_SEALED)) == 0) {
+			// (an element in the data is configurable and writable)
+			for (i in 0...Mem.getI32(a, Val.ARR_LEN)) if (Heap.arrHasOwn(a, i)) return false;
+		}
+		return testIntegrityLevel(pr, frozen);
+	}
+
+	// [[PreventExtensions]] and [[IsExtensible]] of an array
+	public static function arrayPreventExtensions(a:Ptr) {
+		var pr = Mem.getI32(a, Val.ARR_KIND) >= Val.ELEM_U8 ? objBackingPtr(Val.ofArr(a)) : arrMarkSlow(a);
+		setObjFlags(pr, getObjFlags(pr) | Val.DF_NOT_EXTENSIBLE);
+	}
+	public static inline function arrayIsExtensible(a:Ptr):Bool return (arrStateOf(a) & Val.DF_NOT_EXTENSIBLE) == 0;
+
 	// TestIntegrityLevel (7.3.16)
 	static function testIntegrityLevel(o:Ptr, frozen:Bool):Bool {
 		var flags = getObjFlags(o);
@@ -889,18 +1137,14 @@ class Rt {
 		return objVal;
 	}
 
-	// an array's index defined as an ordinary data property: its element (an index with other attributes stays
-	// in the properties object, which elements do not yet hold: dictionary elements are to come)
-	static function defineArrayElement(objVal:I64, props:Ptr, key:Ptr, v:I64, attrs:Int):Bool {
-		if (attrs != 0 || !Val.isArr(objVal) || Mem.getI32(Val.asPtr(objVal), Val.ARR_KIND) >= Val.ELEM_U8) return false;
-		var idx = parseArrayIdx(key);
-		if (idx < 0) return false;
-		if (objGetOwnRaw(props, key) != Val.HOLE()) delElem(Val.ofObj(props), Val.ofStr(key));
-		Heap.arrSet(Val.asPtr(objVal), idx, v);
-		return true;
-	}
-
 	public static function defineOwnPropDesc(objVal:I64, key:Ptr, d:FullDesc):I64 {
+		if (Val.isArr(objVal) && Mem.getI32(Val.asPtr(objVal), Val.ARR_KIND) < Val.ELEM_U8) {
+			// (ArrayDefineOwnProperty, 10.4.2.1)
+			var a = Val.asPtr(objVal);
+			if (key == sLength) return arrayDefineLength(a, d);
+			var idx = parseArrayIdx(key);
+			if (idx >= 0) return arrayDefineIndex(a, idx, key, d);
+		}
 		if (Val.isFn(objVal)) {
 			var f = Val.asPtr(objVal);
 			if (key == sPrototype && fnHasProtoProp(f)) return fnDefinePrototype(objVal, f, d);
@@ -919,7 +1163,7 @@ class Rt {
 		if (!exists) {
 			if ((flags & 1) != 0) return throwError("TypeError", "Cannot define property on non-extensible object");
 			if (isAccDesc) defineOwnRaw(o, key, accessorPair(gVal, sVal), attrsOf(true, false, eVal, cVal));
-			else if (!defineArrayElement(objVal, o, key, vVal, attrsOf(false, wVal, eVal, cVal))) defineOwnRaw(o, key, vVal, attrsOf(false, wVal, eVal, cVal));
+			else defineOwnRaw(o, key, vVal, attrsOf(false, wVal, eVal, cVal));
 			return objVal;
 		}
 		var prev = getPropDesc(o, key);
@@ -952,7 +1196,7 @@ class Rt {
 		} else if (isDataDesc || !prevIsAcc) {
 			var newW = hasW ? wVal : (prevIsAcc ? false : prevW);
 			var newV = hasVal ? vVal : (prevIsAcc ? Val.UNDEF() : curVal);
-			if (!defineArrayElement(objVal, o, key, newV, attrsOf(false, newW, newE, newC))) defineOwnRaw(o, key, newV, attrsOf(false, newW, newE, newC));
+			defineOwnRaw(o, key, newV, attrsOf(false, newW, newE, newC));
 		} else {
 			defineOwnRaw(o, key, accessorPair(prevG, prevS), attrsOf(true, false, newE, newC));
 		}
@@ -966,21 +1210,23 @@ class Rt {
 			if (key == sLength) {
 				var out = Heap.newObj(objProto);
 				objSetOwn(out, sValue, Val.ofInt(Mem.getI32(a, Val.ARR_LEN)));
-				objSetOwn(out, Heap.internHx("writable"), Val.TRUE());
+				objSetOwn(out, Heap.internHx("writable"), Val.ofBool((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) == 0));
 				objSetOwn(out, Heap.internHx("enumerable"), Val.FALSE());
 				objSetOwn(out, Heap.internHx("configurable"), Val.FALSE());
 				return Val.ofObj(out);
 			}
 			var idx = parseArrayIdx(key);
-			if (idx >= 0) {
-				if (!Heap.arrHasOwn(a, idx)) return Val.UNDEF();
+			// (an element in the data: the attributes the array's state gives it; else one in the properties object)
+			if (idx >= 0 && Heap.arrHasOwn(a, idx)) {
+				var state = Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8 ? arrStateOf(a) : 0;
 				var out = Heap.newObj(objProto);
 				objSetOwn(out, sValue, Heap.arrGet(a, idx));
-				objSetOwn(out, Heap.internHx("writable"), Val.TRUE());
+				objSetOwn(out, Heap.internHx("writable"), Val.ofBool((state & Val.DF_FROZEN) == 0));
 				objSetOwn(out, Heap.internHx("enumerable"), Val.TRUE());
-				objSetOwn(out, Heap.internHx("configurable"), Val.TRUE());
+				objSetOwn(out, Heap.internHx("configurable"), Val.ofBool((state & Val.DF_SEALED) == 0));
 				return Val.ofObj(out);
 			}
+			if (idx >= 0 && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0) return Val.UNDEF();
 		}
 		if (Val.isFn(objVal)) {
 			var fp = Val.asPtr(objVal);
@@ -2515,10 +2761,12 @@ class Rt {
 		if (t == Val.T_ARR) {
 			var a = Val.asPtr(v);
 			if (key == sLength) {
-				var nl = toInt32(val);
-				if (nl >= 0 && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) {
+				if (Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) {
+					var nl = Val.isInt(val) && Val.asInt(val) >= 0 ? Val.asInt(val) : arrayLengthOf(val);
+					if (nl < 0) return hasExc ? Val.EXC() : val;
 					var cur = Mem.getI32(a, Val.ARR_LEN);
-					if (nl < cur) Mem.setI32(a, Val.ARR_LEN, nl);
+					if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) arraySetLength(a, nl);
+					else if (nl < cur) Mem.setI32(a, Val.ARR_LEN, nl);
 					else if (nl > cur) Heap.arrExtendHoley(a, nl);
 				}
 				return val;
@@ -2526,15 +2774,26 @@ class Rt {
 			var idx = parseArrayIdx(key);
 			if (idx >= 0) {
 				Heap.arrSet(a, idx, val);
-				return val;
+				return hasExc ? Val.EXC() : val;
 			}
 			var pr = Mem.getPtr(a, Val.ARR_PROPS);
-			if (pr.isNull()) {
-				pr = Heap.newObj(Val.NULL());
-				Mem.setPtr(a, Val.ARR_PROPS, pr);
-				Heap.writeBarrier(a);
-				Mem.setI32(a, Val.ARR_FLAGS, 1);
+			if (!pr.isNull() && (Mem.getU16(pr, -2) & 1) != 0) {
+				// (an own accessor or read-only property, or an array not extensible: [[Set]]'s slow path)
+				var own = objGetOwnRaw(pr, key);
+				if (own != Val.HOLE()) {
+					var at = ownAttrs(pr, key);
+					if ((at & Val.A_ACCESSOR) != 0) return callSetter(own, v, val);
+					if ((at & Val.A_READONLY) != 0) return val;
+					defineOwnRaw(pr, key, val, at);
+					return val;
+				}
 			}
+			if (pr.isNull() || objGetOwnRaw(pr, key) == Val.HOLE()) {
+				var inherited = inheritedSet(Mem.getI64(a, Val.ARR_PROTO), key, v, val);
+				if (inherited != Val.HOLE()) return inherited;
+				if (!pr.isNull() && (getObjFlags(pr) & Val.DF_NOT_EXTENSIBLE) != 0) return val;
+			}
+			if (pr.isNull()) pr = objBackingPtr(v);
 			objSetOwn(pr, key, val);
 			return val;
 		}
@@ -3320,11 +3579,28 @@ class Rt {
 			var pr = Mem.getPtr(f, Val.FN_PROPS);
 			return pr.isNull() ? Val.TRUE() : delElem(Val.ofObj(pr), Val.isSym(key) ? key : Val.ofStr(ik));
 		}
-		if (Val.isArr(obj) && Val.isInt(key)) {
+		if (Val.isArr(obj)) {
 			var a = Val.asPtr(obj);
-			var idx = Val.asInt(key);
-			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN) && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) Heap.arrMakeHole(a, idx);
-			return Val.TRUE();
+			var idx = -1;
+			var ik = Ptr.nil();
+			if (Val.isInt(key) && Val.asInt(key) >= 0) idx = Val.asInt(key);
+			else {
+				var ks = Val.isSym(key) ? Val.asPtr(key) : toStrPtr(key);
+				if (hasExc) return Val.EXC();
+				ik = Heap.internStr(ks);
+				idx = parseArrayIdx(ik);
+			}
+			if (Mem.getI32(a, Val.ARR_KIND) >= Val.ELEM_U8) {
+				// (a typed array's element is not configurable while it is there)
+				if (idx >= 0) return Val.ofBool(idx >= Mem.getI32(a, Val.ARR_LEN));
+			} else if (idx >= 0) {
+				if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) return Val.ofBool(arrayDeleteIndex(a, idx));
+				if (idx < Mem.getI32(a, Val.ARR_LEN)) Heap.arrMakeHole(a, idx);
+				return Val.TRUE();
+			}
+			if (ik == sLength) return Val.FALSE();
+			var pr = Mem.getPtr(a, Val.ARR_PROPS);
+			return pr.isNull() ? Val.TRUE() : delElem(Val.ofObj(pr), Val.isSym(key) ? key : Val.ofStr(ik));
 		}
 		return Val.TRUE();
 	}
@@ -4364,15 +4640,25 @@ class Rt {
 			var a = Val.asPtr(v);
 			var n = Mem.getI32(a, Val.ARR_LEN);
 			var out = Heap.newArr(0, n, Val.ELEM_VAL, arrProto);
+			var pr = Mem.getPtr(a, Val.ARR_PROPS);
+			// (with slow elements, an element with attributes of its own is in the properties object, in index order)
+			var slow = !pr.isNull() && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0 && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8;
 			for (i in 0...n) {
 				if (Heap.arrHasOwn(a, i)) Heap.arrPush(out, Val.ofStr(intToStrPtr(i)));
+				else if (slow) {
+					var k = arrElemKey(i);
+					if (objGetOwnRaw(pr, k) != Val.HOLE() && (includeNonEnum || (ownAttrs(pr, k) & Val.A_HIDDEN) == 0)) Heap.arrPush(out, Val.ofStr(k));
+				}
 			}
-			var pr = Mem.getPtr(a, Val.ARR_PROPS);
+			if (includeNonEnum && Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) Heap.arrPush(out, Val.ofStr(sLength));
 			if (!pr.isNull()) {
 				var pk = getOwnKeysArr(Val.ofObj(pr), includeNonEnum);
 				var pn = Mem.getI32(pk, Val.ARR_LEN);
 				var pd = Mem.getPtr(pk, Val.ARR_DATA);
-				for (i in 0...pn) Heap.arrPush(out, Mem.getI64(pd, i * 8));
+				for (i in 0...pn) {
+					var kv = Mem.getI64(pd, i * 8);
+					if (!slow || parseArrayIdx(Val.asPtr(kv)) < 0) Heap.arrPush(out, kv);
+				}
 			}
 			return out;
 		}
@@ -4411,7 +4697,8 @@ class Rt {
 			var a = Val.asPtr(o);
 			if (k == sLength) return true;
 			var idx = parseArrayIdx(k);
-			if (idx >= 0 && idx < Mem.getI32(a, Val.ARR_LEN)) return Heap.arrHasOwn(a, idx);
+			if (idx >= 0 && Heap.arrHasOwn(a, idx)) return true;
+			// (an element with attributes of its own is in the properties object)
 			var pr = Mem.getPtr(a, Val.ARR_PROPS);
 			return !pr.isNull() && objGetOwn(pr, k) != Val.HOLE();
 		}
@@ -4585,7 +4872,7 @@ class Rt {
 
 	// ---- Fast Zero-Alloc MergeSort for Array.prototype.sort ----
 
-	static function mergeSort(vals:Ptr, tmp:Ptr, lo:Int, hi:Int, cmpFn:I64):Bool {
+	public static function mergeSort(vals:Ptr, tmp:Ptr, lo:Int, hi:Int, cmpFn:I64):Bool {
 		var n = hi - lo;
 		if (n <= 1) return true;
 		var cmpArgs = Mem.stack(16);
@@ -4900,7 +5187,8 @@ class Rt {
 				var kd = Mem.getPtr(keys, Val.ARR_DATA);
 				for (i in 0...n) {
 					var k = Val.asPtr(Mem.getI64(kd, i * 8));
-					var rawVal = sid != 0 ? objGetOwn(o, k) : Heap.dictGet(Mem.getPtr(o, Val.OBJ_SHAPE), k);
+					// (a dictionary's index keys can be its elements: objGetOwnRaw reads both)
+					var rawVal = sid != 0 ? objGetOwn(o, k) : objGetOwnRaw(o, k);
 					if (rawVal == Val.HOLE()) continue;
 					// (an accessor: its getter's value, as Get gives it)
 					if (Val.isCell(rawVal)) {
@@ -5224,6 +5512,163 @@ class Rt {
 		return RegExpRt.strMatch(sp, pat);
 	}
 
+	// Array.prototype's methods that change their object (and %TypedArray%.prototype.fill): a plain array's fast
+	// paths here, the rest as the spec has them (ArrayRt.mutate). Kept out of callBuiltin, whose frame every
+	// builtin call sets up.
+	static function arrayChange(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
+		switch bid {
+			case B_ARR_PUSH:
+				if (!Val.isArr(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var a = Val.asPtr(self);
+				if (argc == 1) return Heap.arrPushVal(a, Mem.getI64(args, 0));
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var nl = Mem.getI32(a, Val.ARR_LEN);
+				for (i in 0...argc) nl = Heap.arrPush(a, Mem.getI64(args, i * 8));
+				return Val.ofInt(nl);
+			case B_ARR_POP:
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				return Heap.arrPop(Val.asPtr(self));
+			case B_ARR_SHIFT:
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				if (n == 0) return Val.UNDEF();
+				var first = Heap.arrGet(a, 0);
+				for (i in 1...n) if (Heap.arrHas(a, i)) Heap.arrSet(a, i - 1, Heap.arrGet(a, i)) else Heap.arrMakeHole(a, i - 1);
+				Mem.setI32(a, Val.ARR_LEN, n - 1);
+				return first;
+			case B_ARR_UNSHIFT:
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var nl = n + argc;
+				if (argc > 0) {
+					Heap.arrTransition(a, Val.isHoleyKind(Mem.getI32(a, Val.ARR_KIND)) ? Val.ELEM_HOLEY : Val.ELEM_VAL);
+					Heap.arrGrow(a, nl);
+					var d = Mem.getPtr(a, Val.ARR_DATA);
+					var i = n - 1;
+					while (i >= 0) { Mem.setI64(d, (i + argc) * 8, Mem.getI64(d, i * 8)); i--; }
+					for (k in 0...argc) Mem.setI64(d, k * 8, Mem.getI64(args, k * 8));
+					Mem.setI32(a, Val.ARR_LEN, nl);
+					Heap.writeBarrier(a);
+				}
+				return Val.ofInt(nl);
+			case B_ARR_SPLICE:
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var s = argc > 0 ? toInt32(argAt(args, argc, 0)) : 0;
+				if (s < 0) s = n + s < 0 ? 0 : n + s;
+				if (s > n) s = n;
+				var del = argc > 1 ? toInt32(argAt(args, argc, 1)) : (n - s);
+				if (del < 0) del = 0;
+				if (del > n - s) del = n - s;
+				var ins = argc > 2 ? argc - 2 : 0;
+				var rem = Heap.newArr(del, del, Val.ELEM_VAL, arrProto);
+				for (i in 0...del) Heap.arrSet(rem, i, Heap.arrGet(a, s + i));
+				Heap.arrTransition(a, Val.isHoleyKind(Mem.getI32(a, Val.ARR_KIND)) ? Val.ELEM_HOLEY : Val.ELEM_VAL);
+				var nl = n - del + ins;
+				Heap.arrGrow(a, nl);
+				var d = Mem.getPtr(a, Val.ARR_DATA);
+				if (ins < del) {
+					for (i in (s + del)...n) Mem.setI64(d, (i - del + ins) * 8, Mem.getI64(d, i * 8));
+				} else if (ins > del) {
+					var i = n - 1;
+					while (i >= s + del) { Mem.setI64(d, (i - del + ins) * 8, Mem.getI64(d, i * 8)); i--; }
+				}
+				for (i in 0...ins) Mem.setI64(d, (s + i) * 8, Mem.getI64(args, (i + 2) * 8));
+				Mem.setI32(a, Val.ARR_LEN, nl);
+				if (ins > 0) Heap.writeBarrier(a);
+				return Val.ofArr(rem);
+			case B_ARR_REVERSE:
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var i = 0, j = n - 1;
+				while (i < j) {
+					var t = Heap.arrGet(a, i), hi = Heap.arrHas(a, i), hj = Heap.arrHas(a, j);
+					if (hj) Heap.arrSet(a, i, Heap.arrGet(a, j)) else Heap.arrMakeHole(a, i);
+					if (hi) Heap.arrSet(a, j, t) else Heap.arrMakeHole(a, j);
+					i++; j--;
+				}
+				return self;
+			case B_ARR_FILL | B_TA_FILL:
+				if (bid == B_ARR_FILL && !ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				if (!Val.isArr(self)) return self;
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				var v = argAt(args, argc, 0);
+				var s = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0;
+				var e = argc > 2 && argAt(args, argc, 2) != Val.UNDEF() ? toInt32(argAt(args, argc, 2)) : n;
+				if (s < 0) s = n + s < 0 ? 0 : n + s;
+				if (e < 0) e = n + e < 0 ? 0 : n + e;
+				if (s > n) s = n;
+				if (e > n) e = n;
+				var kind = Mem.getI32(a, Val.ARR_KIND);
+				// Whole-array fill of a holey array restores packed INT or DBL!
+				if ((kind == Val.ELEM_HOLEY || kind == Val.ELEM_HOLEY_DBL) && s == 0 && e == n && n > 0) {
+					if (Val.isInt(v)) {
+						var old = Mem.getPtr(a, Val.ARR_DATA);
+						var neu = Heap.rawAlloc(n * 4);
+						var iv = Val.asInt(v);
+						for (i in 0...n) Mem.setI32(neu, i * 4, iv);
+						if (!old.isNull() && old != a.add(Val.ARR_INLINE)) Heap.rawFree(old);
+						Mem.setPtr(a, Val.ARR_DATA, neu);
+						Heap.markSlabHasExt(a);
+						Mem.setI32(a, Val.ARR_CAP, n);
+						Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
+						return self;
+					} else if (Val.isDbl(v)) {
+						var fv = Val.asDbl(v);
+						var d = Mem.getPtr(a, Val.ARR_DATA);
+						for (i in 0...n) Mem.setF64(d, i * 8, fv);
+						Mem.setI32(a, Val.ARR_KIND, Val.ELEM_DBL);
+						return self;
+					}
+				}
+				if ((kind == Val.ELEM_INT || (kind == Val.ELEM_HOLEY_INT && Val.isInt(v) && Val.asInt(v) != Val.HOLE_I32)) && Val.isInt(v)) {
+					var iv = Val.asInt(v);
+					var d = Mem.getPtr(a, Val.ARR_DATA);
+					for (i in s...e) Mem.setI32(d, i * 4, iv);
+					if (s == 0 && e == n) Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
+				} else if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL || kind == Val.ELEM_F64) && Val.isNum(v)) {
+					var fv = Val.toNumFast(v);
+					var d = Mem.getPtr(a, Val.ARR_DATA);
+					for (i in s...e) Mem.setF64(d, i * 8, fv);
+				} else {
+					for (i in s...e) Heap.arrSet(a, i, v);
+				}
+				return self;
+			case B_ARR_SORT:
+				if (!ArrayRt.isFastArray(self)) return ArrayRt.mutate(bid, self, args, argc);
+				var a = Val.asPtr(self);
+				var n = Mem.getI32(a, Val.ARR_LEN);
+				if (n <= 1) return self;
+				var cmpFn = argAt(args, argc, 0);
+				// Copy into Val buffer (or sort in-place if ELEM_VAL)
+				var kind = Mem.getI32(a, Val.ARR_KIND);
+				var vals = kind == Val.ELEM_VAL ? Mem.getPtr(a, Val.ARR_DATA) : LibC.malloc((n * 8 : I64));
+				// a holey array sorts its elements; its holes end up after them
+				var m = n;
+				if (kind != Val.ELEM_VAL) {
+					m = 0;
+					for (i in 0...n) if (Heap.arrHas(a, i)) Mem.setI64(vals, (m++) * 8, Heap.arrGet(a, i));
+				}
+				var tmp = LibC.malloc((m * 8 : I64));
+				var ok = mergeSort(vals, tmp, 0, m, cmpFn);
+				LibC.free(tmp);
+				if (kind != Val.ELEM_VAL) {
+					if (ok) {
+						for (i in 0...m) Heap.arrSet(a, i, Mem.getI64(vals, i * 8));
+						for (i in m...n) Heap.arrMakeHole(a, i);
+					}
+					LibC.free(vals);
+				}
+				return ok ? self : Val.EXC();
+		}
+		return Val.UNDEF();
+	}
+
 	public static function callBuiltin(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
 		if (bid >= 200 && bid <= 230) return PromiseRt.callBuiltin(bid, self, args, argc);
 		if (bid >= 231 && bid <= 260) return ProxyRt.callBuiltin(bid, self, args, argc);
@@ -5353,52 +5798,11 @@ class Rt {
 
 			// ---- Array ----
 			case B_ARR_PUSH:
-				if (!Val.isArr(self)) {
-					var lv = getProp(self, sLength);
-					if (hasExc) return Val.EXC();
-					var len = toInt32(lv);
-					if (len < 0) len = 0;
-					for (i in 0...argc) {
-						setElemSlow(self, Val.ofInt(len), Mem.getI64(args, i * 8), Ptr.nil());
-						if (hasExc) return Val.EXC();
-						len++;
-					}
-					setProp(self, sLength, Val.ofInt(len));
-					return hasExc ? Val.EXC() : Val.ofInt(len);
-				}
-				var a = Val.asPtr(self);
-				if (argc == 1) return Val.ofInt(Heap.arrPush(a, Mem.getI64(args, 0)));
-				var nl = Mem.getI32(a, Val.ARR_LEN);
-				for (i in 0...argc) nl = Heap.arrPush(a, Mem.getI64(args, i * 8));
-				return Val.ofInt(nl);
-			case B_ARR_POP:
-				if (!Val.isArr(self)) return Val.UNDEF();
-				return Heap.arrPop(Val.asPtr(self));
-			case B_ARR_SHIFT:
-				if (!Val.isArr(self)) return Val.UNDEF();
-				var a = Val.asPtr(self);
-				var n = Mem.getI32(a, Val.ARR_LEN);
-				if (n == 0) return Val.UNDEF();
-				var first = Heap.arrGet(a, 0);
-				for (i in 1...n) if (Heap.arrHas(a, i)) Heap.arrSet(a, i - 1, Heap.arrGet(a, i)) else Heap.arrMakeHole(a, i - 1);
-				Mem.setI32(a, Val.ARR_LEN, n - 1);
-				return first;
-			case B_ARR_UNSHIFT:
-				if (!Val.isArr(self)) return Val.ofInt(0);
-				var a = Val.asPtr(self);
-				var n = Mem.getI32(a, Val.ARR_LEN);
-				var nl = n + argc;
-				if (argc > 0) {
-					Heap.arrTransition(a, Val.isHoleyKind(Mem.getI32(a, Val.ARR_KIND)) ? Val.ELEM_HOLEY : Val.ELEM_VAL);
-					Heap.arrGrow(a, nl);
-					var d = Mem.getPtr(a, Val.ARR_DATA);
-					var i = n - 1;
-					while (i >= 0) { Mem.setI64(d, (i + argc) * 8, Mem.getI64(d, i * 8)); i--; }
-					for (k in 0...argc) Mem.setI64(d, k * 8, Mem.getI64(args, k * 8));
-					Mem.setI32(a, Val.ARR_LEN, nl);
-					Heap.writeBarrier(a);
-				}
-				return Val.ofInt(nl);
+				// (one value on an array: Heap.arrPushVal, which hands an array with slow elements to the runtime)
+				if (argc == 1 && Val.isArr(self)) return Heap.arrPushVal(Val.asPtr(self), Mem.getI64(args, 0));
+				return arrayChange(bid, self, args, argc);
+			case B_ARR_POP | B_ARR_SHIFT | B_ARR_UNSHIFT | B_ARR_SPLICE | B_ARR_REVERSE | B_ARR_FILL | B_TA_FILL | B_ARR_SORT:
+				return arrayChange(bid, self, args, argc);
 			case B_ARR_SLICE:
 				if (!Val.isArr(self)) {
 					var lv = getProp(self, sLength);
@@ -5435,33 +5839,6 @@ class Rt {
 				// (a holey kind starts as all holes: a hole stays one)
 				for (i in 0...len) if (Heap.arrHas(a, s + i)) Heap.arrSet(out, i, Heap.arrGet(a, s + i));
 				return Val.ofArr(out);
-			case B_ARR_SPLICE:
-				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_VAL, arrProto));
-				var a = Val.asPtr(self);
-				var n = Mem.getI32(a, Val.ARR_LEN);
-				var s = argc > 0 ? toInt32(argAt(args, argc, 0)) : 0;
-				if (s < 0) s = n + s < 0 ? 0 : n + s;
-				if (s > n) s = n;
-				var del = argc > 1 ? toInt32(argAt(args, argc, 1)) : (n - s);
-				if (del < 0) del = 0;
-				if (del > n - s) del = n - s;
-				var ins = argc > 2 ? argc - 2 : 0;
-				var rem = Heap.newArr(del, del, Val.ELEM_VAL, arrProto);
-				for (i in 0...del) Heap.arrSet(rem, i, Heap.arrGet(a, s + i));
-				Heap.arrTransition(a, Val.isHoleyKind(Mem.getI32(a, Val.ARR_KIND)) ? Val.ELEM_HOLEY : Val.ELEM_VAL);
-				var nl = n - del + ins;
-				Heap.arrGrow(a, nl);
-				var d = Mem.getPtr(a, Val.ARR_DATA);
-				if (ins < del) {
-					for (i in (s + del)...n) Mem.setI64(d, (i - del + ins) * 8, Mem.getI64(d, i * 8));
-				} else if (ins > del) {
-					var i = n - 1;
-					while (i >= s + del) { Mem.setI64(d, (i - del + ins) * 8, Mem.getI64(d, i * 8)); i--; }
-				}
-				for (i in 0...ins) Mem.setI64(d, (s + i) * 8, Mem.getI64(args, (i + 2) * 8));
-				Mem.setI32(a, Val.ARR_LEN, nl);
-				if (ins > 0) Heap.writeBarrier(a);
-				return Val.ofArr(rem);
 			case B_ARR_CONCAT:
 				var out = Heap.newArr(0, 8, Val.ELEM_INT, arrProto);
 				if (Val.isArr(self)) {
@@ -5483,90 +5860,6 @@ class Rt {
 				var sep = (argc > 0 && argAt(args, argc, 0) != Val.UNDEF()) ? toStrPtr(argAt(args, argc, 0)) : Heap.internHx(",");
 				if (hasExc) return Val.EXC();
 				return Val.ofStr(arrJoinStr(Val.asPtr(self), sep));
-			case B_ARR_REVERSE:
-				if (!Val.isArr(self)) return self;
-				var a = Val.asPtr(self);
-				var n = Mem.getI32(a, Val.ARR_LEN);
-				var i = 0, j = n - 1;
-				while (i < j) {
-					var t = Heap.arrGet(a, i), hi = Heap.arrHas(a, i), hj = Heap.arrHas(a, j);
-					if (hj) Heap.arrSet(a, i, Heap.arrGet(a, j)) else Heap.arrMakeHole(a, i);
-					if (hi) Heap.arrSet(a, j, t) else Heap.arrMakeHole(a, j);
-					i++; j--;
-				}
-				return self;
-			case B_ARR_FILL | B_TA_FILL:
-				if (!Val.isArr(self)) return self;
-				var a = Val.asPtr(self);
-				var n = Mem.getI32(a, Val.ARR_LEN);
-				var v = argAt(args, argc, 0);
-				var s = argc > 1 && argAt(args, argc, 1) != Val.UNDEF() ? toInt32(argAt(args, argc, 1)) : 0;
-				var e = argc > 2 && argAt(args, argc, 2) != Val.UNDEF() ? toInt32(argAt(args, argc, 2)) : n;
-				if (s < 0) s = n + s < 0 ? 0 : n + s;
-				if (e < 0) e = n + e < 0 ? 0 : n + e;
-				if (s > n) s = n;
-				if (e > n) e = n;
-				var kind = Mem.getI32(a, Val.ARR_KIND);
-				// Whole-array fill of a holey array restores packed INT or DBL!
-				if ((kind == Val.ELEM_HOLEY || kind == Val.ELEM_HOLEY_DBL) && s == 0 && e == n && n > 0) {
-					if (Val.isInt(v)) {
-						var old = Mem.getPtr(a, Val.ARR_DATA);
-						var neu = Heap.rawAlloc(n * 4);
-						var iv = Val.asInt(v);
-						for (i in 0...n) Mem.setI32(neu, i * 4, iv);
-						if (!old.isNull() && old != a.add(Val.ARR_INLINE)) Heap.rawFree(old);
-						Mem.setPtr(a, Val.ARR_DATA, neu);
-						Heap.markSlabHasExt(a);
-						Mem.setI32(a, Val.ARR_CAP, n);
-						Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
-						return self;
-					} else if (Val.isDbl(v)) {
-						var fv = Val.asDbl(v);
-						var d = Mem.getPtr(a, Val.ARR_DATA);
-						for (i in 0...n) Mem.setF64(d, i * 8, fv);
-						Mem.setI32(a, Val.ARR_KIND, Val.ELEM_DBL);
-						return self;
-					}
-				}
-				if ((kind == Val.ELEM_INT || (kind == Val.ELEM_HOLEY_INT && Val.isInt(v) && Val.asInt(v) != Val.HOLE_I32)) && Val.isInt(v)) {
-					var iv = Val.asInt(v);
-					var d = Mem.getPtr(a, Val.ARR_DATA);
-					for (i in s...e) Mem.setI32(d, i * 4, iv);
-					if (s == 0 && e == n) Mem.setI32(a, Val.ARR_KIND, Val.ELEM_INT);
-				} else if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL || kind == Val.ELEM_F64) && Val.isNum(v)) {
-					var fv = Val.toNumFast(v);
-					var d = Mem.getPtr(a, Val.ARR_DATA);
-					for (i in s...e) Mem.setF64(d, i * 8, fv);
-				} else {
-					for (i in s...e) Heap.arrSet(a, i, v);
-				}
-				return self;
-			case B_ARR_SORT:
-				if (!Val.isArr(self)) return self;
-				var a = Val.asPtr(self);
-				var n = Mem.getI32(a, Val.ARR_LEN);
-				if (n <= 1) return self;
-				var cmpFn = argAt(args, argc, 0);
-				// Copy into Val buffer (or sort in-place if ELEM_VAL)
-				var kind = Mem.getI32(a, Val.ARR_KIND);
-				var vals = kind == Val.ELEM_VAL ? Mem.getPtr(a, Val.ARR_DATA) : LibC.malloc((n * 8 : I64));
-				// a holey array sorts its elements; its holes end up after them
-				var m = n;
-				if (kind != Val.ELEM_VAL) {
-					m = 0;
-					for (i in 0...n) if (Heap.arrHas(a, i)) Mem.setI64(vals, (m++) * 8, Heap.arrGet(a, i));
-				}
-				var tmp = LibC.malloc((m * 8 : I64));
-				var ok = mergeSort(vals, tmp, 0, m, cmpFn);
-				LibC.free(tmp);
-				if (kind != Val.ELEM_VAL) {
-					if (ok) {
-						for (i in 0...m) Heap.arrSet(a, i, Mem.getI64(vals, i * 8));
-						for (i in m...n) Heap.arrMakeHole(a, i);
-					}
-					LibC.free(vals);
-				}
-				return ok ? self : Val.EXC();
 			case B_ARR_FLAT:
 				if (!Val.isArr(self)) return Val.ofArr(Heap.newArr(0, 0, Val.ELEM_VAL, arrProto));
 				var a = Val.asPtr(self);
@@ -6313,6 +6606,7 @@ class Rt {
 			case B_OBJ_FREEZE | B_OBJ_SEAL:
 				var a = argAt(args, argc, 0);
 				if (Val.isObj(a)) setIntegrityLevel(Val.asPtr(a), bid == B_OBJ_FREEZE);
+				else if (Val.isArr(a)) return arraySetIntegrity(Val.asPtr(a), bid == B_OBJ_FREEZE);
 				return a;
 			case B_OBJ_PREVENTEXT:
 				var a = argAt(args, argc, 0);
@@ -6322,6 +6616,7 @@ class Rt {
 				return r == Val.TRUE() ? a : throwError("TypeError", "Cannot prevent extensions");
 			case B_OBJ_ISFROZEN | B_OBJ_ISSEALED:
 				var a = argAt(args, argc, 0);
+				if (Val.isArr(a)) return Val.ofBool(arrayTestIntegrity(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
 				if (!Val.isObj(a)) return Val.TRUE();
 				return Val.ofBool(testIntegrityLevel(Val.asPtr(a), bid == B_OBJ_ISFROZEN));
 			case B_OBJ_ISEXT:

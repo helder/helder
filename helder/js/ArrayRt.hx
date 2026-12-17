@@ -235,6 +235,14 @@ class ArrayRt {
 			case Rt.B_ARR_INCLUDES: "includes";
 			case Rt.B_ARR_LASTIDX: "lastIndexOf";
 			case Rt.B_ARR_AT: "at";
+			case Rt.B_ARR_PUSH: "push";
+			case Rt.B_ARR_POP: "pop";
+			case Rt.B_ARR_SHIFT: "shift";
+			case Rt.B_ARR_UNSHIFT: "unshift";
+			case Rt.B_ARR_SPLICE: "splice";
+			case Rt.B_ARR_REVERSE: "reverse";
+			case Rt.B_ARR_FILL: "fill";
+			case Rt.B_ARR_SORT: "sort";
 			case _: "method";
 		}
 	}
@@ -392,5 +400,242 @@ class ArrayRt {
 		d.hasC = true; d.c = true;
 		var r = Rt.defineOwnPropDesc(o, key, d);
 		return r != Val.EXC() && !Rt.hasExc;
+	}
+
+	// ---- The methods that change their object, as the spec has them ----
+	// For an object that is not a plain array: an array-like, a proxy, an array frozen, sealed or not
+	// extensible, or with elements of other attributes (Val.ARR_FLAG_SLOW_ELEMS). Writes are Set(o, k, v, true),
+	// deletes DeletePropertyOrThrow: what an array refuses is a TypeError. A plain array takes Rt's fast paths.
+
+	// whether this array takes Rt's fast paths for push, pop, shift, unshift, splice, reverse, fill and sort
+	// (not inlined: Rt.callBuiltin's frame, which every builtin call sets up, stays as it was)
+	@:noInline
+	public static function isFastArray(v:I64):Bool
+		return Val.isArr(v) && (Mem.getI32(Val.asPtr(v), Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0;
+
+	static inline function isPlainArray(o:I64):Bool
+		return Val.isArr(o) && Mem.getI32(Val.asPtr(o), Val.ARR_KIND) < Val.ELEM_U8;
+
+	static function keyText(k:Float):String
+		return k == Math.ffloor(k) && Math.abs(k) < 1e21 ? Std.string(haxe.Int64.fromFloat(k)) : Std.string(k);
+
+	// Set(o, k, v, true)
+	static function setAt(o:I64, k:Float, v:I64):Bool {
+		if (isPlainArray(o) && k < 2147483647.0) {
+			var a = Val.asPtr(o);
+			var i = Std.int(k);
+			var ok = (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0 ? Rt.arraySetIndex(a, i, v) : { Heap.arrSet(a, i, v); true; };
+			if (Rt.hasExc) return false;
+			if (!ok) {
+				Rt.throwError("TypeError", "Cannot assign to read only property '" + i + "' of object '[object Array]'");
+				return false;
+			}
+			return true;
+		}
+		Rt.setElemSlow(o, keyOf(k), v, Ptr.nil());
+		return !Rt.hasExc;
+	}
+
+	// DeletePropertyOrThrow(o, k)
+	static function deleteAt(o:I64, k:Float):Bool {
+		var r = Rt.delElem(o, keyOf(k));
+		if (r == Val.EXC() || Rt.hasExc) return false;
+		if (r == Val.FALSE()) {
+			Rt.throwError("TypeError", "Cannot delete property '" + keyText(k) + "' of [object Array]");
+			return false;
+		}
+		return true;
+	}
+
+	// Set(o, "length", n, true)
+	static function putLength(o:I64, n:Float):Bool {
+		if (isPlainArray(o)) {
+			var a = Val.asPtr(o);
+			if (n > 2147483647.0) {
+				Rt.throwError("RangeError", "Invalid array length");
+				return false;
+			}
+			if (!Rt.arraySetLength(a, Std.int(n))) {
+				Rt.throwError("TypeError", (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_LEN_RO) != 0
+					? "Cannot assign to read only property 'length' of object '[object Array]'"
+					: "Cannot delete property '" + Mem.getI32(a, Val.ARR_LEN) + "' of [object Array]");
+				return false;
+			}
+			return true;
+		}
+		Rt.setProp(o, Rt.sLength, Val.ofNum(n));
+		return !Rt.hasExc;
+	}
+
+	// HasProperty(o, k)
+	static inline function hasAt(o:I64, k:Float):Bool return Rt.hasProperty(o, keyOf(k));
+
+	// the relative index of an argument (start, end): clamped to [0, len]
+	static function relativeIndex(v:I64, len:Float, dflt:Float):Float {
+		if (v == Val.UNDEF()) return dflt;
+		var r = toIntegerOrInfinity(v);
+		if (Rt.hasExc) return 0;
+		return r < 0 ? (len + r < 0 ? 0 : len + r) : (r > len ? len : r);
+	}
+
+	// moves len - from elements of o from index from to index to, an absent one deleted there (shift, unshift and
+	// splice's move), upwards or downwards so that nothing is read after it was written
+	static function moveElems(o:I64, from:Float, to:Float, count:Float):Bool {
+		if (to < from) {
+			var k = 0.0;
+			while (k < count) {
+				if (!moveOne(o, from + k, to + k)) return false;
+				k++;
+			}
+		} else {
+			var k = count - 1;
+			while (k >= 0) {
+				if (!moveOne(o, from + k, to + k)) return false;
+				k--;
+			}
+		}
+		return true;
+	}
+
+	static function moveOne(o:I64, from:Float, to:Float):Bool {
+		var has = hasAt(o, from);
+		if (Rt.hasExc) return false;
+		if (has) {
+			var v = elemAt(o, from);
+			if (v == Val.EXC()) return false;
+			return setAt(o, to, v);
+		}
+		return deleteAt(o, to);
+	}
+
+	public static function mutate(bid:Int, self:I64, args:Ptr, argc:Int):I64 {
+		inline function argAt(i:Int):I64 return i < argc ? Mem.getI64(args, i * 8) : Val.UNDEF();
+		if (self == Val.UNDEF() || self == Val.NULL())
+			return Rt.throwError("TypeError", "Array.prototype." + methodName(bid) + " called on null or undefined");
+		var o = self;
+		var len = lengthOf(o);
+		if (Rt.hasExc) return Val.EXC();
+		switch bid {
+			case Rt.B_ARR_PUSH:
+				if (len + argc > MAX_LENGTH) return Rt.throwError("TypeError", "Pushing " + argc + " elements on an array-like of length " + len + " is disallowed");
+				for (i in 0...argc) {
+					if (!setAt(o, len, argAt(i))) return Val.EXC();
+					len++;
+				}
+				return putLength(o, len) ? Val.ofNum(len) : Val.EXC();
+			case Rt.B_ARR_POP:
+				if (len == 0) return putLength(o, 0) ? Val.UNDEF() : Val.EXC();
+				var v = elemAt(o, len - 1);
+				if (v == Val.EXC() || !deleteAt(o, len - 1) || !putLength(o, len - 1)) return Val.EXC();
+				return v;
+			case Rt.B_ARR_SHIFT:
+				if (len == 0) return putLength(o, 0) ? Val.UNDEF() : Val.EXC();
+				var first = elemAt(o, 0);
+				if (first == Val.EXC() || !moveElems(o, 1, 0, len - 1) || !deleteAt(o, len - 1) || !putLength(o, len - 1)) return Val.EXC();
+				return first;
+			case Rt.B_ARR_UNSHIFT:
+				if (argc > 0) {
+					if (len + argc > MAX_LENGTH) return Rt.throwError("TypeError", "Invalid array length");
+					if (!moveElems(o, 0, argc, len)) return Val.EXC();
+					for (j in 0...argc) if (!setAt(o, j, argAt(j))) return Val.EXC();
+				}
+				return putLength(o, len + argc) ? Val.ofNum(len + argc) : Val.EXC();
+			case Rt.B_ARR_SPLICE:
+				var start = relativeIndex(argAt(0), len, 0);
+				if (Rt.hasExc) return Val.EXC();
+				var items = argc > 2 ? argc - 2 : 0;
+				var dc = 0.0;
+				if (argc == 1) dc = len - start;
+				else if (argc > 1) {
+					dc = toIntegerOrInfinity(argAt(1));
+					if (Rt.hasExc) return Val.EXC();
+					dc = dc < 0 ? 0 : (dc > len - start ? len - start : dc);
+				}
+				if (len + items - dc > MAX_LENGTH) return Rt.throwError("TypeError", "Invalid array length");
+				var removed = speciesCreate(o, dc);
+				if (removed == Val.EXC() || Rt.hasExc) return Val.EXC();
+				var k = 0.0;
+				while (k < dc) {
+					var v = elemIfPresentSlow(o, start + k);
+					if (v == Val.EXC()) return v;
+					if (v != Val.HOLE() && !createDataProperty(removed, k, v)) return Val.EXC();
+					k++;
+				}
+				Rt.setProp(removed, Rt.sLength, Val.ofNum(dc));
+				if (Rt.hasExc) return Val.EXC();
+				if (items < dc) {
+					if (!moveElems(o, start + dc, start + items, len - start - dc)) return Val.EXC();
+					var d = len;
+					while (d > len - dc + items) {
+						if (!deleteAt(o, d - 1)) return Val.EXC();
+						d--;
+					}
+				} else if (items > dc) {
+					if (!moveElems(o, start + dc, start + items, len - start - dc)) return Val.EXC();
+				}
+				for (i in 0...items) if (!setAt(o, start + i, argAt(i + 2))) return Val.EXC();
+				return putLength(o, len - dc + items) ? removed : Val.EXC();
+			case Rt.B_ARR_REVERSE:
+				var lower = 0.0;
+				var middle = Math.ffloor(len / 2);
+				while (lower != middle) {
+					var upper = len - lower - 1;
+					var lowerExists = hasAt(o, lower);
+					if (Rt.hasExc) return Val.EXC();
+					var lowerVal = lowerExists ? elemAt(o, lower) : Val.UNDEF();
+					if (lowerVal == Val.EXC()) return lowerVal;
+					var upperExists = hasAt(o, upper);
+					if (Rt.hasExc) return Val.EXC();
+					var upperVal = upperExists ? elemAt(o, upper) : Val.UNDEF();
+					if (upperVal == Val.EXC()) return upperVal;
+					if (upperExists) { if (!setAt(o, lower, upperVal)) return Val.EXC(); }
+					else if (lowerExists && !deleteAt(o, lower)) return Val.EXC();
+					if (lowerExists) { if (!setAt(o, upper, lowerVal)) return Val.EXC(); }
+					else if (upperExists && !deleteAt(o, upper)) return Val.EXC();
+					lower++;
+				}
+				return o;
+			case Rt.B_ARR_FILL:
+				var v = argAt(0);
+				var k = relativeIndex(argAt(1), len, 0);
+				if (Rt.hasExc) return Val.EXC();
+				var end = relativeIndex(argAt(2), len, len);
+				if (Rt.hasExc) return Val.EXC();
+				while (k < end) {
+					if (!setAt(o, k, v)) return Val.EXC();
+					k++;
+				}
+				return o;
+			case Rt.B_ARR_SORT:
+				// (SortIndexedProperties skipping holes: undefined after the rest, the holes deleted at the end)
+				var cmp = argAt(0);
+				if (cmp != Val.UNDEF() && !Val.isFn(cmp)) return Rt.throwError("TypeError", "The comparison function must be either a function or undefined");
+				var vals:Array<I64> = [];
+				var undefs = 0;
+				var k = 0.0;
+				while (k < len) {
+					var v = elemIfPresentSlow(o, k);
+					if (v == Val.EXC()) return v;
+					if (v == Val.UNDEF()) undefs++;
+					else if (v != Val.HOLE()) vals.push(v);
+					k++;
+				}
+				var m = vals.length;
+				var buf = hxmc.unsafe.LibC.malloc(((m > 0 ? m : 1) * 8 : I64));
+				var tmp = hxmc.unsafe.LibC.malloc(((m > 0 ? m : 1) * 8 : I64));
+				for (i in 0...m) Mem.setI64(buf, i * 8, vals[i]);
+				var ok = Rt.mergeSort(buf, tmp, 0, m, cmp);
+				for (i in 0...m) vals[i] = Mem.getI64(buf, i * 8);
+				hxmc.unsafe.LibC.free(tmp);
+				hxmc.unsafe.LibC.free(buf);
+				if (!ok || Rt.hasExc) return Val.EXC();
+				var j = 0.0;
+				for (v in vals) { if (!setAt(o, j, v)) return Val.EXC(); j++; }
+				for (_ in 0...undefs) { if (!setAt(o, j, Val.UNDEF())) return Val.EXC(); j++; }
+				while (j < len) { if (!deleteAt(o, j)) return Val.EXC(); j++; }
+				return o;
+			case _:
+				return Val.UNDEF();
+		}
 	}
 }

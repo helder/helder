@@ -199,6 +199,13 @@ class Val {
 	public static inline var ARR_BYTE_OFF = 48; // byteOffset (i32) for TypedArray views
 	public static inline var ARR_BYTE_LEN = 52; // byteLength (i32) for TypedArray views
 	public static inline var ARR_FLAG_SHARED = 2;
+	// Elements not all plain (the array frozen, sealed or not extensible, or an element with other attributes:
+	// that one lives in ARR_PROPS with them, a hole in the data): element writes, deletes and length changes
+	// go through the runtime (Rt.arraySetIndex, arrayDeleteIndex, arraySetLength). Reads need no check: a
+	// hole already takes the slow path, which looks in ARR_PROPS. Such an array is always ELEM_HOLEY, so only a
+	// store to that kind tests the flag.
+	public static inline var ARR_FLAG_SLOW_ELEMS = 4;
+	public static inline var ARR_FLAG_LEN_RO = 8; // length not writable (with ARR_FLAG_SLOW_ELEMS)
 	public static inline var ARR_INLINE_BYTES = 48;
 	public static inline var ARR_INLINE_INT_CAP = 12;
 	public static inline var ARR_INLINE_VAL_CAP = 6;
@@ -2798,7 +2805,8 @@ class Heap {
 				Mem.setI32(data, idx * 4, Val.asInt(val));
 				return;
 			}
-			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
+			// (an array with slow elements is ELEM_HOLEY: Val.ARR_FLAG_SLOW_ELEMS)
+			if (kind == Val.ELEM_VAL || (kind == Val.ELEM_HOLEY && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0)) {
 				Mem.setI64(data, idx * 8, val);
 				writeBarrierVal(a, val);
 				return;
@@ -2809,12 +2817,26 @@ class Heap {
 
 	@:noInline
 	public static function arrSetSlow(a:Ptr, idx:Int, val:I64) {
-		var kind = Mem.getI32(a, Val.ARR_KIND);
-		if (idx < 0 && kind < Val.ELEM_U8) {
-			Rt.setProp(Val.ofArr(a), internStr(Rt.intToStrPtr(idx)), val);
-			return;
+		if (idx < 0 || (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) {
+			if (Mem.getI32(a, Val.ARR_KIND) < Val.ELEM_U8) {
+				if (idx < 0) Rt.setProp(Val.ofArr(a), internStr(Rt.intToStrPtr(idx)), val);
+				else Rt.arraySetIndex(a, idx, val);
+				return;
+			}
 		}
+		arrSetBody(a, idx, val);
+	}
+
+	// an element written as a plain one (no attributes looked at: the caller has)
+	@:noInline
+	public static function arrSetRaw(a:Ptr, idx:Int, val:I64) {
+		arrSetBody(a, idx, val);
+	}
+
+	static inline function arrSetBody(a:Ptr, idx:Int, val:I64) {
+		if (idx < 0) return;
 		writeBarrierVal(a, val);
+		var kind = Mem.getI32(a, Val.ARR_KIND);
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		// TypedArray fixed length: the value converted first (ToBigInt for a BigInt kind, else ToNumber; a throw
 		// stores nothing), then an index past the end ignored (IntegerIndexedElementSet)
@@ -2898,12 +2920,17 @@ class Heap {
 	// prototype chain (Array.prototype[i] = x shows through every hole at i).
 	@:noInline
 	static function holeGet(a:Ptr, idx:Int):I64 {
+		if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0) {
+			var own = Rt.arrayOwnSlowGet(a, idx);
+			if (own != Val.HOLE()) return own;
+		}
 		var proto = Mem.getI64(a, Val.ARR_PROTO);
 		return Val.isNullish(proto) ? Val.UNDEF() : Rt.getElemSlow(proto, Val.ofInt(idx), Ptr.nil());
 	}
 
 	@:noInline
 	static function holeHas(a:Ptr, idx:Int):Bool {
+		if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0 && Rt.arrayHasSlowOwn(a, idx)) return true;
 		var proto = Mem.getI64(a, Val.ARR_PROTO);
 		return !Val.isNullish(proto) && Rt.inOp(Val.ofInt(idx), proto);
 	}
@@ -2928,6 +2955,40 @@ class Heap {
 		if (hk == Val.ELEM_HOLEY_INT) Mem.setI32(data, idx * 4, Val.HOLE_I32) else Mem.setI64(data, idx * 8, Val.HOLE());
 	}
 
+	// Array.prototype.push of one value on an array: its new length as a value, or EXC (an array with slow
+	// elements refusing it: Rt.arrayPush)
+	public static function arrPushVal(a:Ptr, val:I64):I64 {
+		var len = Mem.getI32(a, Val.ARR_LEN);
+		var cap = Mem.getI32(a, Val.ARR_CAP);
+		var kind = Mem.getI32(a, Val.ARR_KIND);
+		if (len < cap) {
+			var data = Mem.getPtr(a, Val.ARR_DATA);
+			if (kind == Val.ELEM_INT && Val.isInt(val)) {
+				Mem.setI32(data, len * 4, Val.asInt(val));
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return Val.ofInt(len + 1);
+			}
+			if ((kind == Val.ELEM_DBL || kind == Val.ELEM_HOLEY_DBL) && Val.isNum(val)) {
+				Mem.setI64(data, len * 8, Val.ofDbl(Val.toNumFast(val)));
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return Val.ofInt(len + 1);
+			}
+			if (kind == Val.ELEM_HOLEY_INT && Val.isInt(val) && Val.asInt(val) != Val.HOLE_I32) {
+				Mem.setI32(data, len * 4, Val.asInt(val));
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				return Val.ofInt(len + 1);
+			}
+			if (kind == Val.ELEM_VAL || (kind == Val.ELEM_HOLEY && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0)) {
+				Mem.setI64(data, len * 8, val);
+				Mem.setI32(a, Val.ARR_LEN, len + 1);
+				writeBarrierVal(a, val);
+				return Val.ofInt(len + 1);
+			}
+		}
+		if ((Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) != 0 && kind < Val.ELEM_U8) return Rt.arrayPush(a, val);
+		return Val.ofInt(arrPush(a, val));
+	}
+
 	public static function arrPush(a:Ptr, val:I64):Int {
 		var len = Mem.getI32(a, Val.ARR_LEN);
 		var cap = Mem.getI32(a, Val.ARR_CAP);
@@ -2949,7 +3010,7 @@ class Heap {
 				Mem.setI32(a, Val.ARR_LEN, len + 1);
 				return len + 1;
 			}
-			if (kind == Val.ELEM_VAL || kind == Val.ELEM_HOLEY) {
+			if (kind == Val.ELEM_VAL || (kind == Val.ELEM_HOLEY && (Mem.getI32(a, Val.ARR_FLAGS) & Val.ARR_FLAG_SLOW_ELEMS) == 0)) {
 				Mem.setI64(data, len * 8, val);
 				Mem.setI32(a, Val.ARR_LEN, len + 1);
 				writeBarrierVal(a, val);
