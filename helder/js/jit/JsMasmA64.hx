@@ -259,13 +259,16 @@ class JsMasmA64 extends MasmA64 {
 		a.b.u32(0x385FD000 | ((obj & 31) << 5) | 17); // ldurb w17, [obj, #-3]
 		a.tbz(17, 1, l, true); // tbnz w17, #1
 	}
-	// to l unless the value s is a young heap reference (its header byte 0; through x16, x17)
+	// to l unless the value s is a young heap reference (its header byte 0; through x16, x17). A heap
+	// reference as Val.isPtr has it: T_CELL..T_STR, or T_SPEC above 5 (a symbol, a BigInt)
 	function branchNotYoungRef(s:Int, l:Int) {
 		a.asrI(true, 16, s, 48);
 		a.addSubI(0, true, 16, 16, 7);
-		a.cmpI(true, 16, 4);
-		a.bcond(Asm.HI, l); // a primitive
+		a.cmpI(true, 16, 5);
+		a.bcond(Asm.HI, l); // a number
 		a.logicI(0, true, 16, s, -1, 0xFFFF);
+		a.cmpI(true, 16, 5);
+		a.bcond(Asm.LS, l); // undefined, null, a boolean, the hole (no pointer has these low bits)
 		a.b.u32(0x385FD000 | (16 << 5) | 17); // ldurb w17, [x16, #-3]
 		a.cbz(false, 17, l, true); // cbnz: old or remembered
 	}
