@@ -2382,6 +2382,16 @@ class Rt {
 		return getPropWithRecv(v, v, key);
 	}
 
+	// super[key] (MakeSuperPropertyReference, then GetValue): the home object's prototype, ToObject'd (null or
+	// undefined a TypeError), read with `this` as the receiver
+	public static function getSuperVal(proto:I64, key:I64, recv:I64):I64 {
+		if (proto == Val.NULL() || proto == Val.UNDEF())
+			return throwError("TypeError", "Cannot read properties of " + (proto == Val.NULL() ? "null" : "undefined"));
+		var kp = toPropKey(key);
+		if (hasExc) return Val.EXC();
+		return getPropWithRecv(proto, recv, kp);
+	}
+
 	public static function getPropWithRecv(v:I64, recv:I64, key:Ptr):I64 {
 		if (ProxyRt.hasAnyProxy && ProxyRt.isProxy(v)) return ProxyRt.trapGet(v, key, recv);
 		var t = Val.tagOf(v);
@@ -3052,7 +3062,7 @@ class Rt {
 			var idx = Val.asInt(key);
 			var kind = Mem.getI32(a, Val.ARR_KIND);
 			if (!eic.isNull()) Mem.setI32(eic, Val.EIC_KINDS, Mem.getI32(eic, Val.EIC_KINDS) | (1 << kind));
-			return Heap.arrGet(a, idx);
+			return Heap.arrGetElem(a, idx);
 		}
 		return getElemSlow(obj, key, eic);
 	}
