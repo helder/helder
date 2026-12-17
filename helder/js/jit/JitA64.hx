@@ -82,10 +82,7 @@ class JitLeaf {
 	public static function hMathCos(v:I64):I64 return Val.ofDbl(Math.cos(Val.toNumFast(v)));
 
 	@:hxmc.callback @:hxmc.unsafe
-	public static function hPowF64(a:Float, b:Float):Float {
-		if ((a == 1.0 || a == -1.0) && !Math.isFinite(b) && b == b) return Math.NaN;
-		return Math.pow(a, b);
-	}
+	public static function hPowF64(a:Float, b:Float):Float return Rt.numberPow(a, b);
 
 	@:hxmc.callback @:hxmc.unsafe
 	public static function hModF64(a:Float, b:Float):Float return Rt.numMod(a, b);
@@ -665,7 +662,13 @@ class JitA64 extends JsMasmA64 {
 	@:hxmc.callback static function hMul(a:I64, b:I64):I64 { prof(2); return Rt.mulVals(a, b); }
 	@:hxmc.callback static function hDiv(a:I64, b:I64):I64 { prof(3); return Rt.divVals(a, b); }
 	@:hxmc.callback static function hMod(a:I64, b:I64):I64 { prof(4); return Rt.modVals(a, b); }
-	@:hxmc.callback static function hPow(a:I64, b:I64):I64 { prof(5); return Val.ofNum(Math.pow(Rt.toNum(a), Rt.toNum(b))); }
+	@:hxmc.callback static function hPow(a:I64, b:I64):I64 {
+		prof(5);
+		var x = Rt.toNum(a);
+		if (Rt.hasExc) return Val.EXC();
+		var y = Rt.toNum(b);
+		return Rt.hasExc ? Val.EXC() : Val.ofNum(Rt.numberPow(x, y));
+	}
 	@:hxmc.callback static function hToInt32(v:I64):Int { prof(6); return Rt.toInt32(v); }
 	@:hxmc.callback static function hStrFlat(s:Ptr):Ptr return Heap.ropeFlat(s);
 	@:hxmc.callback static function hToInt32Val(v:I64):I64 {

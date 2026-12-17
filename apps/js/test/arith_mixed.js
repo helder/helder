@@ -5,7 +5,7 @@ function sub(a, b) { return a - b; }
 function mul(a, b) { return a * b; }
 function div(a, b) { return a / b; }
 function mod(a, b) { return a % b; }
-function pw(a, b) { return (typeof b != "number" || !isFinite(b)) ? 0 : a ** b; } // (1 ** NaN: a runtime bug, not the JIT)
+function pw(a, b) { return a ** b; }
 function neg(a) { return -a; }
 function pos(a) { return +a; }
 function addK(a) { return a + 1; }
@@ -43,3 +43,19 @@ for (var k = 0; k < 3000; k++) {
   try { pos(thrower); } catch (e) { caught++; }
 }
 console.log(caught);
+// ** and Math.pow where JS and C's pow differ: a NaN exponent, |base| 1 with an infinite exponent
+function pw2(a, b) { return a ** b; }
+function pwd(a, b) { return (a * 1.5) ** (b * 1.5); }
+function mpw(a, b) { return Math.pow(a, b); }
+function mpwd(a, b) { return Math.pow(a * 1.5, b * 1.5); }
+var bases = [1, -1, 1.0, 2, 0.5, NaN, 0, -0, Infinity, "1"], exps = [NaN, Infinity, -Infinity, 0, -0, 2, 0.5, "x", undefined];
+var r3 = [];
+for (var k = 0; k < 2000; k++) for (var i = 0; i < bases.length; i++) for (var j = 0; j < exps.length; j++) {
+  var a = pw2(bases[i], exps[j]), b = mpw(bases[i], exps[j]), c = pwd(bases[i] / 1.5, exps[j] / 1.5);
+  var d = typeof bases[i] == "number" && typeof exps[j] == "number" ? mpwd(bases[i] / 1.5, exps[j] / 1.5) : 0;
+  if (k == 1999) r3.push(s(a) + "," + s(b) + "," + s(c) + "," + s(d));
+}
+console.log(r3.join(" "));
+var order = [];
+try { ({ valueOf: function () { order.push("a"); throw 1; } }) ** ({ valueOf: function () { order.push("b"); return 2; } }); } catch (e) { order.push("caught"); }
+console.log(order.join(","));
