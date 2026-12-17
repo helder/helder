@@ -569,6 +569,8 @@ class MasmX64 {
 	}
 	// d = the byte at [base + off + idx] (idx: useIndex), zero-extended
 	inline function load8Index(d:Int, base:Int, idx:Int, off:Int) a.movzx8(d, mem(base, off, idx, 1));
+	// the byte at [base + idx] = r's low byte
+	inline function store8Index(base:Int, idx:Int, r:Int) a.store(1, mem(base, 0, idx, 1), r);
 	// to l if the byte at [base + off] compares c (unsigned) with imm
 	function branch8(c:Cond, base:Int, off:Int, imm:Int, l:Int) {
 		a.aluMI(Asm.CMP, 1, mem(base, off), imm);

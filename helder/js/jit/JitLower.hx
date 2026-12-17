@@ -9,6 +9,9 @@ import hxmc.I64;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.Ptr;
 
+// An element's index register, and the labels of a double key's cold conversion (JitLower.elemIndex)
+typedef ElemIndex = {i:Int, dbl:Int, ok:Int};
+
 // The Tier-1 code generator of this build's processor, named by hxmc.arch
 #if (hxmc.arch == "arm64")
 typedef JitGen = JitA64;
@@ -1537,6 +1540,355 @@ class JitLower {
 				g.bind(realSlow);
 			}
 			setPropCall(g, ra, rb, ic);
+			g.jump(done);
+		});
+	}
+
+	// Element ICs. Registers: the array or object in scratchOp0 (a GET's result too), the key in
+	// scratchOp1, a SET's value in scratchOp2, the Arr* (then its data) in tmp0, its kind in tmp1, the
+	// index as zextIndex has it in the key's register or tmp2.
+
+	// helperRet = rb[rk] through H_GET_ELEM (its IC eic)
+	static function getElemCall(g:JitGen, rb:Int, rk:Int, eic:Ptr) {
+		g.loadV(g.argReg(0), rb);
+		g.loadV(g.argReg(1), rk);
+		g.movPtr(g.argReg(2), eic);
+		g.callHelper(JitA64.H_GET_ELEM);
+		g.checkExc();
+	}
+
+	// ra[rb] = rv through H_SET_ELEM (its IC eic)
+	static function setElemCall(g:JitGen, ra:Int, rb:Int, rv:Int, eic:Ptr) {
+		g.loadV(g.argReg(0), ra);
+		g.loadV(g.argReg(1), rb);
+		g.loadV(g.argReg(2), rv);
+		g.movPtr(g.argReg(3), eic);
+		g.callHelper(JitA64.H_SET_ELEM);
+		g.checkExc();
+	}
+
+	// The key in IR register rk as an index register (zextIndex's): a known double's int, an int's low
+	// half, else to slow. A double in a fresh copy (scratchOp1) is converted out of line: elemIndexCold
+	// emits that path (dbl >= 0).
+	static function elemIndex(g:JitGen, rk:Int, slow:Int):ElemIndex {
+		var k = Masm.scratchOp1, dbl = -1, ok = -1;
+		if (g.isKnownF64(rk)) {
+			g.convertF64ToInt32Exact(k, g.getKnownF64Reg(rk, Masm.scratchF0, -1), slow);
+		} else {
+			k = g.regOf(rk, k);
+			if (!g.isKnownInt(rk)) {
+				g.cmpTint(k);
+				if (k == Masm.scratchOp1) {
+					dbl = g.newLabel();
+					ok = g.newLabel();
+					g.branchFlags(LO, dbl);
+					g.bind(ok);
+				} else {
+					g.branchFlags(LO, slow);
+				}
+			}
+		}
+		return {i: g.zextIndex(k, JitGen.tmp2), dbl: dbl, ok: ok};
+	}
+
+	static function elemIndexCold(g:JitGen, ix:ElemIndex, slow:Int) {
+		if (ix.dbl < 0) return;
+		g.bind(ix.dbl);
+		g.unboxIndex(Masm.scratchOp1, Masm.scratchOp1, slow);
+		g.jump(ix.ok);
+	}
+
+	// eic's kinds |= 1 << the kind in t (through e, w and scratchTmp; MasmX64's shift moves t into RCX,
+	// the key's register, which the index no longer needs there)
+	static function recordKind(g:JitGen, eic:Ptr, t:Int, e:Int, w:Int) {
+		var s = Masm.scratchTmp;
+		g.move32Imm(w, 1);
+		g.int32OpReg(SHL, w, w, t);
+		g.movPtr(e, eic);
+		g.load32(s, e, Val.EIC_KINDS);
+		g.int32OpReg(OR, w, w, s);
+		g.store32(e, Val.EIC_KINDS, w);
+	}
+
+	// The kinds a GET tries, in order: the one kind seen (an int array's next kind, a packed array of
+	// values' holey one, too), else holey arrays' first where only those were seen, else ints' first
+	static function getKinds(kinds:Int):Array<Int> {
+		if (kinds == 1 << Val.ELEM_INT) return [Val.ELEM_INT, Val.ELEM_DBL];
+		if (kinds == 1 << Val.ELEM_VAL) return [Val.ELEM_VAL, Val.ELEM_HOLEY];
+		for (k in [Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_HOLEY_INT, Val.ELEM_F64, Val.ELEM_I32, Val.ELEM_U8])
+			if (kinds == 1 << k) return [k];
+		if (kinds == 1 << Val.ELEM_HOLEY) return [Val.ELEM_HOLEY, Val.ELEM_HOLEY_DBL, Val.ELEM_VAL, Val.ELEM_DBL, Val.ELEM_INT];
+		return [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL, Val.ELEM_HOLEY, Val.ELEM_HOLEY_INT];
+	}
+
+	// d = element i of the data at p, of kind k; a hole or a NaN's bits to slow (t free)
+	static function loadElem(g:JitGen, k:Int, d:Int, p:Int, i:Int, t:Int, slow:Int) {
+		switch k {
+			case Val.ELEM_INT | Val.ELEM_I32 | Val.ELEM_HOLEY_INT:
+				g.load32Index(d, p, i);
+				if (k == Val.ELEM_HOLEY_INT) g.branch32RI(EQ, d, Val.HOLE_I32, slow);
+				g.boxInt32Zx(d, d);
+			case Val.ELEM_U8:
+				g.load8Index(d, p, i, 0);
+				g.boxInt32Zx(d, d);
+			case Val.ELEM_F64:
+				// any NaN's bits: the slow way canonicalizes it
+				g.loadF64Index(Masm.scratchF0, p, i);
+				g.branchNaN(Masm.scratchF0, slow);
+				g.boxDouble(d, Masm.scratchF0);
+			case Val.ELEM_HOLEY_DBL:
+				// a canonical double, or the hole: a NaN pattern above them
+				g.loadPtrIndex(d, p, i);
+				g.cmpTmin(d);
+				g.branchFlags(HS, slow);
+			case Val.ELEM_HOLEY:
+				// a hole reads the prototype chain
+				g.loadPtrIndex(d, p, i);
+				g.movePtrImm(t, Val.HOLE());
+				g.cmp64(d, t);
+				g.branchFlags(EQ, slow);
+			default:
+				g.loadPtrIndex(d, p, i);
+		}
+	}
+
+	// ra = rb[rk] through its element IC eicIdx: a string's Latin-1 char where only strings were seen; an
+	// array's element by the kinds seen (where none were, recording the kind met, and an object's keyed
+	// property out of line); a dictionary object's integer-keyed slot; an object's keyed property
+	public static function getElem(g:JitGen, ra:Int, rb:Int, rk:Int, eicIdx:Int) {
+		var eic = g.p.elemIcs.add(eicIdx * Val.EIC_SIZE);
+		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
+		var d = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
+		var slow = g.newLabel(), done = g.newLabel();
+		var ix:Null<ElemIndex> = null, keyed = false;
+		if (kinds == Val.EIC_BIT_STR) {
+			var rope = g.newLabel(), back = g.newLabel();
+			var x = g.regOf(rb, d);
+			g.branchTag(NE, x, 3, slow);
+			g.untagKnown(p, x, 3);
+			var k = g.regOf(rk, Masm.scratchOp1);
+			if (!g.isKnownInt(rk)) {
+				g.cmpTint(k);
+				g.branchFlags(LO, slow);
+			}
+			var i = g.zextIndex(k, JitGen.tmp2);
+			g.load32(t, p, Val.STR_FLAGS);
+			g.branchTestMask32(NE, t, Val.STR_FLAG_UTF16 | Val.STR_FLAG_ROPE, rope);
+			g.bind(back);
+			g.branch32RM(HS, i, p, Val.STR_LEN, slow);
+			g.load8Index(t, p, i, Val.STR_DATA);
+			g.branch32RI(HS, t, 128, slow);
+			g.loadHelperSlot(p, JitA64.H_CONST_ASCII1);
+			g.loadPtrIndex(d, p, t);
+			g.tagPtr(d, d, 3);
+			g.addCold(() -> {
+				// a rope: its flat copy (made by H_STR_FLAT the first time); UTF-16 the slow way
+				var flat = g.newLabel();
+				g.bind(rope);
+				g.branchTestMask32(NE, t, Val.STR_FLAG_UTF16, slow);
+				g.loadPtr(t, p, Val.STR_ROPE_R);
+				g.branchTestPtr(EQ, t, flat);
+				g.callStub(JitA64.H_STR_FLAT, p);
+				g.jump(back);
+				g.bind(flat);
+				g.loadPtr(p, p, Val.STR_ROPE_L);
+				g.jump(back);
+			});
+		} else if ((kinds & Val.EIC_BIT_OBJ) == 0) {
+			var x = g.regOf(rb, d);
+			g.branchTag(NE, x, 5, slow);
+			ix = elemIndex(g, rk, slow);
+			var i = ix.i;
+			g.untagKnown(p, x, 5);
+			g.branch32RM(HS, i, p, Val.ARR_LEN, slow);
+			g.load32(t, p, Val.ARR_KIND);
+			g.loadPtr(p, p, Val.ARR_DATA);
+			var order = getKinds(kinds);
+			if (kinds == 0) {
+				// a cold site: the kind met, for Tier 2
+				recordKind(g, eic, t, d, Masm.scratchOp2);
+				keyed = true;
+			}
+			for (n in 0...order.length) {
+				var last = n == order.length - 1;
+				var next = last ? slow : g.newLabel();
+				g.branch32RI(NE, t, order[n], next);
+				loadElem(g, order[n], d, p, i, t, slow);
+				if (!last) {
+					g.jump(done);
+					g.bind(next);
+				}
+			}
+		} else if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+			// a dictionary object (shape id 0, not a prototype) whose integer keys are dense in its overflow
+			var x = g.regOf(rb, d);
+			g.branchTag(NE, x, 4, slow);
+			g.untagKnown(p, x, 4);
+			var k = g.regOf(rk, Masm.scratchOp1);
+			if (!g.isKnownInt(rk)) {
+				g.cmpTint(k);
+				g.branchFlags(LO, slow);
+			}
+			var i = g.zextIndex(k, JitGen.tmp2);
+			g.branch32(NE, p, Val.OBJ_SHAPE_ID, 0, slow);
+			g.load32(t, p, Val.OBJ_CAP);
+			g.branchTestMask32(NE, t, 1 << 30, slow);
+			g.cmp32(i, t);
+			g.branchFlags(HS, slow);
+			g.loadPtr(p, p, Val.OBJ_OVERFLOW);
+			loadElem(g, Val.ELEM_HOLEY, d, p, i, t, slow);
+		} else {
+			g.emitDynKeyedGetElem(rb, rk, eic, slow, done);
+		}
+		g.bind(done);
+		g.storeV(ra, d);
+		g.setKnownInt(ra, false);
+		g.addCold(() -> {
+			if (ix != null) elemIndexCold(g, ix, slow);
+			g.bind(slow);
+			if (keyed) {
+				var call = g.newLabel();
+				g.emitDynKeyedGetElem(rb, rk, eic, call, done);
+				g.bind(call);
+			}
+			getElemCall(g, rb, rk, eic);
+			if (Masm.helperRet != d) g.movePtr(d, Masm.helperRet);
+			g.jump(done);
+		});
+	}
+
+	// Element i of the data at p, of a double kind, = the number v (an int converted)
+	static function storeElemF64(g:JitGen, p:Int, i:Int, v:Int, kVal:Bool, slow:Int) {
+		var f = Masm.scratchF0;
+		if (kVal) {
+			g.convertInt32ToF64(f, v);
+			g.storeF64Index(p, i, f);
+			return;
+		}
+		var isInt = g.newLabel(), stored = g.newLabel();
+		g.cmpTint(v);
+		g.branchFlags(HS, isInt);
+		g.cmpTmin(v);
+		g.branchFlags(HS, slow);
+		g.storePtrIndex(p, i, v);
+		g.jump(stored);
+		g.bind(isInt);
+		g.convertInt32ToF64(f, v);
+		g.storeF64Index(p, i, f);
+		g.bind(stored);
+	}
+
+	// Element i of the data at p, of an int kind k, = the int v (storing HOLE_I32 into a holey int array
+	// the slow way: a transition)
+	static function storeElemInt(g:JitGen, k:Int, p:Int, i:Int, v:Int, kVal:Bool, slow:Int) {
+		if (!kVal) {
+			g.cmpTint(v);
+			g.branchFlags(LO, slow);
+		}
+		if (k == Val.ELEM_U8) {
+			g.store8Index(p, i, v);
+		} else {
+			if (k == Val.ELEM_HOLEY_INT) g.branch32RI(EQ, v, Val.HOLE_I32, slow);
+			g.store32Index(p, i, v);
+		}
+	}
+
+	// ra[rb] = rv through its element IC eicIdx: into an array by the kinds seen (where none were,
+	// recording the kind met, and an object's keyed property out of line); a dictionary object's
+	// integer-keyed slot; an object's keyed property
+	public static function setElem(g:JitGen, ra:Int, rb:Int, rv:Int, eicIdx:Int) {
+		var eic = g.p.elemIcs.add(eicIdx * Val.EIC_SIZE);
+		var kinds = Mem.getI32(eic, Val.EIC_KINDS);
+		var x0 = Masm.scratchOp0, p = JitGen.tmp0, t = JitGen.tmp1;
+		var kVal = g.isKnownInt(rv);
+		var slow = g.newLabel(), done = g.newLabel();
+		var ix:Null<ElemIndex> = null, keyed = false;
+		if ((kinds & Val.EIC_BIT_OBJ) == 0) {
+			var x = g.regOf(ra, x0);
+			g.branchTag(NE, x, 5, slow);
+			ix = elemIndex(g, rb, slow);
+			var i = ix.i;
+			g.untagKnown(p, x, 5);
+			g.branch32RM(HS, i, p, Val.ARR_LEN, slow);
+			g.load32(t, p, Val.ARR_KIND);
+			g.loadPtr(p, p, Val.ARR_DATA);
+			var mono = -1;
+			for (k in [Val.ELEM_F64, Val.ELEM_HOLEY_DBL, Val.ELEM_I32, Val.ELEM_U8, Val.ELEM_HOLEY_INT])
+				if (kinds == 1 << k) mono = k;
+			if (mono >= 0) {
+				var v = g.regOf(rv, Masm.scratchOp2);
+				g.branch32RI(NE, t, mono, slow);
+				if (mono == Val.ELEM_F64 || mono == Val.ELEM_HOLEY_DBL) storeElemF64(g, p, i, v, kVal, slow);
+				else storeElemInt(g, mono, p, i, v, kVal, slow);
+			} else {
+				if (kinds == 0) {
+					// a cold site: the kind met, for Tier 2 (x0 is the array's again for the barrier)
+					recordKind(g, eic, t, x0, Masm.scratchOp2);
+					keyed = true;
+					if (x == x0) x = g.regOf(ra, x0);
+				}
+				var v = g.regOf(rv, Masm.scratchOp2);
+				var order = kinds == 1 << Val.ELEM_DBL ? [Val.ELEM_DBL, Val.ELEM_INT, Val.ELEM_VAL]
+					: kinds == 1 << Val.ELEM_VAL || kinds == 1 << Val.ELEM_HOLEY ? [Val.ELEM_VAL, Val.ELEM_INT, Val.ELEM_DBL]
+					: [Val.ELEM_INT, Val.ELEM_DBL, Val.ELEM_HOLEY_DBL, Val.ELEM_F64, Val.ELEM_VAL];
+				for (n in 0...order.length) {
+					var k = order[n], last = n == order.length - 1;
+					var next = last ? slow : g.newLabel();
+					if (k == Val.ELEM_VAL) {
+						// a packed or holey array of values: the barrier for the array (unless v is an int)
+						var store = g.newLabel();
+						g.branch32RI(EQ, t, Val.ELEM_VAL, store);
+						g.branch32RI(NE, t, Val.ELEM_HOLEY, next);
+						g.bind(store);
+						g.storePtrIndex(p, i, v);
+						if (!kVal) {
+							g.untagKnown(p, x, 5);
+							g.emitWb(p);
+						}
+					} else {
+						g.branch32RI(NE, t, k, next);
+						if (k == Val.ELEM_INT) storeElemInt(g, k, p, i, v, kVal, slow);
+						else storeElemF64(g, p, i, v, kVal, slow);
+					}
+					if (!last) {
+						g.jump(done);
+						g.bind(next);
+					}
+				}
+			}
+		} else if ((kinds & Val.EIC_BIT_OBJ_INT) != 0) {
+			// a dictionary object (shape id 0, not a prototype) whose integer keys are dense in its overflow
+			var x = g.regOf(ra, x0);
+			g.branchTag(NE, x, 4, slow);
+			g.untagKnown(p, x, 4);
+			var k = g.regOf(rb, Masm.scratchOp1);
+			if (!g.isKnownInt(rb)) {
+				g.cmpTint(k);
+				g.branchFlags(LO, slow);
+			}
+			var i = g.zextIndex(k, JitGen.tmp2);
+			g.branch32(NE, p, Val.OBJ_SHAPE_ID, 0, slow);
+			g.load32(t, p, Val.OBJ_CAP);
+			g.branchTestMask32(NE, t, 1 << 30, slow);
+			g.cmp32(i, t);
+			g.branchFlags(HS, slow);
+			var v = g.regOf(rv, Masm.scratchOp2);
+			g.loadPtr(t, p, Val.OBJ_OVERFLOW);
+			g.storePtrIndex(t, i, v);
+			if (!kVal) g.emitWb(p);
+		} else {
+			g.emitDynKeyedSetElem(ra, rb, rv, eic, slow, done);
+		}
+		g.bind(done);
+		g.addCold(() -> {
+			if (ix != null) elemIndexCold(g, ix, slow);
+			g.bind(slow);
+			if (keyed) {
+				var call = g.newLabel();
+				g.emitDynKeyedSetElem(ra, rb, rv, eic, call, done);
+				g.bind(call);
+			}
+			setElemCall(g, ra, rb, rv, eic);
 			g.jump(done);
 		});
 	}

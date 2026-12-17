@@ -553,6 +553,8 @@ class MasmA64 {
 	}
 	// d = the byte at [base + off + idx] (idx: useIndex), zero-extended (see offsetBase)
 	inline function load8Index(d:Int, base:Int, idx:Int, off:Int) a.ldstR(true, 1, false, false, d, offsetBase(base, off), idx, false, 6);
+	// the byte at [base + idx] = r's low byte
+	inline function store8Index(base:Int, idx:Int, r:Int) a.ldstR(false, 1, false, false, r, base, idx, false, 6);
 	// to l if the byte at [base + off] compares c (unsigned) with imm
 	// (through x17)
 	function branch8(c:Cond, base:Int, off:Int, imm:Int, l:Int) {
