@@ -50,6 +50,7 @@ class Gc {
 	static var lowSurvStreak:Int = 0;
 	static var highSurvStreak:Int = 0;
 	static var bypassMajorLeft:Int = 0;
+	public static var bypassAll:Bool = true;
 	static var curGcStart:Float = 0.0;
 	static var lastMajorEnd:Float = 0.0;
 	static var cycleSlabs:Int = 0; // the most slabs in use at a collection since the last major one
@@ -1644,7 +1645,10 @@ class Gc {
 		Heap.reusedOldBytes = (0 : I64);
 		var doMajor = forceMajor
 			|| (oldBytes >= majorThreshold)
-			|| (bypassMajorLeft > 0 && oldBytes + Heap.bytesSinceGC >= majorThreshold)
+			// (while survival is high every collection is a major one: a nursery capped at maxBypass that
+			// ends short of the major threshold would otherwise be collected as a minor that promotes it
+			// all, old dead objects in the remembered set keeping their young referents alive)
+			|| (bypassMajorLeft > 0 && (bypassAll || oldBytes + Heap.bytesSinceGC >= majorThreshold))
 			|| (Heap.extBytesSinceGC >= Heap.extGcThreshold * (4 : I64))
 			|| (minorCount >= 64)
 			|| (Heap.gcCount == 0);

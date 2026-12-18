@@ -274,9 +274,27 @@ class Vm {
 			}
 		}
 
+		// (the interpreter's frame is large and most of its slots go unwritten in a given call: for the
+		// conservative stack scan they would hold whatever deeper calls left there before, e.g. object
+		// pointers from compiled code's frames, keeping dead objects - and what they reach - alive for
+		// as long as the frame runs; set by a JIT that keeps raw pointers in its frames)
+		if (scrubEntryBytes > 0) scrubStackBelow(scrubEntryBytes);
 		var res = interpLoop(p, fn, regs, args, argc, 0);
 		regTop = base;
 		return res;
+	}
+
+	public static var scrubEntryBytes:Int = 0;
+
+	@:noInline
+	static function scrubStackBelow(bytes:Int) {
+		var sp = Mem.stack(8).toI64();
+		var a = sp - (bytes : I64);
+		var end = sp - (512 : I64);
+		while (Mem.ult(a, end)) {
+			Mem.setI64(Ptr.ofI64(a), 0, (0 : I64));
+			a += (8 : I64);
+		}
 	}
 
 	// ---- Resumable Frames for Generators & Async Functions ----
