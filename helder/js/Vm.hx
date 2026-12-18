@@ -51,6 +51,9 @@ class Vm {
 	public static var jitEntryTramp:Ptr = Ptr.nil();
 	public static var JIT_CALL_THRESH = 10;
 	public static var JIT_OSR_THRESH  = 50;
+	// where jumps back are counted toward OSR: FM_HOT, with the calls, or (a JIT that compiles a
+	// function only once its calls have warmed its inline caches) FM_LOOP_HOT
+	public static var loopHotSlot = Val.FM_HOT;
 	// interpLoop's result when it stopped at a jump back to reenterPc, for the code that called it to go
 	// on from there with regs (not a value JS code produces)
 	public static inline function REENTER():I64 return Val.TAG_SPEC() | (0x52454E : I64);
@@ -840,8 +843,8 @@ class Vm {
 				case IrOp.JMP:
 					if (c < pc && jitEnabled && jitCompileOsr != null && catchTop == 0) {
 						if (c == reenterPc) return REENTER();
-						var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
-						Mem.setI32(meta, Val.FM_HOT, hc);
+						var hc = Mem.getI32(meta, loopHotSlot) + 1;
+						Mem.setI32(meta, loopHotSlot, hc);
 						if (hc >= JIT_OSR_THRESH) {
 							var osr = jitCompileOsr(p, c);
 							if (!osr.isNull()) {
@@ -855,8 +858,8 @@ class Vm {
 					if (Rt.truthy(Mem.getI64(regs, a * 8))) {
 						if (c < pc && jitEnabled && jitCompileOsr != null && catchTop == 0) {
 							if (c == reenterPc) return REENTER();
-							var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
-							Mem.setI32(meta, Val.FM_HOT, hc);
+							var hc = Mem.getI32(meta, loopHotSlot) + 1;
+							Mem.setI32(meta, loopHotSlot, hc);
 							if (hc >= JIT_OSR_THRESH) {
 								var osr = jitCompileOsr(p, c);
 								if (!osr.isNull()) return enterJit(osr, regs, fn, globals, jitHelpers);
@@ -869,8 +872,8 @@ class Vm {
 					if (!Rt.truthy(Mem.getI64(regs, a * 8))) {
 						if (c < pc && jitEnabled && jitCompileOsr != null && catchTop == 0) {
 							if (c == reenterPc) return REENTER();
-							var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
-							Mem.setI32(meta, Val.FM_HOT, hc);
+							var hc = Mem.getI32(meta, loopHotSlot) + 1;
+							Mem.setI32(meta, loopHotSlot, hc);
 							if (hc >= JIT_OSR_THRESH) {
 								var osr = jitCompileOsr(p, c);
 								if (!osr.isNull()) return enterJit(osr, regs, fn, globals, jitHelpers);
@@ -885,8 +888,8 @@ class Vm {
 					if (Rt.relCmp(va, vb, 0)) {
 						if (c < pc && jitEnabled && jitCompileOsr != null && catchTop == 0) {
 							if (c == reenterPc) return REENTER();
-							var hc = Mem.getI32(meta, Val.FM_HOT) + 1;
-							Mem.setI32(meta, Val.FM_HOT, hc);
+							var hc = Mem.getI32(meta, loopHotSlot) + 1;
+							Mem.setI32(meta, loopHotSlot, hc);
 							if (hc >= JIT_OSR_THRESH) {
 								var osr = jitCompileOsr(p, c);
 								if (!osr.isNull()) return enterJit(osr, regs, fn, globals, jitHelpers);

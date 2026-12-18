@@ -304,7 +304,8 @@ class Val {
 	public static inline var FM_FAST_ENTRY = 80; // Tier-2 register-arg direct entry (0 if Tier-1 or ineligible)
 	public static inline var FM_LOOP_PASSES = 88; // i64: loop-header passes in the FM_LOOP_CALLS calls (Tier-1 epilogue)
 	public static inline var FM_LOOP_CALLS = 96;  // i64: calls that returned from Tier-1 code (a function with loops)
-	public static inline var FM_SIZE       = 104;
+	public static inline var FM_LOOP_HOT   = 104; // jumps back counted apart from calls (Vm.loopHotSlot)
+	public static inline var FM_SIZE       = 112;
 
 	// PropIC (112 bytes, 6-way polymorphic — covers 6-class ASTs like expr_parser!):
 	// [0]=name(Ptr Str*), [8]=count(i32, 0..6, 7=mega), [12]=epoch(i32)
