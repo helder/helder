@@ -32,6 +32,9 @@ import hxmc.unsafe.Ptr;
 @:hxmc.unsafe(gc)
 class Gc {
 	public static var stackTop:Ptr = Ptr.nil();
+	// Called at each collection with the stack's range, callee-saved registers spilled into it (a JIT
+	// frees there the code it replaced that nothing on the stack runs or returns into any more)
+	public static var onStack:(Ptr, Ptr) -> Void = null;
 	static var flushStub:Ptr = Ptr.nil();
 	public static var wbStub:Ptr = Ptr.nil();
 
@@ -1671,6 +1674,7 @@ class Gc {
 		}
 		traceExactRoots();
 		scanCStack(curSp);
+		if (onStack != null) onStack(curSp, stackTop);
 		drainMarkStack();
 		if (ProxyRt.hasWeak) {
 			while (ProxyRt.markWeakValues(markVal, isMinor)) {

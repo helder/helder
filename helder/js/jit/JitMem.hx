@@ -64,7 +64,7 @@ class JitMem {
 	static inline var PAGE_EXECUTE_READ = 0x20;
 
 	static inline var CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per chunk
-	static inline var MAX_CHUNKS = 32; // 128 MiB hard cap (each taken as the last is full; code is never freed, a tab open for long goes on compiling)
+	static inline var MAX_CHUNKS = 32; // 128 MiB hard cap (each taken as the last is full; release gives code back)
 
 	static var chunks:Array<Ptr> = [];
 	static var curBase:Ptr = Ptr.nil();
@@ -138,6 +138,90 @@ class JitMem {
 		return true;
 	}
 
+	// Free ranges by address (16-byte aligned starts and lengths): released code, reused first fit
+	static var freeAt:Array<I64> = [];
+	static var freeLen:Array<Int> = [];
+	public static var bytesFree(default, null) = 0;
+
+	static function place(byteLen:Int):Ptr {
+		var len = (byteLen + 15) & ~15;
+		for (i in 0...freeAt.length) {
+			if (freeLen[i] < len) continue;
+			var at = freeAt[i];
+			if (freeLen[i] == len) {
+				freeAt.splice(i, 1);
+				freeLen.splice(i, 1);
+			} else {
+				freeAt[i] = at + (len : I64);
+				freeLen[i] -= len;
+			}
+			bytesFree -= len;
+			return Ptr.ofI64(at);
+		}
+		var off = (curOff + 15) & ~15;
+		if (curBase.isNull() || off + byteLen > CHUNK_BYTES) {
+			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
+			off = 0;
+		}
+		curOff = off + len;
+		return curBase.add(off);
+	}
+
+	static inline function pageOf(p:Ptr):Ptr
+		return Ptr.ofI64(p.toI64() & ~((4095 : I64)));
+
+	static inline function pageSpan(p:Ptr, len:Int):I64
+		return ((p.toI64() + (len : I64) + (4095 : I64)) & ~((4095 : I64))) - pageOf(p).toI64();
+
+	/**
+		Gives back code of `byteLen` bytes at `p`, as emitted, for reuse: the caller knows nothing runs it
+		or returns into it any more. It is overwritten with traps, so a stale jump into it stops at once.
+	**/
+	public static function release(p:Ptr, byteLen:Int) {
+		if (p.isNull() || byteLen <= 0) return;
+		var len = (byteLen + 15) & ~15;
+		trap(p, len);
+		bytesUsed -= byteLen;
+		bytesFree += len;
+		var at = p.toI64();
+		var i = 0;
+		while (i < freeAt.length && Mem.ult(freeAt[i], at)) i++;
+		if (i > 0 && freeAt[i - 1] + (freeLen[i - 1] : I64) == at) {
+			i--;
+			freeLen[i] += len;
+		} else {
+			freeAt.insert(i, at);
+			freeLen.insert(i, len);
+		}
+		if (i + 1 < freeAt.length && freeAt[i] + (freeLen[i] : I64) == freeAt[i + 1]) {
+			freeLen[i] += freeLen[i + 1];
+			freeAt.splice(i + 1, 1);
+			freeLen.splice(i + 1, 1);
+		}
+	}
+
+	static function trap(p:Ptr, len:Int) {
+		var target = hxmc.Platform.target();
+		if (target == 3) {
+			MacJitNative.pthread_jit_write_protect_np(0);
+			var u32:Ptr<UInt32> = p.raw();
+			for (i in 0...(len >> 2)) u32[i] = 0xD4200000; // brk #0
+			MacJitNative.pthread_jit_write_protect_np(1);
+			MacJitNative.sys_icache_invalidate(p, (len : I64));
+		} else if (target == 4) {
+			var pageBase = pageOf(p), pageLen = pageSpan(p, len);
+			if (WinJitNative.VirtualProtect(pageBase, pageLen, PAGE_READWRITE, oldProtBuf) == 0) return;
+			LibC.memset(p, 0xCC, (len : I64)); // int3
+			WinJitNative.VirtualProtect(pageBase, pageLen, PAGE_EXECUTE_READ, oldProtBuf);
+			WinJitNative.FlushInstructionCache(WinJitNative.GetCurrentProcess(), p, (len : I64));
+		} else if (target == 0 || target == 2 || target == 7) {
+			var pageBase = pageOf(p), pageLen = pageSpan(p, len);
+			if (PosixJitNative.mprotect(pageBase, pageLen, PROT_READ | PROT_WRITE) != 0) return;
+			LibC.memset(p, 0xCC, (len : I64)); // int3
+			PosixJitNative.mprotect(pageBase, pageLen, PROT_READ | PROT_EXEC);
+		}
+	}
+
 	// Emits ARM64 32-bit instruction words into W^X executable memory and flushes icache.
 	// Returns null on cap exhaustion, empty input, or OS refusal (caller stays in interpreter).
 	public static function emitWords(words:Array<Int>):Ptr {
@@ -146,13 +230,8 @@ class JitMem {
 		if (hxmc.Platform.target() != 3) return Ptr.nil();
 		if (disabled || words == null || words.length == 0) return Ptr.nil();
 		var byteLen = words.length * 4;
-		// 16-byte align each function entry for optimal ARM64 fetch
-		var alignedOff = (curOff + 15) & ~15;
-		if (curBase.isNull() || alignedOff + byteLen > CHUNK_BYTES) {
-			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
-			alignedOff = 0;
-		}
-		var dst = curBase.add(alignedOff);
+		var dst = place(byteLen);
+		if (dst.isNull()) return Ptr.nil();
 		var u32:Ptr<UInt32> = dst.raw();
 
 		MacJitNative.pthread_jit_write_protect_np(0);
@@ -167,7 +246,6 @@ class JitMem {
 		MacJitNative.pthread_jit_write_protect_np(1);
 		MacJitNative.sys_icache_invalidate(dst, (byteLen : I64));
 
-		curOff = alignedOff + byteLen;
 		bytesUsed += byteLen;
 		allocCount++;
 		return dst;
@@ -177,17 +255,9 @@ class JitMem {
 	public static function emitBytes(bytes:Array<Int>):Ptr {
 		if (disabled || bytes == null || bytes.length == 0) return Ptr.nil();
 		var byteLen = bytes.length;
-		// 16-byte align each function entry for optimal x86_64 instruction fetch
-		var alignedOff = (curOff + 15) & ~15;
-		if (curBase.isNull() || alignedOff + byteLen > CHUNK_BYTES) {
-			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
-			alignedOff = 0;
-		}
-		var dst = curBase.add(alignedOff);
-		var pageStart = alignedOff & ~4095;
-		var pageEnd = (alignedOff + byteLen + 4095) & ~4095;
-		var pageLen = pageEnd - pageStart;
-		var pageBase = curBase.add(pageStart);
+		var dst = place(byteLen);
+		if (dst.isNull()) return Ptr.nil();
+		var pageBase = pageOf(dst), pageLen = pageSpan(dst, byteLen);
 		var u8:Ptr<UInt8> = dst.raw();
 
 		if (hxmc.Platform.target() == 4) {
@@ -225,7 +295,6 @@ class JitMem {
 			return Ptr.nil();
 		}
 
-		curOff = alignedOff + byteLen;
 		bytesUsed += byteLen;
 		allocCount++;
 		return dst;
@@ -306,12 +375,8 @@ class JitMem {
 	public static function emitRawBytes(bytes:haxe.io.Bytes, byteLen:Int):Ptr {
 		if (disabled || bytes == null || byteLen <= 0 || byteLen > bytes.length) return Ptr.nil();
 		if (codeHash) printCodeHash(bytes, byteLen);
-		var alignedOff = (curOff + 15) & ~15;
-		if (curBase.isNull() || alignedOff + byteLen > CHUNK_BYTES) {
-			if (byteLen > CHUNK_BYTES || !allocChunk()) return Ptr.nil();
-			alignedOff = 0;
-		}
-		var dst = curBase.add(alignedOff);
+		var dst = place(byteLen);
+		if (dst.isNull()) return Ptr.nil();
 		var target = hxmc.Platform.target();
 		if (target == 3) {
 			MacJitNative.pthread_jit_write_protect_np(0);
@@ -324,10 +389,7 @@ class JitMem {
 			MacJitNative.pthread_jit_write_protect_np(1);
 			MacJitNative.sys_icache_invalidate(dst, (byteLen : I64));
 		} else if (target == 4) {
-			var pageStart = alignedOff & ~4095;
-			var pageEnd = (alignedOff + byteLen + 4095) & ~4095;
-			var pageLen = pageEnd - pageStart;
-			var pageBase = curBase.add(pageStart);
+			var pageBase = pageOf(dst), pageLen = pageSpan(dst, byteLen);
 			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_READWRITE, oldProtBuf) == 0) return Ptr.nil();
 			try {
 				LibC.memcpy(dst, BytesPtr.of(bytes, 0, byteLen), (byteLen : I64));
@@ -338,10 +400,7 @@ class JitMem {
 			if (WinJitNative.VirtualProtect(pageBase, (pageLen : I64), PAGE_EXECUTE_READ, oldProtBuf) == 0) return Ptr.nil();
 			WinJitNative.FlushInstructionCache(WinJitNative.GetCurrentProcess(), dst, (byteLen : I64));
 		} else if (target == 0 || target == 2 || target == 7) {
-			var pageStart = alignedOff & ~4095;
-			var pageEnd = (alignedOff + byteLen + 4095) & ~4095;
-			var pageLen = pageEnd - pageStart;
-			var pageBase = curBase.add(pageStart);
+			var pageBase = pageOf(dst), pageLen = pageSpan(dst, byteLen);
 			if (PosixJitNative.mprotect(pageBase, (pageLen : I64), PROT_READ | PROT_WRITE) != 0) return Ptr.nil();
 			try {
 				LibC.memcpy(dst, BytesPtr.of(bytes, 0, byteLen), (byteLen : I64));
@@ -353,7 +412,6 @@ class JitMem {
 		} else {
 			return Ptr.nil();
 		}
-		curOff = alignedOff + byteLen;
 		bytesUsed += byteLen;
 		allocCount++;
 		return dst;
